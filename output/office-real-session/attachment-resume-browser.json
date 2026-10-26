@@ -1,0 +1,12 @@
+{
+  "teamTask": "3274e76a-e77a-4eeb-acec-d4f78670c60f",
+  "logs": [
+    {
+      "path": "/api/tasks/3274e76a-e77a-4eeb-acec-d4f78670c60f/approvals/per_1297ad4a1001inp5RbM1VGvWJs",
+      "status": 200
+    }
+  ],
+  "uploaded": [
+    "/Users/zhangjianhong/.cloudcli/assets/1791697264385-541567797-agentremote-smoke-note.txt"
+  ]
+}

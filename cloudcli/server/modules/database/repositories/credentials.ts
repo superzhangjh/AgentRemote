@@ -47,6 +47,8 @@ export const credentialsDb = {
     credentialType: string | null = null
   ): CredentialPublicRow[] {
     const db = getConnection();
+    // API execution profiles have a dedicated masked endpoint and ownership-preserving deletion.
+    if (credentialType === 'agentremote_api_profile') return [];
 
     if (credentialType) {
       return db
@@ -58,7 +60,7 @@ export const credentialsDb = {
 
     return db
       .prepare(
-        'SELECT id, credential_name, credential_type, description, created_at, is_active FROM user_credentials WHERE user_id = ? ORDER BY created_at DESC'
+        "SELECT id, credential_name, credential_type, description, created_at, is_active FROM user_credentials WHERE user_id = ? AND credential_type <> 'agentremote_api_profile' ORDER BY created_at DESC"
       )
       .all(userId) as CredentialPublicRow[];
   },
@@ -71,6 +73,7 @@ export const credentialsDb = {
     userId: number,
     credentialType: string
   ): string | null {
+    if (credentialType === 'agentremote_api_profile') return null;
     const db = getConnection();
     const row = db
       .prepare(
@@ -84,7 +87,7 @@ export const credentialsDb = {
   deleteCredential(userId: number, credentialId: number): boolean {
     const db = getConnection();
     const result = db
-      .prepare('DELETE FROM user_credentials WHERE id = ? AND user_id = ?')
+      .prepare("DELETE FROM user_credentials WHERE id = ? AND user_id = ? AND credential_type <> 'agentremote_api_profile'")
       .run(credentialId, userId);
     return result.changes > 0;
   },
@@ -98,7 +101,7 @@ export const credentialsDb = {
     const db = getConnection();
     const result = db
       .prepare(
-        'UPDATE user_credentials SET is_active = ? WHERE id = ? AND user_id = ?'
+        "UPDATE user_credentials SET is_active = ? WHERE id = ? AND user_id = ? AND credential_type <> 'agentremote_api_profile'"
       )
       .run(isActive ? 1 : 0, credentialId, userId);
     return result.changes > 0;

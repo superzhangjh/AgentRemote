@@ -102,6 +102,7 @@
     "attachFiles": "ファイルを添付",
     "attachImages": "画像を添付",
     "send": "送信",
+    "sending": "送信中…",
     "stop": "停止",
     "hintText": {
       "ctrlEnter": "Ctrl+Enterで送信 • Shift+Enterで改行 • Tabでモード切替 • / でスラッシュコマンド",
@@ -123,6 +124,8 @@
       "claude": "{{model}}でClaudeを使用する準備ができました。下にメッセージを入力してください。",
       "cursor": "{{model}}でCursorを使用する準備ができました。下にメッセージを入力してください。",
       "codex": "{{model}}でCodexを使用する準備ができました。下にメッセージを入力してください。",
+      "gemini": "{{model}} を使用した Gemini の準備ができました。下にメッセージを入力してください。",
+      "antigravity": "{{model}} を使用した Antigravity の準備ができました。下にメッセージを入力してください。",
       "default": "上からプロバイダーを選択して開始してください"
     },
     "pressToSearch": "<kbd>{{shortcut}}</kbd> を押してセッション、ファイル、コミットを検索"

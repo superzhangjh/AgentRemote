@@ -9,6 +9,7 @@ import { WebSocketProvider } from '@/shared/context/WebSocketContext';
 import { PluginsProvider } from '@/modules/plugins';
 import { ProjectWorkspaceRoute } from '@/modules/project-workspace';
 import { i18n } from '@/modules/i18n';
+import { AgentOfficeRoute } from '@/modules/agent-office';
 
 const DEPLOYMENT_ASSET_DIRECTORIES = new Set(['assets', 'static', 'icons', 'images']);
 
@@ -114,22 +115,24 @@ export default function App() {
       <ThemeProvider>
         <UiPreferencesProvider>
         <AuthProvider>
-          <WebSocketProvider>
-            <PluginsProvider>
-              <TasksSettingsProvider>
-                <TaskMasterProvider>
-                <ProtectedRoute>
-                  <Router basename={routerBasename}>
-                    <Routes>
-                      <Route path="/" element={<ProjectWorkspaceRoute />} />
-                      <Route path="/session/:sessionId" element={<ProjectWorkspaceRoute />} />
-                    </Routes>
-                  </Router>
-                </ProtectedRoute>
-                </TaskMasterProvider>
-              </TasksSettingsProvider>
-            </PluginsProvider>
-          </WebSocketProvider>
+          <ProtectedRoute>
+            <WebSocketProvider>
+              <PluginsProvider>
+                <TasksSettingsProvider>
+                  <TaskMasterProvider>
+                    <Router basename={routerBasename}>
+                      <Routes>
+                        <Route path="/office" element={<AgentOfficeRoute />} />
+                        <Route path="/office/:taskId" element={<AgentOfficeRoute />} />
+                        <Route path="/" element={<ProjectWorkspaceRoute />} />
+                        <Route path="/session/:sessionId" element={<ProjectWorkspaceRoute />} />
+                      </Routes>
+                    </Router>
+                  </TaskMasterProvider>
+                </TasksSettingsProvider>
+              </PluginsProvider>
+            </WebSocketProvider>
+          </ProtectedRoute>
         </AuthProvider>
         </UiPreferencesProvider>
       </ThemeProvider>

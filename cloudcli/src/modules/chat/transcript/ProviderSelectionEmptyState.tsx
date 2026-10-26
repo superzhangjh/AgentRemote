@@ -24,12 +24,14 @@ import {
 } from "@/shared/ui";
 import ModelGroupList, { type ModelGroup } from "@/modules/chat/composer/ModelGroupList";
 import ModelLibraryPanel from "@/modules/chat/modals/ModelLibraryPanel";
-import { writeSelectedProvider } from '@/shared/selectedProvider';
+import { writeSelectedProvider, writeSidebarProvider } from '@/shared/selectedProvider';
 
 const PROVIDER_META: { id: LLMProvider; name: string }[] = [
   { id: "claude", name: "Anthropic" },
   { id: "codex", name: "OpenAI" },
   { id: "cursor", name: "Cursor" },
+  { id: "gemini", name: "Google Gemini" },
+  { id: "antigravity", name: "Google Antigravity" },
   { id: "opencode", name: "OpenCode" },
 ];
 
@@ -77,6 +79,8 @@ function getProviderDisplayName(p: LLMProvider) {
   if (p === "claude") return "Claude";
   if (p === "cursor") return "Cursor";
   if (p === "codex") return "Codex";
+  if (p === "gemini") return "Gemini";
+  if (p === "antigravity") return "Antigravity";
   if (p === "opencode") return "OpenCode";
   return "Claude";
 }
@@ -150,6 +154,9 @@ export default function ProviderSelectionEmptyState({
     (providerId: LLMProvider, modelValue: string) => {
       setProvider(providerId);
       writeSelectedProvider(providerId);
+      // The sidebar's agent tab tracks the chosen agent, so the list stays on
+      // the agent this new chat will run with.
+      writeSidebarProvider(providerId);
       setProviderModel(providerId, modelValue);
       setPickerOpen(false);
       setTimeout(() => textareaRef.current?.focus(), 100);
@@ -305,6 +312,14 @@ export default function ProviderSelectionEmptyState({
                 }),
                 codex: t("providerSelection.readyPrompt.codex", {
                   model: providerModels.codex,
+                }),
+                gemini: t("providerSelection.readyPrompt.gemini", {
+                  model: providerModels.gemini,
+                  defaultValue: "Ready with Gemini {{model}}",
+                }),
+                antigravity: t("providerSelection.readyPrompt.antigravity", {
+                  model: providerModels.antigravity,
+                  defaultValue: "Ready with Antigravity {{model}}",
                 }),
                 opencode: t("providerSelection.readyPrompt.opencode", {
                   model: providerModels.opencode,

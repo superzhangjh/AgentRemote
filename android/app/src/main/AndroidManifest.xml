@@ -1,5 +1,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Without this the WebView reports navigator.onLine = false even while
+         the network is up, which made the CloudCLI connection banner show
+         "与服务器的连接已断开" during normal use. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
@@ -9,23 +13,31 @@
     <!-- Lets a question/approval notification wake the screen on the lock screen. -->
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <application
-        android:label="Agent 遥控台"
+        android:label="${appLabel}"
         android:name="${applicationName}"
         android:usesCleartextTraffic="true"
         android:icon="@mipmap/ic_launcher">
+        <!-- stopWithTask: swiping the app out of recents (or a task cleaner)
+             must stop the background connection too. With "false" the service
+             outlived the task, so a "closed" app kept its persistent
+             notification in the shade with nothing backing it. -->
         <service
             android:name=".CloudCliNotificationService"
             android:exported="false"
-            android:stopWithTask="false"
+            android:stopWithTask="true"
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="cloudcli_agent_notifications" />
         </service>
+        <!-- Keep the console portrait-only. As an unspecified-orientation
+             activity the app rotated with the sensor and some ROMs (e.g.
+             Flyme) then switched the system auto-rotate toggle on. -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
             android:launchMode="singleTop"
+            android:screenOrientation="portrait"
             android:taskAffinity=""
             android:theme="@style/LaunchTheme"
             android:showWhenLocked="true"

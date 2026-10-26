@@ -87,3 +87,19 @@ test('provider-scoped deep links resolve native ids without selecting another ag
     );
   });
 });
+
+test('session details expose the persisted run outcome for the resend affordance', async () => {
+  await withIsolatedDatabase(() => {
+    const sessionId = sessionsDb.createAppSession('outcome-session', 'claude', '/workspace/outcome');
+
+    // A session with no recorded outcome reports none.
+    assert.equal(sessionsService.getSessionDetailsById(sessionId).lastRunOutcome, null);
+
+    sessionsDb.setLastRunOutcome(sessionId, 'interrupted');
+    assert.equal(sessionsService.getSessionDetailsById(sessionId).lastRunOutcome, 'interrupted');
+
+    // Clearing on the next run removes it.
+    sessionsDb.setLastRunOutcome(sessionId, null);
+    assert.equal(sessionsService.getSessionDetailsById(sessionId).lastRunOutcome, null);
+  });
+});

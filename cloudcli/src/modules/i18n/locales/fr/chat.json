@@ -18,6 +18,8 @@
     "claude": "Claude",
     "cursor": "Cursor",
     "codex": "Codex",
+    "gemini": "Prêt à utiliser Gemini avec {{model}}. Commencez à saisir votre message ci-dessous.",
+    "antigravity": "Prêt à utiliser Antigravity avec {{model}}. Commencez à saisir votre message ci-dessous.",
     "opencode": "OpenCode"
   },
   "tools": {
@@ -103,6 +105,7 @@
     "attachFiles": "Joindre des fichiers",
     "attachImages": "Joindre des images",
     "send": "Envoyer",
+    "sending": "Envoi…",
     "stop": "Arrêter",
     "hintText": {
       "ctrlEnter": "Ctrl+Entrée pour envoyer • Maj+Entrée pour nouvelle ligne • Tab pour changer de mode • / pour les commandes slash",

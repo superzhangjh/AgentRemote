@@ -24,10 +24,13 @@ export type UserPreferences = {
   claudePermissions: unknown;
   cursorPermissions: unknown;
   codexPermissions: unknown;
+  geminiPermissions: unknown;
+  antigravityPermissions: unknown;
   opencodePermissions: unknown;
   codeEditorSettings: unknown;
   uiPreferences: unknown;
   selectedProvider: string;
+  sidebarProvider: string;
 };
 
 export type UserPreferenceKey = keyof UserPreferences;
@@ -61,12 +64,17 @@ const LEGACY_STORAGE_KEYS: Record<UserPreferenceKey, string> = {
   claudePermissions: 'claude-settings',
   cursorPermissions: 'cursor-tools-settings',
   codexPermissions: 'codex-settings',
+  geminiPermissions: 'gemini-settings',
+  antigravityPermissions: 'antigravity-settings',
   opencodePermissions: 'opencode-settings',
   // Unused: the four code-editor settings never shared one key, so they are
   // read by readLegacyCodeEditorSettings instead.
   codeEditorSettings: '',
   uiPreferences: 'uiPreferences',
   selectedProvider: 'selected-provider',
+  // Unused: the sidebar's agent filter is a view preference that never had a
+  // legacy key. Its default is derived from `selectedProvider` instead.
+  sidebarProvider: '',
 };
 
 const PREFERENCE_KEYS = Object.keys(LEGACY_STORAGE_KEYS) as UserPreferenceKey[];

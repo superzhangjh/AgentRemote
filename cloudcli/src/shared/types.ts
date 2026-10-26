@@ -5,7 +5,7 @@ import type { NavigateFunction } from 'react-router-dom';
 //----------------- LLM PROVIDER MODEL CATALOG ------------
 
 /** Identifies which coding-agent CLI backs a session, project selection or model list. */
-export type LLMProvider = 'claude' | 'cursor' | 'codex' | 'opencode';
+export type LLMProvider = 'claude' | 'cursor' | 'codex' | 'gemini' | 'antigravity' | 'opencode';
 
 /** One selectable model in a provider's model menu, including its optional reasoning-effort choices. */
 export type ProviderModelOption = {
@@ -83,6 +83,18 @@ export type ProjectSession = {
   // Tags the session with the owning project's DB `projectId` so UI handlers
   // (session switching, sidebar focus, etc.) can match against selectedProject.
   __projectId?: string;
+  /**
+   * Whether the server has activity newer than this user's read marker, so a
+   * cold start can paint the green "finished unread" dot without a live event.
+   * Absent on payloads that do not resolve read state.
+   */
+  hasUnread?: boolean;
+  /**
+   * Whether the provider transcript is gone, so opening the session shows no
+   * history. Drives the sidebar's "history missing" marker; absent on payloads
+   * that do not resolve transcript availability.
+   */
+  transcriptMissing?: boolean;
   [key: string]: unknown;
 };
 
@@ -131,21 +143,6 @@ export type LoadingProgress = {
 
 // ---------------------------
 
-//----------------- RELEASES ------------
-
-/** The latest GitHub release for the app, rendered by the update prompt and the About tab. */
-export type ReleaseInfo = {
-  title: string;
-  body: string;
-  htmlUrl: string;
-  publishedAt: string;
-};
-
-/** How this CloudCLI install was obtained; decides whether the UI offers a self-update action. */
-export type InstallMode = 'git' | 'npm';
-
-// ---------------------------
-
 //----------------- SESSION PROCESSING STATE ------------
 
 /** What a session that is currently producing a response is doing, as shown by the activity indicator. */
@@ -158,6 +155,12 @@ export type SessionActivity = {
    * the elapsed-time display and the stale `chat_subscribed` idle-ack guard.
    */
   startedAt: number;
+  /**
+   * Agent that owns the run when known. The periodic running-sessions poll
+   * always supplies it; locally marked sends may omit it until the next poll.
+   * Lets the sidebar's agent switcher show which agents are busy off-screen.
+   */
+  provider?: LLMProvider;
 };
 
 /** Every session currently producing a response, keyed by session id. Read it to tell whether a session is busy. */
@@ -189,6 +192,22 @@ export type SessionActivitySnapshot = {
   statusText?: string | null;
   canInterrupt?: boolean;
   startedAt?: number;
+  /** Agent that owns the run; carried so the agent switcher can attribute it. */
+  provider?: LLMProvider;
+};
+
+/**
+ * Per-agent status the sidebar's agent switcher shows while its tab is not the
+ * one open: work in flight, work waiting on the user, and completed runs whose
+ * output has not been looked at yet.
+ */
+export type ProviderRunningSessionSummary = {
+  /** Sessions of this agent currently producing a response. */
+  runningCount: number;
+  /** How many of `runningCount` are blocked on the user (approval or question): the blue state. */
+  awaitingInputCount: number;
+  /** Sessions of this agent that finished with output the user has not opened: the green state. */
+  completedUnreadCount: number;
 };
 
 // ---------------------------
@@ -208,6 +227,20 @@ export type ServerEvent = {
   sessionId?: string;
   seq?: number;
   [key: string]: unknown;
+};
+
+/**
+ * The `token_usage` push: one session's newest live token usage, sent as a run
+ * streams its budget. The office uses it to refresh a task's cost immediately
+ * rather than waiting for its poll.
+ */
+export type TokenUsageEvent = ServerEvent & {
+  kind: 'token_usage';
+  sessionId: string;
+  used: number;
+  /** Latest request's context occupancy when cumulative usage is reported separately. */
+  contextUsed?: number;
+  total?: number | null;
 };
 
 /**
@@ -231,6 +264,7 @@ export type SessionUpsertedEvent = ServerEvent & {
     displayName: string;
     isStarred: boolean;
   } | null;
+  reason?: 'rename' | 'external';
 };
 
 
@@ -245,6 +279,105 @@ export type QueueItemStatus = 'completed' | 'in_progress' | 'pending';
 
 //----------------- AUTH ------------
 
+
+// ---------------------------
+
+//----------------- PROVIDER QUOTA ------------
+
+/**
+ * A provider quota or usage-limit condition the chat composer shows above its
+ * input. `source` says whether it was read from the account quota endpoint or
+ * from a provider error row in the transcript.
+ */
+export type QuotaWarning = {
+  /** Agent the warning applies to. */
+  provider: LLMProvider;
+  /** Whether the condition came from the account quota endpoint or a transcript row. */
+  source: 'account' | 'message';
+  /**
+   * Reset time in epoch milliseconds, when the provider reports one. The
+   * composer rechecks the account quota once this passes so the banner clears
+   * without waiting for another turn.
+   */
+  resetsAt?: number | null;
+  /** Raw provider error text, when `source` is 'message'. */
+  message?: string;
+};
+
+/** One rolling usage window in an account quota snapshot; epoch seconds for `resetsAt`. */
+export type ProviderQuotaWindow = {
+  usedPercent: number;
+  windowDurationMins: number | null;
+  resetsAt: number | null;
+};
+
+/**
+ * One Codex "reset card": a credit the account can redeem to clear a reached
+ * rate limit early. `status` reflects the backend's current state for the card.
+ */
+export type CodexResetCredit = {
+  id: string;
+  status: 'available' | 'redeeming' | 'redeemed' | 'unknown';
+  /** Epoch seconds, or null when the card does not expire. */
+  expiresAt: number | null;
+  /** Backend display title, when provided. */
+  title: string | null;
+  /** Backend display description, when provided. */
+  description: string | null;
+};
+
+/**
+ * The Codex reset-card inventory. `credits` is null when the backend reported
+ * only `availableCount`, so a null list is not the same as no cards.
+ */
+export type CodexResetCredits = {
+  availableCount: number;
+  credits: CodexResetCredit[] | null;
+};
+
+/** One Codex quota bucket (for example the `codex` limit id and any named sub-limit). */
+export type CodexQuotaLimit = {
+  id: string;
+  name: string;
+  primary: ProviderQuotaWindow | null;
+  secondary: ProviderQuotaWindow | null;
+};
+
+/** One OpenCode Go quota window; the ids are fixed by the Go usage endpoint. */
+export type OpenCodeGoQuotaWindow = {
+  id: 'rolling' | 'weekly' | 'monthly';
+  usedPercent: number;
+  resetsAt: number | null;
+};
+
+/** One OpenCode Go account snapshot; `status` explains why windows may be empty. */
+export type OpenCodeGoQuotaAccount = {
+  label: string;
+  status: 'available' | 'credentials_unavailable' | 'unauthorized' | 'no_subscription' | 'unavailable';
+  windows: OpenCodeGoQuotaWindow[];
+};
+
+/**
+ * Account quota snapshot returned by `/api/providers/quota`, shared by the
+ * settings quota tab and the sidebar quota summary.
+ */
+export type AccountQuotaResponse = {
+  codex: {
+    available: boolean;
+    planType?: string | null;
+    limits: CodexQuotaLimit[];
+    /** Reset-card inventory, absent/null when this account exposes none. */
+    resetCredits?: CodexResetCredits | null;
+  };
+  opencode: {
+    connected: boolean;
+    providers: string[];
+    goAccounts: OpenCodeGoQuotaAccount[];
+  };
+};
+
+/** The outcome of redeeming a Codex reset card, mirroring the Codex app-server result. */
+export type CodexResetCreditOutcome = 'reset' | 'nothingToReset' | 'noCredit' | 'alreadyRedeemed';
 
 // ---------------------------
 
@@ -303,6 +436,8 @@ export type SubagentInfo = {
 export type ChatMessage = {
   type: string;
   content?: string;
+  /** Optional assistant questions answered through ordinary chat input, without a pending tool permission. */
+  asyncQuestions?: Question[];
   displayText?: string;
   timestamp: string | number | Date;
   images?: ChatImage[];
@@ -344,6 +479,20 @@ export type ChatMessage = {
   toolStatus?: string;
   [key: string]: unknown;
 };
+
+/**
+ * Why a chat turn offers a resend, as tracked for the viewed session.
+ *
+ * - `error`        — the run started and failed (`complete.success === false`).
+ * - `interrupted`  — the user stopped the run (`complete.aborted === true`).
+ * - `send_failed`  — the request was refused (protocol error) before any
+ *                    provider turn existed, so the on-screen optimistic echo is
+ *                    re-dispatched rather than replaced.
+ *
+ * The server persists only `error` and `interrupted`; `send_failed` is live-only
+ * because the refused message never left the client.
+ */
+export type RunFailure = 'error' | 'interrupted' | 'send_failed';
 
 /** The user's locally persisted Claude preferences (allowed and disallowed tool lists, permission skipping and project sort order) read from and written back to browser storage. */
 export type ClaudeSettings = {
@@ -463,6 +612,8 @@ export type NormalizedMessage = {
   // kind-specific fields (flat for simplicity)
   role?: 'user' | 'assistant';
   content?: string;
+  /** Optional assistant questions that remain selectable after the turn ends. */
+  asyncQuestions?: Question[];
   /**
    * Mirrors optional transcript metadata from the server.
    *
@@ -607,8 +758,8 @@ export type QueuedDraft = {
   options?: QueuedSendOptions;
 };
 
-/** Viewport-relative placement box (right/bottom offsets plus max height and width) computed for a composer popover so the model and permission menus stay inside the window. */
-export type ComposerMenuAnchor = {
+/** Viewport-relative placement box (right/bottom offsets plus max height and width) computed for an anchored popover so the chat model/permission menus and the sidebar quota popover stay inside the window. */
+export type PopoverMenuAnchor = {
   right: number;
   bottom: number;
   maxHeight: number;
@@ -1125,6 +1276,24 @@ export type ProviderAuthStatus = {
 /** The authentication state of every CLI provider at once, keyed by LLMProvider, so onboarding and settings can render each provider's connected, loading and error state from one object returned by useProviderAuthStatus. */
 export type ProviderAuthStatusMap = Record<LLMProvider, ProviderAuthStatus>;
 
+/** One server-stored provider API key as the settings UI shows it; the secret itself is never returned, only its last characters. */
+export type ProviderCredentialEntry = {
+  envVar: string;
+  /** True when this is the provider's standard variable, so the UI can label the key field. */
+  isDefault: boolean;
+  /** Last four characters, or a bullet placeholder for short values. */
+  masked: string;
+};
+
+/** The API keys configured for one provider on the server. */
+export type ProviderCredentials = {
+  provider: LLMProvider;
+  /** The environment variable a plain "API Key" input maps to. */
+  defaultEnvVar: string;
+  configured: boolean;
+  entries: ProviderCredentialEntry[];
+};
+
 // ---------------------------
 
 //----------------- QUICK SETTINGS PANEL ------------
@@ -1176,7 +1345,7 @@ export type AgentContext = {
 };
 
 /** Identifier of a top-level section in the settings dialog; use it whenever a tab is stored, compared or requested so deep links, the sidebar and the command palette all agree on the same set of names. */
-export type SettingsMainTab = 'agents' | 'appearance' | 'git' | 'api' | 'voice' | 'tasks' | 'browser' | 'notifications' | 'plugins' | 'about';
+export type SettingsMainTab = 'agents' | 'appearance' | 'git' | 'api' | 'voice' | 'tasks' | 'browser' | 'notifications' | 'plugins' | 'about' | 'quota';
 
 /** The coding-agent CLI a settings screen is configuring, aliasing LLMProvider so agent-scoped settings read as being about an agent rather than a chat model. */
 export type AgentProvider = LLMProvider;
@@ -1302,6 +1471,8 @@ export type SessionRowActions = {
   onDeleteSession: (sessionId: string, sessionTitle: string) => void;
   /** Branches a session into an independent one. Rows hide it for providers that cannot. */
   onForkSession?: (session: SessionWithProvider) => void;
+  /** Opens the picker that continues this conversation in a different agent. */
+  onHandoffSession?: (session: SessionWithProvider) => void;
 };
 
 export type SidebarProjectListProps = SessionRowActions & {
@@ -1350,6 +1521,338 @@ export type SessionWithProvider = ProjectSession & {
   __provider: LLMProvider;
 };
 
+//----------------- TASK / EXECUTION LAYERING ------------
+
+/** One execution session inside a task: a provider session that has worked on it. */
+export type TaskExecution = {
+  sessionId: string;
+  provider: LLMProvider;
+  title: string;
+  model: string | null;
+  effort: string | null;
+  /** Actual execution speed setting; null means older runs did not record it. */
+  fastMode?: boolean | null;
+  /** Actual isolated API credential bound to this execution, after handoffs. */
+  credentialId?: string | null;
+  /** This session's role in the task: 'main' | 'execution' and, later, boss/worker. */
+  role: string | null;
+  /** Whether this execution session is the task's current main agent. */
+  isPrimary: boolean;
+  /** Latest authoritative runtime state; absent on older task API versions. */
+  status?: string;
+  /** Server-recorded run timing used for live employee elapsed time. */
+  startedAt?: string | null;
+  finishedAt?: string | null;
+  elapsedMs?: number;
+  createdAt: string | null;
+  updatedAt: string | null;
+};
+
+/** One entry in a task's unified timeline; the `payload` shape depends on `type`. */
+export type TaskTimelineEntry = {
+  eventId: number;
+  /** Monotonic persisted event order used when reconciling task snapshots. */
+  sequence?: number;
+  type: string;
+  executionId: string | null;
+  /** Work item this event concerns, including earlier worker executions and rework. */
+  workItemId?: string | null;
+  createdAt: string;
+  payload: Record<string, unknown>;
+};
+
+/** The task view returned by the task API: metadata, execution sessions and timeline. */
+export type TaskView = {
+  taskId: string;
+  title: string;
+  goal: string | null;
+  projectPath: string | null;
+  projectPaths?: string[];
+  /** Stable database identity for project filtering, including similarly named projects. */
+  projectId?: string | null;
+  /** User-facing project label; falls back to projectPath when unavailable. */
+  projectName?: string | null;
+  provider: LLMProvider | null;
+  status: string;
+  /** Effective permission mode for boss and writable worker turns; defaults to acceptEdits. */
+  permissionMode?: PermissionMode;
+  /** Actual Boss state reported by the server, never inferred from message age. */
+  bossStatus?: 'idle' | 'running' | 'waiting_approval';
+  /** Live task activity, including scheduler planning/merging; historical phases cannot mark it busy. */
+  isRunning?: boolean;
+  /** Persisted maximum simultaneous workers for this task. */
+  maxConcurrency?: number;
+  /** Last persisted event sequence and task revision for snapshot reconciliation. */
+  sequence?: number;
+  revision?: number;
+  primarySessionId: string | null;
+  createdAt: string | null;
+  updatedAt: string | null;
+  executions: TaskExecution[];
+  timeline: TaskTimelineEntry[];
+  /** Delegated work items (milestone 3+). */
+  workItems: WorkItemView[];
+  /** Aggregated delegated token usage for the task. */
+  cost: TaskCostView;
+  latestHandoff: {
+    summary: string;
+    fromProvider: LLMProvider | null;
+    toProvider: LLMProvider;
+    createdAt: string | null;
+  } | null;
+  /** Role snapshots selected when the task was created; legacy tasks omit this field. */
+  selectedRoles?: TaskRoleTemplate[];
+  /** Server-owned automatic planning and execution state for tasks created from a goal. */
+  autoConfiguration?: {
+    status: 'planning' | 'running' | 'failed' | 'paused' | 'completed' | 'needs_configuration';
+    /** Roles chosen by the planner that must be manually configured before execution. */
+    requiredRoleIds?: string[];
+    mode: 'solo' | 'team' | null;
+    error: string | null;
+  } | null;
+};
+
+//----------------- PROJECT OFFICE ROLES ------------
+/** A reusable role profile that can join tasks in any project. */
+export type TaskRoleTemplate = {
+  roleId: string;
+  /** Built-in jobs always exist and inherit the global agent unless explicitly overridden. */
+  builtin?: boolean;
+  /** Whether this role has an explicit execution configuration instead of inheriting the default. */
+  agentOverride?: boolean;
+  /** Kept for compatibility with role profiles created before global roles. */
+  projectId?: string | null;
+  presetId?: string | null;
+  animalId?: string;
+  /** Optional pixel outfit; auto follows the role's job, while none removes accessories. */
+  accessory?: 'auto' | 'none' | 'leader' | 'engineer' | 'designer' | 'reviewer';
+  /** User-selected visual rank; absent uses the job's default background. */
+  level?: 1 | 2 | 3;
+  name: string;
+  responsibility: string;
+  kind: 'boss' | 'worker' | 'solo';
+  provider: LLMProvider | null;
+  /** Null follows the matching default agent or this agent's own model default. */
+  model: string | null;
+  /** Current effective preference, without changing the persisted model override. */
+  effectiveModel?: string | null;
+  /** Optional memo displayed wherever this role appears. */
+  note?: string;
+  /** Saved API credential profile, independent of existing client accounts. */
+  credentialId?: string | null;
+  effort?: string | null;
+  fastMode?: boolean;
+  openCodeServerId: string | null;
+  /** Ordered Agent fallback chain; the first entry mirrors the scalar provider fields. */
+  agents?: RoleAgentConfig[];
+  createdAt: string;
+  updatedAt: string;
+};
+
+/** One Agent in a role's ordered fallback chain, used in order when the current Agent is exhausted. */
+export type RoleAgentConfig = {
+  provider: LLMProvider;
+  model: string | null;
+  credentialId?: string | null;
+  openCodeServerId?: string | null;
+  effort?: string | null;
+  fastMode?: boolean;
+};
+
+/** Server-defined job and default animal used when creating a reusable role. */
+export type TaskRolePreset = {
+  id: string;
+  name: string;
+  kind: TaskRoleTemplate['kind'];
+  responsibility: string;
+  animalId: string;
+};
+
+/** A selectable animal identity from the server's role catalog. */
+export type TaskRoleAnimal = { id: string; name: string };
+
+/** Default execution settings inherited by built-in roles across every project. */
+export type TaskDefaultAgent = {
+  provider: LLMProvider | null;
+  /** Saved API credential profile; null uses an existing Agent account. */
+  credentialId?: string | null;
+  model: string | null;
+  openCodeServerId: string | null;
+  effort: string | null;
+  fastMode: boolean;
+  /** Ordered Agent fallback chain for global office roles. */
+  agents?: RoleAgentConfig[];
+};
+
+/** Quota and actual execution usage for the reusable role detail view. */
+export type TaskRoleDetail = {
+  role: TaskRoleTemplate;
+  quota: { state: 'ready' | 'tired' | 'exhausted' | 'unknown'; fatiguePercent: number | null; resetsAt: number | null; recoveryAt: number | null; source: string };
+  projects: Array<{ projectId: string | null; projectName: string | null; projectPath?: string | null; taskIds: string[]; tokensUsed: number; usageUnknown: boolean }>;
+  totalTokensUsed: number;
+  usageUnknown: boolean;
+};
+
+/**
+ * A user requirement for one role/agent, scoped globally (`projectId` null) or to a single
+ * project. `trigger` is an optional free-text condition; empty means it always applies.
+ */
+export type AgentRequirement = {
+  requirementId: string;
+  roleId: string;
+  projectId: string | null;
+  trigger: string;
+  content: string;
+  enabled: boolean;
+  createdAt: string;
+  updatedAt: string;
+};
+
+/** Reusable skill Markdown generated from a task; path is supplied only after saving. */
+export type TaskSkillView = { name: string; relativePath: string; content: string; path?: string };
+
+/** Lifecycle state of one delegated work item. */
+export type WorkItemStatus =
+  | 'pending'
+  | 'running'
+  | 'delivered'
+  | 'accepted'
+  | 'failed'
+  | 'cancelled'
+  | 'interrupted';
+
+/** The worker's returned result for one work item. */
+export type WorkItemDelivery = {
+  summary: string | null;
+  files: string | null;
+  tests: string | null;
+  risks: string | null;
+  blockers: string | null;
+};
+
+/** One delegated work item as the collaboration panel renders it. */
+export type WorkItemView = {
+  workItemId: string;
+  taskId: string;
+  /** Stable selected role identity supplied by newer task APIs. */
+  roleId?: string | null;
+  title: string;
+  goal: string | null;
+  acceptance: string | null;
+  scope: string | null;
+  dependencies: string[];
+  resultFormat: string | null;
+  canModifyRepo: boolean;
+  status: WorkItemStatus;
+  assigneeSessionId: string | null;
+  provider: LLMProvider | null;
+  model: string | null;
+  /** Pinned OpenCode instance; absent means the execution target cannot be verified. */
+  openCodeServerId?: string | null;
+  /** Active isolated API profile after handoffs; null uses the existing Agent account. */
+  credentialId?: string | null;
+  worktreePath: string | null;
+  branch: string | null;
+  delivery: WorkItemDelivery | null;
+  runAttempts: number;
+  /** True while the assigned provider run is actually live. */
+  isRunning: boolean;
+  /** Server-recorded attempt timing used for live employee elapsed time. */
+  startedAt?: string | null;
+  finishedAt?: string | null;
+  elapsedMs?: number;
+  createdAt: string;
+  updatedAt: string;
+};
+
+/** Aggregated delegated token usage for a task. */
+export type TaskCostView = {
+  taskId: string;
+  tokensUsed: number;
+  /** True when at least one provider in the task cannot report exact usage. */
+  anyUsageUnknown: boolean;
+};
+
+/** Persisted history row retaining the execution and role that originally authored it. */
+export type TaskHistoryMessage = NormalizedMessage & { executionId: string; roleInTask: string; authorName?: string; authorRoleId?: string | null; authorAnimalId?: string | null; authorNote?: string; workItemId?: string | null;
+  /** Model and reasoning settings recorded for the original turn, independent of current role edits. */
+  model?: string | null;
+  effort?: string | null;
+  fastMode?: boolean | null;
+  /** Actual credential brand of the original execution, independent of its runtime protocol. */
+  credentialKind?: CredentialProfileKind | null;
+  /** Real delegated work from planning output or persisted work items; never inferred reasoning. */
+  delegations?: Array<{ roleId: string | null; animalId: string | null; name: string; note: string; workItemId: string | null; goal: string }>;
+};
+
+/** Unified history response; unavailable executions are reported without losing loaded history. */
+export type TaskHistoryView = { messages: TaskHistoryMessage[]; errors: Array<{ executionId: string; message: string }> };
+
+/** Tool request routed only to its originating execution session. */
+export type TaskApproval = { requestId: string; executionId: string; workItemId: string | null; provider: LLMProvider; toolName: string; input?: unknown; /** Resource patterns requested by the native runtime, even when tool input is empty. */ context?: unknown; receivedAt: string; runId: string | null };
+
+/** One recorded attempt, used in worker details and logs. */
+export type WorkItemRunView = { runId: string; status: string; provider: LLMProvider | null; tokensUsed: number; usageUnknown: boolean; error: string | null; startedAt: string; finishedAt: string | null };
+
+/** A worktree's actual changed files and unified patch for delivery inspection. */
+export type WorkItemChangesView = { files: Array<{ path: string; status: string }>; diff: string };
+
+/** One persisted 员工工作志 record: a delivered work item with its auto-derived tags. */
+export type WorkRecordView = {
+  recordId: string;
+  taskId: string;
+  workItemId: string | null;
+  /** Employee display name captured at delivery time. */
+  employeeName: string | null;
+  provider: LLMProvider | null;
+  title: string;
+  summary: string | null;
+  files: string | null;
+  tests: string | null;
+  tags: string[];
+  projectPath: string | null;
+  /** Obsidian note path; null when the vault write failed or the vault is unset. */
+  vaultPath: string | null;
+  /** null | stored | unavailable | failed — outcome of the ai-memory mirror. */
+  aiMemoryMirror: string | null;
+  tokensUsed: number;
+  createdAt: string;
+};
+
+/** One tag aggregated across work records, with its use count. */
+export type WorkRecordTagView = {
+  tag: string;
+  count: number;
+  /** Vault path of the tag's 技术手册 page; null when the vault write is pending or failed. */
+  manualPath?: string | null;
+};
+
+/** Resolved Obsidian vault/ai-memory configuration shown in the office UI. */
+export type OfficeMemorySettings = {
+  /** Effective Obsidian vault directory; null when none is configured. */
+  vaultPath: string | null;
+  /** True when the path came from an explicit user preference rather than the default. */
+  vaultConfigured: boolean;
+  vaultWritable: boolean;
+  aiMemory: {
+    /** Server URL that would be used, or null when detection is unavailable. */
+    serverUrl: string | null;
+    /** True when the last probe reached the ai-memory server. */
+    reachable: boolean;
+  };
+};
+
+/** The execution session a task switch moved the task's main agent onto. */
+export type TaskSwitchResult = {
+  taskId: string;
+  sessionId: string;
+  provider: LLMProvider;
+  projectPath: string;
+  sessionName: string;
+  /** True when an existing execution session for the target agent was resumed. */
+  reused: boolean;
+};
+
 /** One archived session as returned by the archive API, carrying its own project identity because the owning project may itself be archived. */
 export type ArchivedSessionListItem = {
   sessionId: string;
@@ -1368,7 +1871,10 @@ export type ArchivedSessionListItem = {
 export type RecentConversationListItem = Pick<
   ArchivedSessionListItem,
   'sessionId' | 'provider' | 'projectId' | 'projectDisplayName' | 'sessionTitle' | 'lastActivity'
->;
+> & {
+  /** Whether the provider transcript is gone, so the row can be marked as unopenable. */
+  transcriptMissing?: boolean;
+};
 
 /**
  * The rename the sidebar currently has open, if any.
@@ -1616,3 +2122,62 @@ type TaskStatus =
 
 /** A TaskMaster task's priority; high, medium and low are the known values and the string fallback tolerates anything else TaskMaster emits. */
 type TaskPriority = 'high' | 'medium' | 'low' | string;
+
+//----------------- ROLE API KEY CONFIGURATION ------------
+/** API endpoint families supported by isolated role execution profiles. */
+export type CredentialProfileKind = 'opencode-go' | 'opencode-zen' | 'deepseek' | 'glm' | 'openai-compatible';
+
+/** Result of the last real connectivity check of an API profile's key and default model. */
+export type CredentialProfileVerification = {
+  status: 'ok' | 'error' | 'unknown';
+  message: string | null;
+  checkedAt: string | null;
+};
+
+/** User-owned API configuration metadata; secrets are never returned to the browser. */
+export type CredentialProfile = {
+  credentialId: string;
+  name: string;
+  kind: CredentialProfileKind;
+  plan: string | null;
+  baseUrl: string;
+  models: string[];
+  defaultModel: string;
+  maskedKey: string;
+  configured: boolean;
+  createdAt: string;
+  updatedAt: string;
+  verification: CredentialProfileVerification;
+};
+
+/** Authoritative quota windows (or a monetary balance) for a saved API profile; providers without an API return unavailable with a short reason. */
+export type CredentialProfileQuota = {
+  status: 'available' | 'credentials_unavailable' | 'unauthorized' | 'no_subscription' | 'unavailable';
+  windows: Array<{ id: 'rolling' | 'weekly' | 'monthly'; usedPercent: number; resetsAt: number | null }>;
+  /** Short provider-specific explanation shown when quota cannot be read. */
+  reason?: string | null;
+  /** Monetary account balance for providers that expose one instead of usage windows, e.g. DeepSeek. */
+  balance?: { currency: string; total: string } | null;
+};
+
+/** A new API profile; updates omit apiKey to retain the encrypted existing key. */
+export type CredentialProfileInput = {
+  name: string;
+  kind: CredentialProfileKind;
+  plan?: string | null;
+  baseUrl?: string;
+  models?: string[];
+  defaultModel?: string;
+  apiKey?: string;
+};
+
+/** Server-maintained endpoint and model defaults for a provider and subscription plan. */
+export type CredentialProfilePreset = {
+  id: string;
+  name: string;
+  kind: CredentialProfileKind;
+  plan: string | null;
+  baseUrl: string;
+  models: string[];
+  defaultModel: string;
+};

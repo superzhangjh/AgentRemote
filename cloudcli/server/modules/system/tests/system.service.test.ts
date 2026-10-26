@@ -1,117 +1,94 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { createSystemUpdateService } from '../system.service.js';
+import { createSystemService } from '../system.service.js';
 
-type SystemUpdateDependencies = Parameters<typeof createSystemUpdateService>[0];
+type SystemDependencies = Parameters<typeof createSystemService>[0];
 
 function createDependencies(
-  overrides: Partial<SystemUpdateDependencies> = {},
-): SystemUpdateDependencies {
+  overrides: Partial<SystemDependencies> = {},
+): SystemDependencies {
   return {
     appRoot: '/app/cloudcli',
-    homeDirectory: '/home/cloudcli',
-    installMode: 'git',
-    isPlatform: false,
     environment: { TEST_ENVIRONMENT: 'true' },
     runShellCommand: async () => ({ exitCode: 0, output: 'updated', errorOutput: '' }),
+    restartServer: async () => ({ managed: true }),
     logInfo: () => undefined,
     logError: () => undefined,
     ...overrides,
   };
 }
 
-test('git installations update from the application root', async () => {
+test('rebuild runs the build in the application root and restarts the managed server', async () => {
   const calls: unknown[][] = [];
+  let restarts = 0;
   const dependencies = createDependencies({
     runShellCommand: async (command, workingDirectory, environment) => {
       calls.push([command, workingDirectory, environment]);
-      return { exitCode: 0, output: 'git update complete', errorOutput: '' };
+      return { exitCode: 0, output: 'build complete', errorOutput: '' };
+    },
+    restartServer: async () => {
+      restarts += 1;
+      return { managed: true };
     },
   });
-  const service = createSystemUpdateService(dependencies);
+  const service = createSystemService(dependencies);
 
-  const result = await service.updateSystem();
+  const result = await service.rebuildSystem();
 
   assert.deepEqual(calls, [[
-    'git checkout main && git pull && npm install',
+    'npm run build',
     '/app/cloudcli',
     dependencies.environment,
   ]]);
+  assert.equal(restarts, 1);
   assert.deepEqual(result, {
     success: true,
-    output: 'git update complete',
-    message: 'Update completed. Please restart the server to apply changes.',
+    output: 'build complete',
+    restarting: true,
+    message: 'Rebuild completed. Restarting the server to apply changes.',
   });
 });
 
-test('global npm installations update from the user home directory', async () => {
-  const calls: unknown[][] = [];
-  const dependencies = createDependencies({
-    installMode: 'npm',
-    runShellCommand: async (command, workingDirectory, environment) => {
-      calls.push([command, workingDirectory, environment]);
-      return { exitCode: 0, output: '', errorOutput: '' };
+test('a failed rebuild keeps the running server untouched', async () => {
+  let restarts = 0;
+  const service = createSystemService(createDependencies({
+    runShellCommand: async () => ({ exitCode: 1, output: '', errorOutput: 'tsc failed' }),
+    restartServer: async () => {
+      restarts += 1;
+      return { managed: true };
     },
-  });
-  const service = createSystemUpdateService(dependencies);
-
-  const result = await service.updateSystem();
-
-  assert.deepEqual(calls, [[
-    'npm install -g @cloudcli-ai/cloudcli@latest',
-    '/home/cloudcli',
-    dependencies.environment,
-  ]]);
-  assert.equal(result.output, 'Update completed successfully');
-});
-
-test('platform installations use the platform workflow regardless of install mode', async () => {
-  const calls: unknown[][] = [];
-  const dependencies = createDependencies({
-    installMode: 'npm',
-    isPlatform: true,
-    runShellCommand: async (command, workingDirectory, environment) => {
-      calls.push([command, workingDirectory, environment]);
-      return { exitCode: 0, output: 'platform update complete', errorOutput: '' };
-    },
-  });
-  const service = createSystemUpdateService(dependencies);
-
-  await service.updateSystem();
-
-  assert.deepEqual(calls, [[
-    'npm run update:platform',
-    '/app/cloudcli',
-    dependencies.environment,
-  ]]);
-});
-
-test('failed update commands retain stdout and stderr for the existing API contract', async () => {
-  const service = createSystemUpdateService(createDependencies({
-    runShellCommand: async () => ({
-      exitCode: 1,
-      output: 'installing',
-      errorOutput: 'npm failed',
-    }),
   }));
 
-  assert.deepEqual(await service.updateSystem(), {
+  assert.deepEqual(await service.rebuildSystem(), {
     success: false,
-    error: 'Update command failed',
-    output: 'installing',
-    errorOutput: 'npm failed',
+    error: 'Build command failed',
+    output: '',
+    errorOutput: 'tsc failed',
   });
+  assert.equal(restarts, 0);
+});
+
+test('an unsupervised rebuild asks the caller to restart manually', async () => {
+  const service = createSystemService(createDependencies({
+    restartServer: async () => ({ managed: false }),
+  }));
+
+  const result = await service.rebuildSystem();
+
+  assert.equal(result.success, true);
+  assert.equal(result.restarting, false);
+  assert.equal(result.message, 'Rebuild completed. Restart the server manually to apply changes.');
 });
 
 test('process startup errors retain their message for the existing API contract', async () => {
-  const service = createSystemUpdateService(createDependencies({
+  const service = createSystemService(createDependencies({
     runShellCommand: async () => {
       throw new Error('spawn sh failed');
     },
   }));
 
-  assert.deepEqual(await service.updateSystem(), {
+  assert.deepEqual(await service.rebuildSystem(), {
     success: false,
     error: 'spawn sh failed',
   });

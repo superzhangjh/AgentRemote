@@ -1,19 +1,106 @@
+import { readFile, realpath, stat } from 'node:fs/promises';
+
 import { createOpencodeClient } from '@opencode-ai/sdk/v2';
 
 import { notifyRunFailed, notifyRunStopped } from '@/modules/notifications/index.js';
+import { sessionsDb } from '@/modules/database/index.js';
 import { createOpenCodeServerClient, findOpenCodeServerConfig, findOpenCodeSessionServerConfig } from '@/modules/providers/list/opencode/opencode-server.js';
 import { OpenCodeProviderModels } from '@/modules/providers/list/opencode/opencode-models.provider.js';
-import { appendFilesInputTag, appendImagesInputTag } from '@/shared/image-attachments.js';
+import { credentialProfilesService, resolveCredentialRuntime } from '@/modules/providers/services/credential-profiles.service.js';
+import { appendFilesInputTag, appendImagesInputTag, isAllowedImageSourcePath, normalizeImageDescriptors, resolveImageAbsolutePath, resolveImageMediaType } from '@/shared/image-attachments.js';
 import type {
   AnyRecord,
+  OpenCodeServerConfig,
   ProviderPermissionDecision,
   ProviderRuntimeContext,
   ProviderRuntimePermissionGateway,
   ProviderRuntimeWriter,
 } from '@/shared/types.js';
-import { createCompleteMessage, createNormalizedMessage } from '@/shared/utils.js';
+import { createCompleteMessage, createNormalizedMessage, readOpenCodeContextUsage } from '@/shared/utils.js';
 
 type OpenCodeClient = ReturnType<typeof createOpencodeClient>;
+
+/** Native SDK parts carry image bytes so remote OpenCode servers can read uploaded images too. */
+async function buildOpenCodeImageParts(images: unknown, cwd: string): Promise<AnyRecord[]> {
+  return Promise.all(normalizeImageDescriptors(images).map(async (image) => {
+    const resolved = resolveImageAbsolutePath(cwd, image.path);
+    if (!isAllowedImageSourcePath(resolved, cwd)) throw new Error('图片不在允许的上传或项目目录中，请重新上传。');
+    const canonical = await realpath(resolved);
+    if (!isAllowedImageSourcePath(canonical, cwd)) throw new Error('图片引用指向目录之外，请重新上传。');
+    const info = await stat(canonical);
+    const mime = resolveImageMediaType(image);
+    if (!info.isFile() || info.size > 10 * 1024 * 1024 || !mime || !['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(mime)) throw new Error('图片格式不支持，请使用不超过 10 MB 的 PNG、JPEG、GIF 或 WebP。');
+    const bytes = await readFile(canonical);
+    return { type: 'file', mime, filename: image.name, url: `data:${mime};base64,${bytes.toString('base64')}` };
+  }));
+}
+
+/**
+ * Re-checks image paths that will be handed to a CLI in the prompt instead of
+ * uploaded as native content. The websocket gateway already limits attachments
+ * to the global upload store; this keeps the runtime boundary intact when a
+ * caller reaches the runtime directly.
+ */
+async function assertOpenCodeImagePaths(images: unknown, cwd: string): Promise<void> {
+  for (const image of normalizeImageDescriptors(images)) {
+    const resolved = resolveImageAbsolutePath(cwd, image.path);
+    if (!isAllowedImageSourcePath(resolved, cwd)) throw new Error('图片不在允许的上传或项目目录中，请重新上传。');
+    let canonical: string;
+    try {
+      canonical = await realpath(resolved);
+    } catch {
+      throw new Error('图片不存在，请重新上传。');
+    }
+    if (!isAllowedImageSourcePath(canonical, cwd)) throw new Error('图片引用指向目录之外，请重新上传。');
+  }
+}
+
+/**
+ * Selects native image parts or prompt-local paths for one OpenCode turn.
+ * Desktop v2 services and models without declared image input receive paths so
+ * their CLI can open the files with its own tools. An explicit provider-level
+ * `path` request always wins. Exported for the runtime tests, which pin these
+ * fallbacks without starting a real desktop service.
+ */
+export function resolveOpenCodeImageDelivery(
+  serverConfig: OpenCodeServerConfig | undefined,
+  modelSupportsImages: boolean,
+  requestedDelivery?: 'native' | 'path',
+): 'native' | 'path' {
+  if (requestedDelivery === 'path') return 'path';
+  if (serverConfig?.id?.startsWith('service:')) return 'path';
+  return modelSupportsImages ? 'native' : 'path';
+}
+
+/**
+ * Reads the selected model's declared image-input capability. A missing or
+ * malformed catalog is treated as unsupported so the turn falls back to local
+ * paths instead of failing before the prompt reaches the CLI.
+ */
+async function readOpenCodeImageCapability(
+  client: OpenCodeClient,
+  workingDirectory: string,
+  resolvedModel: string | undefined,
+  defaultModel: string | undefined,
+  signal: AbortSignal,
+): Promise<boolean> {
+  try {
+    const catalogResult = await client.config.providers(
+      { directory: workingDirectory },
+      { throwOnError: true, signal },
+    );
+    const catalog = readRecord(catalogResult.data);
+    const modelRef = parseOpenCodeModelRef(resolvedModel || defaultModel);
+    const provider = (Array.isArray(catalog?.providers) ? catalog.providers : [])
+      .map(readRecord)
+      .find((entry) => entry?.id === modelRef?.providerID);
+    const selectedModel = modelRef ? readRecord(readRecord(provider?.models)?.[modelRef.modelID]) : null;
+    return readRecord(readRecord(selectedModel?.capabilities)?.input)?.image === true;
+  } catch (error) {
+    console.warn('[OpenCode] Unable to read the model image capability; using local file paths:', error);
+    return false;
+  }
+}
 
 /**
  * One OpenCode turn this runtime started, keyed by the app session id.
@@ -23,6 +110,7 @@ type OpenCodeClient = ReturnType<typeof createOpencodeClient>;
  */
 type ActiveOpenCodeRun = {
   client: OpenCodeClient;
+  serverConfig?: OpenCodeServerConfig;
   providerSessionId: string;
   directory: string;
   controller: AbortController;
@@ -158,6 +246,53 @@ export function resolveOpenCodePermissionRuleset(
 }
 
 /**
+ * One entry in the desktop v2 service's session permission ruleset.
+ *
+ * Mirrors the OpenAPI `Permission.Rule` schema. The v2 API evaluates the list in
+ * order and a later, more specific entry wins, so a bypass ruleset lists the
+ * wildcard first and then re-allows the defaults that would otherwise prompt.
+ */
+type OpenCodeDesktopPermissionRule = {
+  action: string;
+  resource: string;
+  effect: 'allow' | 'deny' | 'ask';
+};
+
+/**
+ * Maps the UI permission mode onto a desktop v2 service session ruleset.
+ *
+ * The v2 `/api/session` create and `/api/session/{sessionID}` update endpoints
+ * accept a `permissions` ruleset, which is how a mode reaches a desktop service
+ * session that would otherwise keep the app's own prompts. `plan` is handled by
+ * selecting the read-only `plan` agent, and `default` leaves the user's own
+ * configuration in charge. The wildcard covers every tool, while the explicit
+ * entries override the agent defaults that ask or deny (`external_directory`,
+ * `.env` reads, `question`, `subagent`, `edit`). Exported for the runtime's tests.
+ */
+export function resolveOpenCodeDesktopPermissionRuleset(
+  permissionMode: unknown,
+): OpenCodeDesktopPermissionRule[] | undefined {
+  switch (permissionMode) {
+    case 'bypassPermissions':
+      return [
+        { action: '*', resource: '*', effect: 'allow' },
+        { action: 'external_directory', resource: '*', effect: 'allow' },
+        { action: 'read', resource: '*.env', effect: 'allow' },
+        { action: 'read', resource: '*.env.*', effect: 'allow' },
+        { action: 'question', resource: '*', effect: 'allow' },
+        { action: 'subagent', resource: '*', effect: 'allow' },
+        { action: 'edit', resource: '*', effect: 'allow' },
+        { action: 'bash', resource: '*', effect: 'allow' },
+        { action: 'shell', resource: '*', effect: 'allow' },
+      ];
+    case 'acceptEdits':
+      return [{ action: 'edit', resource: '*', effect: 'allow' }];
+    default:
+      return undefined;
+  }
+}
+
+/**
  * Resolves the OpenCode reasoning-effort variant, validating it against the
  * selected model's allowed variants. Unknown models or efforts yield undefined
  * so the server keeps its own default.
@@ -284,12 +419,8 @@ function buildOpenCodeTokenBudget(tokens: Record<string, unknown> | null): AnyRe
   const cache = readRecord(tokens.cache) ?? {};
   const inputTokens = Number(tokens.input ?? 0) + Number(cache.read ?? 0);
   const outputTokens = Number(tokens.output ?? 0);
-  const used = Number(tokens.input ?? 0)
-    + outputTokens
-    + Number(tokens.reasoning ?? 0)
-    + Number(cache.read ?? 0)
-    + Number(cache.write ?? 0);
-  if (used <= 0) {
+  const used = readOpenCodeContextUsage(tokens);
+  if (used === null) {
     return null;
   }
 
@@ -307,6 +438,14 @@ async function runOpenCodeSession(
   ws: ProviderRuntimeWriter,
   context: ProviderRuntimeContext,
 ): Promise<void> {
+  const storedServerId = typeof options.sessionId === 'string' ? findSessionForAbort(options.sessionId)?.open_code_server_id : null;
+  const selectedServerId = typeof options.openCodeServerId === 'string' ? options.openCodeServerId : storedServerId;
+  const credentialId = typeof options.credentialId === 'string' ? options.credentialId
+    : selectedServerId?.startsWith('credential:') ? selectedServerId.slice('credential:'.length) : null;
+  if (credentialId) {
+    const target = await resolveCredentialRuntime(ws.userId ?? '', credentialId, { cwd: options.cwd ?? options.projectPath, model: options.model });
+    options = { ...options, ...target, credentialId };
+  }
   const {
     sessionId,
     projectPath,
@@ -316,6 +455,7 @@ async function runOpenCodeSession(
     sessionSummary,
     images,
     files,
+    imageDelivery: requestedImageDelivery,
     permissionMode,
   } = options ?? {};
 
@@ -324,10 +464,13 @@ async function runOpenCodeSession(
   // Process-map key: the app session id when the caller supplied one, so
   // abort-by-app-id always works.
   const processKey = (sessionId as string) || Date.now().toString();
-  const serverId = typeof options.openCodeServerId === 'string' ? options.openCodeServerId : null;
+  const serverId = typeof options.openCodeServerId === 'string' ? options.openCodeServerId : selectedServerId ?? null;
   const serverConfig = serverId
     ? findOpenCodeServerConfig(serverId)
     : providerSessionId ? await findOpenCodeSessionServerConfig(providerSessionId) : undefined;
+  if (serverConfig?.credentialOwnerId && Number(ws.userId) !== serverConfig.credentialOwnerId) {
+    throw new Error('无权使用此 API 配置。');
+  }
   if (serverId && !serverConfig) {
     throw new Error('Selected OpenCode instance is unavailable. Restart it or start a new chat with another instance.');
   }
@@ -336,6 +479,10 @@ async function runOpenCodeSession(
   }
   const client = createOpenCodeServerClient(serverConfig);
   const controller = new AbortController();
+  const formatRuntimeError = (error: unknown): string => {
+    const message = formatOpenCodeError(error);
+    return credentialId ? credentialProfilesService.sanitizeRuntimeError(ws.userId, credentialId, message) : message;
+  };
 
   let capturedSessionId: string | null = providerSessionId;
   let sessionCreatedSent = false;
@@ -343,6 +490,10 @@ async function runOpenCodeSession(
   let terminalNotificationSent = false;
   let terminal = false;
   let tokenBudget: AnyRecord | null = null;
+  let contextWindow: number | undefined;
+  // Session cost includes previous turns; repeated snapshots of one assistant message replace its counter.
+  let cumulativeTokens = 0;
+  const assistantTokens = new Map<string, number>();
   let streamError: string | null = null;
   const seenTextLengths = new Map<string, number>();
   const toolStates = new Map<string, string>();
@@ -358,6 +509,7 @@ async function runOpenCodeSession(
 
   const run: ActiveOpenCodeRun = {
     client,
+    serverConfig,
     providerSessionId: providerSessionId ?? '',
     directory: workingDir,
     controller,
@@ -494,18 +646,27 @@ async function runOpenCodeSession(
     }
   };
 
+  const reportBudget = (info: Record<string, unknown>): void => {
+    const budget = buildOpenCodeTokenBudget(readRecord(info.tokens));
+    if (!budget) return;
+    const id = readString(info.id) ?? 'current';
+    const contextUsed = Number(budget.used);
+    const previous = assistantTokens.get(id) ?? 0;
+    if (previous === contextUsed) return;
+    assistantTokens.set(id, contextUsed);
+    cumulativeTokens += contextUsed - previous;
+    tokenBudget = { ...budget, used: cumulativeTokens, contextUsed, ...(contextWindow ? { total: contextWindow } : {}) };
+    ws.send(createNormalizedMessage({ kind: 'status', text: 'token_budget', tokenBudget, sessionId: finalSessionId(), provider: 'opencode' }));
+  };
   const handleAssistantMessage = (info: Record<string, unknown> | null): void => {
     if (!info || info.role !== 'assistant') {
       return;
     }
 
-    const budget = buildOpenCodeTokenBudget(readRecord(info.tokens));
-    if (budget) {
-      tokenBudget = budget;
-    }
+    reportBudget(info);
 
     if (info.error != null && !streamError) {
-      streamError = formatOpenCodeError(info.error);
+      streamError = formatRuntimeError(info.error);
     }
   };
 
@@ -535,7 +696,7 @@ async function runOpenCodeSession(
       return true;
     }
     if (type === 'session.error') {
-      streamError = formatOpenCodeError(properties.error ?? properties.message);
+      streamError = formatRuntimeError(properties.error ?? properties.message);
       return true;
     }
     if (type === 'message.updated') {
@@ -559,7 +720,9 @@ async function runOpenCodeSession(
 
   try {
     const resolvedModel = await context.resolveResumeModel(sessionId as string | undefined, model as string | undefined);
+    const desktopService = serverConfig?.id?.startsWith('service:') === true;
     let effortModels: AnyRecord | undefined;
+    // The actual catalog supplies context capacity as well as model variants.
     try {
       effortModels = (serverId
         ? await new OpenCodeProviderModels().getSupportedModels(serverId)
@@ -567,19 +730,153 @@ async function runOpenCodeSession(
     } catch (error) {
       console.warn('[OpenCode] Unable to load provider models for effort validation:', error);
     }
+    const modelOption = (Array.isArray(effortModels?.OPTIONS) ? effortModels.OPTIONS : []).map(readRecord).find((option) => option?.value === resolvedModel);
+    const reportedContextWindow = Number(modelOption?.contextWindow);
+    if (Number.isFinite(reportedContextWindow) && reportedContextWindow > 0) contextWindow = reportedContextWindow;
     const resolvedEffort = resolveOpenCodeEffort(resolvedModel, effort, effortModels);
 
-    const runProviderSessionId = await ensureOpenCodeRunSession(
-      client,
-      workingDir,
-      providerSessionId,
-      sessionSummary as string | undefined,
-      permissionMode,
+    const imageDescriptors = normalizeImageDescriptors(images);
+    // Native parts are best when both the server and the selected model accept
+    // bytes. Everything else keeps the existing <images_input> path block in
+    // the prompt text, which lets the CLI read the uploaded file itself.
+    const modelSupportsImages = imageDescriptors.length > 0 && !desktopService
+      ? await readOpenCodeImageCapability(
+          client,
+          workingDir,
+          resolvedModel,
+          readString(effortModels?.DEFAULT) ?? undefined,
+          controller.signal,
+        )
+      : false;
+    const imageDelivery = resolveOpenCodeImageDelivery(
+      serverConfig,
+      modelSupportsImages,
+      requestedImageDelivery === 'path' ? 'path' : undefined,
     );
+    let imageParts: AnyRecord[] = [];
+    if (imageDescriptors.length > 0) {
+      if (imageDelivery === 'native') {
+        imageParts = await buildOpenCodeImageParts(images, workingDir);
+      } else {
+        await assertOpenCodeImagePaths(images, workingDir);
+      }
+    }
+    const requestDesktop = async (path: string, method = 'GET', body?: AnyRecord): Promise<AnyRecord> => {
+      const response = await fetch(new URL(path, serverConfig!.url), {
+        method,
+        headers: { ...serverConfig!.headers, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+        ...(body ? { body: JSON.stringify(body) } : {}),
+        signal: controller.signal,
+      });
+      if (!response.ok) {
+        throw new Error(`OpenCode request failed (${response.status}): ${await response.text()}`);
+      }
+      return response.status === 204 ? {} : response.json() as Promise<AnyRecord>;
+    };
+
+    let runProviderSessionId: string;
+    if (desktopService) {
+      const modelRef = parseOpenCodeModelRef(resolvedModel);
+      // Only the server's own catalog is authoritative. `getSupportedModels`
+      // falls back to the curated list when the server is slow or unreachable,
+      // and that list cannot know about models the live install has added — so
+      // a missing entry there must not reject the stored selection. A null
+      // result means the catalog could not be read; the prompt call reports the
+      // real failure in that case.
+      const availableModels = modelRef && serverId
+        ? await new OpenCodeProviderModels().getServerModelValues(serverId)
+        : null;
+      if (modelRef && resolvedModel && availableModels && !availableModels.has(resolvedModel)) {
+        throw new Error(`The selected OpenCode model is unavailable: ${resolvedModel}. Choose a model from this client's current model list.`);
+      }
+      // The v2 service keeps its own permission prompts unless the turn's mode
+      // is written onto the session; without this a bypass mode never reaches it.
+      const desktopPermissions = resolveOpenCodeDesktopPermissionRuleset(permissionMode);
+      if (providerSessionId) {
+        runProviderSessionId = providerSessionId;
+        if (modelRef) {
+          await requestDesktop(`/api/session/${encodeURIComponent(runProviderSessionId)}/model`, 'POST', {
+            model: { id: modelRef.modelID, providerID: modelRef.providerID, ...(resolvedEffort ? { variant: resolvedEffort } : {}) },
+          });
+        }
+        if (desktopPermissions) {
+          try {
+            await requestDesktop(`/api/session/${encodeURIComponent(runProviderSessionId)}`, 'PATCH', { permissions: desktopPermissions });
+          } catch (error) {
+            // A session the server no longer exposes still gets a run attempt;
+            // the prompt call surfaces the real failure if the session is gone.
+            console.warn('[OpenCode] Unable to apply session permissions on the desktop service:', error);
+          }
+        }
+      } else {
+        const created = await requestDesktop('/api/session', 'POST', {
+          location: { directory: workingDir },
+          ...(sessionSummary ? { title: sessionSummary } : {}),
+          ...(permissionMode === 'plan' ? { agent: 'plan' } : {}),
+          ...(desktopPermissions ? { permissions: desktopPermissions } : {}),
+          ...(modelRef ? { model: { id: modelRef.modelID, providerID: modelRef.providerID, ...(resolvedEffort ? { variant: resolvedEffort } : {}) } } : {}),
+        });
+        runProviderSessionId = readString(readRecord(created.data)?.id) ?? '';
+        if (!runProviderSessionId) throw new Error('OpenCode server did not return a session id.');
+      }
+    } else {
+      runProviderSessionId = await ensureOpenCodeRunSession(
+        client,
+        workingDir,
+        providerSessionId,
+        sessionSummary as string | undefined,
+        permissionMode,
+      );
+    }
     run.providerSessionId = runProviderSessionId;
     registerSession(runProviderSessionId);
     activeOpenCodeRuns.set(processKey, run);
 
+    try {
+      const initial = desktopService ? await requestDesktop(`/api/session/${encodeURIComponent(runProviderSessionId)}`)
+        : await client.session.get({ sessionID: runProviderSessionId, directory: workingDir });
+      const sessionInfo = readRecord(initial.data);
+      cumulativeTokens = readOpenCodeContextUsage(sessionInfo?.tokens) ?? 0;
+    } catch { /* A missing aggregate does not prevent a run or invent context capacity. */ }
+
+    if (desktopService) {
+      const promptText = appendFilesInputTag(appendImagesInputTag(command?.trim() || '', images), files);
+      const previousMessages = await requestDesktop(`/api/session/${encodeURIComponent(runProviderSessionId)}/message?limit=100`);
+      const previousIds = new Set((Array.isArray(previousMessages.data) ? previousMessages.data : [])
+        .map((entry) => readString(readRecord(entry)?.id)));
+      await requestDesktop(`/api/session/${encodeURIComponent(runProviderSessionId)}/prompt`, 'POST', { text: promptText });
+      let settled = false;
+      const pollDeadline = Date.now() + 60 * 60 * 1000;
+      for (let attempt = 0; Date.now() < pollDeadline && !settled; attempt++) {
+        if (controller.signal.aborted) return;
+        const messages = await requestDesktop(`/api/session/${encodeURIComponent(runProviderSessionId)}/message?limit=100`);
+        const entries = Array.isArray(messages.data) ? messages.data : [];
+        for (const entry of entries.reverse()) {
+          const message = readRecord(entry);
+          if (!message) continue;
+          if (previousIds.has(readString(message.id))) continue;
+          if (message.type === 'idle') {
+            settled = true;
+            if (message.outcome === 'failed') streamError = 'OpenCode execution failed. Check the selected model and this client’s account settings.';
+            continue;
+          }
+          if (message.type !== 'assistant') continue;
+          const messageId = readString(message.id) ?? '';
+          const content = Array.isArray(message.content) ? message.content : [];
+          content.forEach((item, index) => {
+            const part = readRecord(item);
+            if (!part) return;
+            handlePart({ ...part, id: readString(part.id) ?? `${messageId}:${index}`, messageID: messageId, tool: part.name });
+          });
+          reportBudget(message);
+          if (message.error) streamError = formatRuntimeError(message.error);
+          if (message.finish && message.finish !== 'tool-calls') settled = true;
+        }
+        // Show the first answer promptly, then back off while a long tool runs.
+        if (!settled) await new Promise((resolve) => setTimeout(resolve, attempt < 20 ? 250 : 1000));
+      }
+      if (!settled) throw new Error('OpenCode did not finish the session within one hour.');
+    } else {
     // Subscribe before prompting so no streamed part is missed between the
     // prompt being admitted and the stream attaching.
     const { stream } = await client.event.subscribe(
@@ -599,14 +896,15 @@ async function runOpenCodeSession(
       }
     })();
 
-    const promptText = appendFilesInputTag(
-      appendImagesInputTag(command?.trim() || '', images),
-      files,
-    );
+    // Keep stable stored references for the existing history adapters. Native
+    // file parts below add image bytes when the server and model accept them;
+    // otherwise this path block is how the CLI finds the uploaded files.
+    const promptText = appendFilesInputTag(appendImagesInputTag(command?.trim() || '', images), files);
     const parts: AnyRecord[] = [];
     if (promptText.trim()) {
       parts.push({ type: 'text', text: promptText });
     }
+    parts.push(...imageParts);
 
     const promptBody: AnyRecord = {
       sessionID: runProviderSessionId,
@@ -626,6 +924,7 @@ async function runOpenCodeSession(
 
     await client.session.promptAsync(promptBody as never);
     await consumeEvents;
+    }
 
     if (run.aborted) {
       return;
@@ -635,14 +934,18 @@ async function runOpenCodeSession(
       throw new Error(streamError);
     }
 
-    // The session's own counters are authoritative; fall back to the tokens
-    // streamed on the assistant message when the server does not report them.
+    // Session counters are cumulative cost, never context occupancy. Preserve
+    // the latest assistant context while reconciling the final aggregate.
     try {
-      const session = await client.session.get({
-        sessionID: runProviderSessionId,
-        directory: workingDir,
-      });
-      tokenBudget = buildOpenCodeTokenBudget(readRecord(readRecord(session.data)?.tokens)) ?? tokenBudget;
+      if (!desktopService) {
+        const session = await client.session.get({
+          sessionID: runProviderSessionId,
+          directory: workingDir,
+        });
+        const aggregate = buildOpenCodeTokenBudget(readRecord(readRecord(session.data)?.tokens));
+        const latestBudget = readRecord(tokenBudget);
+        if (aggregate && latestBudget) tokenBudget = { ...aggregate, contextUsed: latestBudget.contextUsed, ...(contextWindow ? { total: contextWindow } : {}) };
+      }
     } catch {
       // Token usage is best-effort; a failed read must not fail the run.
     }
@@ -671,7 +974,7 @@ async function runOpenCodeSession(
       return;
     }
 
-    const message = formatOpenCodeError(error);
+    const message = formatRuntimeError(error);
     if (!completeSent) {
       completeSent = true;
       ws.send(createNormalizedMessage({
@@ -683,28 +986,71 @@ async function runOpenCodeSession(
       ws.send(createCompleteMessage({ provider: 'opencode', sessionId: finalSessionId(), exitCode: 1 }));
     }
     notifyTerminalState({ error: message });
-    throw error instanceof Error ? error : new Error(message);
+    throw credentialId ? new Error(message) : error instanceof Error ? error : new Error(message);
   } finally {
     activeOpenCodeRuns.delete(processKey);
   }
 }
 
-function abortOpenCodeSession(sessionId: string): boolean {
-  const run = activeOpenCodeRuns.get(sessionId);
-  if (!run) {
+/** Interrupts one provider-session execution in the dialect its server understands. */
+async function interruptOpenCodeSession(
+  client: OpenCodeClient,
+  serverConfig: OpenCodeServerConfig | undefined,
+  providerSessionId: string,
+  directory: string,
+): Promise<boolean> {
+  try {
+    if (serverConfig?.id?.startsWith('service:')) {
+      await client.v2.session.interrupt({ sessionID: providerSessionId });
+    } else {
+      await client.session.abort({ sessionID: providerSessionId, directory });
+    }
+    return true;
+  } catch {
+    // A local controller cancellation is not proof the server stopped writing.
     return false;
   }
+}
 
-  run.aborted = true;
-  run.controller.abort();
-  void run.client.session
-    .abort({ sessionID: run.providerSessionId, directory: run.directory })
-    .catch(() => {
-      // The local teardown already stopped the run; a failed server abort is
-      // not worth surfacing.
-    });
-  activeOpenCodeRuns.delete(sessionId);
-  return true;
+/** Reads the session row for an untracked abort; a lookup failure means nothing is stoppable. */
+function findSessionForAbort(sessionId: string): ReturnType<typeof sessionsDb.getSessionById> {
+  try {
+    return sessionsDb.getSessionById(sessionId);
+  } catch {
+    return null;
+  }
+}
+
+async function abortOpenCodeSession(sessionId: string): Promise<boolean> {
+  const run = activeOpenCodeRuns.get(sessionId);
+  if (run) {
+    const stopped = await interruptOpenCodeSession(run.client, run.serverConfig, run.providerSessionId, run.directory);
+    if (!stopped) return false;
+    run.aborted = true;
+    run.controller.abort();
+    activeOpenCodeRuns.delete(sessionId);
+    return true;
+  }
+
+  // No CloudCLI-owned run is tracked: it may have been started by another
+  // client, or a restart dropped the in-memory run. The provider session can
+  // still be live, so interrupt it directly instead of reporting nothing to
+  // stop.
+  const session = findSessionForAbort(sessionId);
+  const providerSessionId = session?.provider_session_id;
+  if (!providerSessionId) {
+    return false;
+  }
+  const serverConfig = await findOpenCodeSessionServerConfig(providerSessionId);
+  if (!serverConfig) {
+    return false;
+  }
+  return interruptOpenCodeSession(
+    createOpenCodeServerClient(serverConfig),
+    serverConfig,
+    providerSessionId,
+    session?.project_path ?? '',
+  );
 }
 
 /**

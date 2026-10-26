@@ -15,9 +15,11 @@ import {
     closeSessionsWatcher,
     initializeSessionsWatcher,
     installOpenCodePermissionGateway,
+    providerCredentialsService,
+    credentialProfilesService,
     providerRuntimeService,
 } from '@/modules/providers/index.js';
-import { createWebSocketServer } from '@/modules/websocket/index.js';
+import { createWebSocketServer, resumeInterruptedChatRuns } from '@/modules/websocket/index.js';
 
 import { getConnectableHost } from '../shared/networkHosts.js';
 
@@ -53,6 +55,7 @@ import browserUseRoutes from './modules/browser-use/browser-use.routes.js';
 import { assetsRoutes } from './modules/assets/index.js';
 import { fileTreeRoutes } from './modules/file-tree/index.js';
 import { worktreesRoutes } from './modules/worktrees/index.js';
+import { tasksRoutes, workItemsService, initializeTaskMaintenance } from './modules/tasks/index.js';
 import browserUseMcpRoutes from './modules/browser-use/browser-use-mcp.routes.js';
 import { browserUseService } from './modules/browser-use/browser-use.service.js';
 import { initializeDatabase, sessionsDb } from './modules/database/index.js';
@@ -84,8 +87,6 @@ const RUNNING_VERSION = (() => {
 })();
 const systemRoutes = createSystemModule({
     appRoot: APP_ROOT,
-    installMode,
-    isPlatform: IS_PLATFORM,
 });
 console.log('SERVER_PORT from env:', process.env.SERVER_PORT);
 
@@ -93,6 +94,8 @@ const app = express();
 const server = http.createServer(app);
 const queryClaude = providerRuntimeService.getRunner('claude');
 const queryCursor = providerRuntimeService.getRunner('cursor');
+const queryGemini = providerRuntimeService.getRunner('gemini');
+const queryAntigravity = providerRuntimeService.getRunner('antigravity');
 const queryCodex = providerRuntimeService.getRunner('codex');
 const queryOpenCode = providerRuntimeService.getRunner('opencode');
 const gitRoutes = createGitModule({
@@ -102,6 +105,8 @@ const gitRoutes = createGitModule({
 const agentRoutes = createAgentModule({
     queryClaude,
     queryCursor,
+    queryGemini,
+    queryAntigravity,
     queryCodex,
     queryOpenCode,
 });
@@ -188,6 +193,9 @@ app.use('/api/git', authenticateToken, gitRoutes);
 // Git worktree management (protected)
 app.use('/api/worktrees', authenticateToken, worktreesRoutes);
 
+// Task / execution-session layering and in-task agent switching (protected)
+app.use('/api/tasks', authenticateToken, tasksRoutes);
+
 // TaskMaster API Routes (protected)
 app.use('/api/taskmaster', authenticateToken, taskmasterRoutes);
 
@@ -265,6 +273,19 @@ app.get('*', (req, res) => {
     // Skip requests for static assets (files with extensions)
     if (path.extname(req.path)) {
         return res.status(404).send('Not found');
+    }
+
+    // An unmatched API route is a 404, never the SPA. Serving index.html here
+    // makes a client fail parsing HTML as JSON ("Unexpected token '<'") instead
+    // of seeing which route was missing.
+    if (req.path.startsWith('/api/')) {
+        return res.status(404).json({
+            success: false,
+            error: {
+                code: 'NOT_FOUND',
+                message: `No API route for ${req.method} ${req.path}`,
+            },
+        });
     }
 
     // Only serve index.html for HTML routes, not for static assets
@@ -383,6 +404,11 @@ async function startServer() {
         // Initialize authentication database
         await initializeDatabase();
 
+        // Apply server-stored provider API keys before any runtime spawns a
+        // child, so Claude/Codex/OpenCode can run headless without a desktop
+        // login when a key is configured.
+        providerCredentialsService.applyToEnvironment();
+
         // Configure Web Push (VAPID keys)
         configureWebPush();
 
@@ -421,9 +447,23 @@ async function startServer() {
             // Give the OpenCode runtime the bridge's approval gateway before
             // the bridge starts so approvals can be answered from any client.
             installOpenCodePermissionGateway(openCodePermissionGateway);
+            // Restore private API-key servers before approvals and interrupted turns reconnect.
+            await credentialProfilesService.restoreRuntimes();
             // Mirror activity from an externally-managed OpenCode server so the
             // phone shows running state and approval/question notifications.
-            startOpenCodeBridge();
+            await startOpenCodeBridge();
+            // Re-dispatch the turns a restart killed mid-flight. Registered
+            // synchronously, so it must run before the scheduled-message poll
+            // below can claim the same session.
+            resumeInterruptedChatRuns(providerRuntimeService);
+            // Delegated worker turns are deliberately non-resumable, so mark
+            // the items that were running as interrupted instead of replaying
+            // file changes that may already have been applied.
+            const interruptedWorkItems = workItemsService.recoverOnStartup();
+            if (interruptedWorkItems > 0) {
+                console.log(`[Tasks] Marked ${interruptedWorkItems} interrupted work item(s) for review`);
+            }
+            initializeTaskMaintenance();
             // Sends anything that came due while the server was not running,
             // then keeps polling.
             initializeScheduledMessageDispatcher(providerRuntimeService);
@@ -468,6 +508,7 @@ async function startServer() {
         closeScheduledMessageDispatcher();
         // Clean up plugin processes on shutdown
         const shutdownRuntimeServices = async () => {
+            credentialProfilesService.stopRuntimes();
             try {
                 await browserUseService.stopAllSessions();
             } catch (err) {

@@ -12,12 +12,12 @@ import {
 } from 'lucide-react';
 
 import type { PermissionMode } from '@/shared/types';
-import { useComposerMenuAnchor } from '@/modules/chat/hooks/useComposerMenuAnchor';
+import { usePopoverMenuAnchor } from '@/shared/hooks/usePopoverMenuAnchor';
 import {
-  ComposerMenuHeading,
-  ComposerMenuItem,
-  ComposerMenuSurface,
-} from '@/modules/chat/composer/ComposerMenuPrimitives';
+  PopoverMenuHeading,
+  PopoverMenuItem,
+  PopoverMenuSurface,
+} from '@/shared/ui';
 
 type ModeAppearance = {
   icon: LucideIcon;
@@ -90,7 +90,7 @@ function ComposerPermissionMenu({
   const { t } = useTranslation('chat');
   const [isOpen, setIsOpen] = useState(false);
   const close = useCallback(() => setIsOpen(false), []);
-  const { triggerRef, menuRef, anchor, updateAnchor } = useComposerMenuAnchor(isOpen, close, 22 * 16);
+  const { triggerRef, menuRef, anchor, updateAnchor } = usePopoverMenuAnchor(isOpen, close, 22 * 16);
 
   if (permissionModes.length === 0) {
     return null;
@@ -122,13 +122,13 @@ function ComposerPermissionMenu({
       </button>
 
       {isOpen && anchor && createPortal(
-        <ComposerMenuSurface anchor={anchor} menuRef={menuRef} ariaLabel={heading}>
-          <ComposerMenuHeading>{heading}</ComposerMenuHeading>
+        <PopoverMenuSurface anchor={anchor} menuRef={menuRef} ariaLabel={heading}>
+          <PopoverMenuHeading>{heading}</PopoverMenuHeading>
           {permissionModes.map((mode) => {
             const appearance = getAppearance(mode);
             const ModeIcon = appearance.icon;
             return (
-              <ComposerMenuItem
+              <PopoverMenuItem
                 key={mode}
                 icon={<ModeIcon className="h-4 w-4" />}
                 label={t(`codex.modes.${mode}`, { defaultValue: mode })}
@@ -142,7 +142,7 @@ function ComposerPermissionMenu({
               />
             );
           })}
-        </ComposerMenuSurface>,
+        </PopoverMenuSurface>,
         document.body,
       )}
     </>

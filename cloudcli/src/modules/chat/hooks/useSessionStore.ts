@@ -305,11 +305,8 @@ function isAssistantTextEchoedInSameTurnOnServer(
 }
 
 /**
- * After `finalizeStreaming`, the client holds a synthetic assistant `text` row
- * while the sessions API soon returns the same reply with a different id.
- * Those sit back-to-back in merged order and look like duplicate bubbles until
- * A persisted-tail refresh reconciles realtime. Collapse same-text assistant rows and
- * stream_placeholder → text when content matches.
+ * Persisted replies can overlap realtime rows with different ids. Collapse
+ * adjacent exact echoes and final text that repeats a streamed reply's suffix.
  */
 function dedupeAdjacentAssistantEchoes(merged: NormalizedMessage[]): NormalizedMessage[] {
   const out: NormalizedMessage[] = [];
@@ -319,9 +316,15 @@ function dedupeAdjacentAssistantEchoes(merged: NormalizedMessage[]): NormalizedM
       if (prev.kind === 'stream_delta' && m.kind === 'text' && m.role === 'assistant') {
         const ps = (prev.content || '').trim();
         const ms = (m.content || '').trim();
-        if (ps.length > 0 && ps === ms) {
-          out[out.length - 1] = m;
-          continue;
+        if (ps.length > 0 && ms.length > 0) {
+          if (ps === ms) {
+            out[out.length - 1] = m;
+            continue;
+          }
+          // Codex sends both agent-message deltas and a final text item. Some
+          // app-server versions report only the final delta again in that
+          // item, so don't render a suffix already present in the stream.
+          if (ps.endsWith(ms)) continue;
         }
       }
       if (
@@ -331,7 +334,8 @@ function dedupeAdjacentAssistantEchoes(merged: NormalizedMessage[]): NormalizedM
         && m.role === 'assistant'
       ) {
         const ms = (m.content || '').trim();
-        if (ms.length > 0 && ms === (prev.content || '').trim()) {
+        const ps = (prev.content || '').trim();
+        if (ms.length > 0 && (ms === ps || (ms.length < ps.length && ps.endsWith(ms)))) {
           continue;
         }
       }
@@ -558,12 +562,19 @@ async function refreshLatestSlotFromServer(
       nextHasMore = false;
     } else if (mergedPage.overlapLength > 0) {
       nextServerMessages = mergedPage.messages;
+      if (!previousHasMore && latestPage.total > nextServerMessages.length) {
+        const restoredHistory = await requestSessionHistoryPage(sessionId, { limit: null, offset: 0 }, slot.provider);
+        if (!canRequest()) return { applied: false, changed: false, deferred: true };
+        nextServerMessages = restoredHistory.messages;
+        nextHasMore = restoredHistory.hasMore;
+      } else {
       nextHasMore = resolveLatestPagePagination(
         previousServerMessages.length,
         nextServerMessages.length,
         previousHasMore,
         oldestFetchedPage.hasMore,
       ).hasMore;
+      }
     }
   }
 

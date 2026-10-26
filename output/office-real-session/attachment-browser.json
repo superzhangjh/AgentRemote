@@ -1,0 +1,24 @@
+{
+  "teamTask": "3274e76a-e77a-4eeb-acec-d4f78670c60f",
+  "logs": [
+    {
+      "path": "/api/tasks/3274e76a-e77a-4eeb-acec-d4f78670c60f/integrate",
+      "status": 200
+    },
+    {
+      "path": "/api/assets/files",
+      "status": 200
+    },
+    {
+      "path": "/api/tasks/3274e76a-e77a-4eeb-acec-d4f78670c60f/message",
+      "status": 200
+    },
+    {
+      "path": "/api/tasks/3274e76a-e77a-4eeb-acec-d4f78670c60f/approvals/per_1297ac76c001P8PjQiS1yEDeaw",
+      "status": 200
+    }
+  ],
+  "uploaded": [
+    "/Users/zhangjianhong/.cloudcli/assets/1791697264385-541567797-agentremote-smoke-note.txt"
+  ]
+}

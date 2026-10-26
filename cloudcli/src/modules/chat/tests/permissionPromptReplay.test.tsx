@@ -34,8 +34,8 @@ const renderHandlers = (provider: LLMProvider = 'claude') => {
     setPendingPermissionRequests: (next) => {
       pending = typeof next === 'function' ? next(pending) : next;
     },
-    streamTimerRef: { current: null },
-    accumulatedStreamRef: { current: '' },
+    streamTimersRef: { current: new Map() },
+    accumulatedStreamsRef: { current: new Map() },
     lastSeqRef: { current: new Map() },
     statusCheckSentAtRef: { current: new Map() },
     requestLatestMessages: async () => {},

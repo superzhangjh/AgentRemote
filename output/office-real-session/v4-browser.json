@@ -1,0 +1,13 @@
+{
+  "taskId": "388d1894-d936-4b2a-80e2-ba363a416fd1",
+  "logs": [
+    {
+      "path": "/api/tasks/auto",
+      "status": 201
+    },
+    {
+      "path": "/api/tasks/388d1894-d936-4b2a-80e2-ba363a416fd1/integrate",
+      "status": 200
+    }
+  ]
+}

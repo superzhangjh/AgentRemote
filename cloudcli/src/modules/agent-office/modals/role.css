@@ -1,0 +1,120 @@
+/* Reusable pixel identities and global role management. */
+.office-agent-icon { display: inline-flex; vertical-align: middle; flex: none; color: #1b2b43; }
+.office-agent-brand { display: block; width: 100%; height: 100%; shape-rendering: auto; image-rendering: auto; }
+.office-animal-avatar { display: block; flex: none; image-rendering: pixelated; }
+.office-role-avatar { position: relative; display: inline-flex; flex: none; vertical-align: middle; }
+.office-role-avatar > .office-animal-avatar { width: 100%; height: 100%; }
+/* The badge hangs below the avatar's bottom edge so it reads as an overlay instead of covering the portrait; the offset scales with the avatar so every size matches. */
+.office-avatar-agent { position: absolute; right: -10%; bottom: -16%; display: inline-flex; align-items: center; justify-content: center; padding: 1px; border: 1px solid var(--office-line, #dfe7f1); border-radius: 50%; background: var(--office-paper, #fff); }
+.office-role-agent-info { display: grid; min-width: 0; gap: 4px; color: var(--office-muted); font-size: 12px; overflow-wrap: anywhere; }
+.office-role-agent-info > small { font-size: 12px; }
+.office-role-tuning { display: flex; flex-wrap: wrap; gap: 4px; }
+.office-role-tuning > span { padding: 1px 5px; border-radius: 4px; background: var(--office-soft, #eaf3ff); font-size: 10px; }
+.office-person-settings { display: flex; flex: 1; min-height: 0; overflow: hidden; }
+.office-person-settings > .office-role-page { max-width: none; margin: 0; }
+.office-person-settings .office-role-layout > header { display: none; }
+/* Inline settings use the workbench's scroll region instead of a second full-height page. */
+.office-person-body .office-person-settings { display: block; overflow: visible; }
+.office-person-body .office-person-settings :is(.office-role-page, .office-role-layout, .office-role-form, .office-form-body) { height: auto; overflow: visible; }
+.office-role-provider, .office-role-agent-row { display: inline-flex; align-items: center; gap: 6px; }
+.office-root .office-role-inline strong, .office-root .office-role-card-title > strong,
+.office-root .office-team-row-name strong, .office-root .office-desk-info > strong,
+.office-root .office-person-identity h2, .office-root .office-node-owner strong,
+.office-root .office-chat-author strong, .office-root .office-role-identity h2,
+.office-root .office-work-owner > span > strong { display: inline-flex; align-items: center; gap: 5px; }
+.office-role-page { max-width: 980px; margin: 0 auto; }
+.office-role-filters { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; margin-bottom: 10px; }
+.office-role-filters label { min-width: 0; }
+.office-role-group { margin-bottom: 14px; }
+.office-role-group > h3 { display: flex; align-items: center; gap: 6px; margin: 0 0 8px; color: var(--office-ink); font-size: 13px; }
+.office-role-group > h3 > small { color: var(--office-muted); font-size: 11px; font-weight: 400; }
+.office-role-chain { display: block; margin-top: 3px; color: var(--office-accent); font-size: 11px; overflow-wrap: anywhere; }
+/* The chain editor lists every Agent in execution order; the preferred row carries the tuning controls. */
+.office-agent-chain { display: grid; gap: 6px; border-top: 1px solid var(--office-line); padding-top: 8px; }
+.office-agent-chain-title { margin: 0; color: var(--office-ink); font-size: 13px; }
+.office-agent-chain-empty { margin: 0; padding: 10px; border: 1px dashed var(--office-line); border-radius: var(--office-control-radius, 10px); color: var(--office-muted); font-size: 12px; }
+.office-agent-chain-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.office-agent-chain-row { display: grid; gap: 6px; padding: 10px; border: 1px solid var(--office-line); border-radius: var(--office-control-radius, 10px); background: var(--office-surface, #f7f9fd); }
+.office-agent-chain-preferred { border-color: var(--office-accent); background: var(--office-soft, #eaf3ff); }
+.office-agent-chain-head { display: flex; align-items: center; gap: 8px; }
+.office-agent-chain-position { flex: none; padding: 1px 5px; border-radius: 4px; background: var(--office-soft, #eaf3ff); font-size: 10px; }
+.office-agent-chain-preferred > .office-agent-chain-head .office-agent-chain-position { background: var(--office-paper, #fff); color: var(--office-accent); }
+.office-agent-chain-name { display: inline-flex; flex: 1; min-width: 0; align-items: center; gap: 5px; font-size: 13px; overflow-wrap: anywhere; }
+.office-agent-chain-row .office-actions { display: flex; flex: none; gap: 6px; }
+.office-agent-chain-row .office-actions > button { min-height: 30px; font-size: 12px; }
+.office-agent-chain-tuning { grid-template-columns: 1fr; }
+.office-agent-chain-options { display: flex; flex-wrap: wrap; gap: 6px; }
+.office-root .office-agent-chain-options > button { flex: 1 1 40%; min-width: 120px; min-height: 36px; font-size: 12px; }
+.office-role-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 12px; }
+.office-role-card { min-width: 0; padding: 16px; border: 1px solid var(--office-line); border-radius: var(--office-card-radius, 16px); background: var(--office-paper); box-shadow: var(--office-card-shadow); }
+.office-role-card-heading { display: flex; align-items: flex-start; gap: 10px; }
+.office-role-card-info { display: grid; flex: 1; min-width: 0; gap: 4px; }
+.office-role-card-title { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; }
+.office-role-card-title > strong { min-width: 0; font-size: 14px; overflow-wrap: anywhere; font-weight: 700; }
+.office-role-card-provider, .office-role-inheritance { color: var(--office-muted); font-size: 12px; overflow-wrap: anywhere; }
+.office-role-card-provider > span { min-width: 0; }
+.office-role-status { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.office-role-duties { flex: 1; min-width: 0; text-align: right; }
+.office-role-duties > summary { min-height: 36px; color: var(--office-muted); font-size: 12px; }
+.office-role-duties > p { padding: 8px 0; text-align: left; color: var(--office-muted); font-size: 12px; }
+.office-role-status:has(.office-role-duties[open]) > .office-role-duties { flex-basis: 100%; }
+.office-role-card-actions { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 8px; border-top: 1px solid var(--office-line); }
+.office-root .office-role-card-actions > button { flex: 1; min-width: 72px; font-size: 12px; }
+.office-role-delete { padding-top: 10px; margin-top: 10px; border-top: 1px solid var(--office-line); }
+.office-role-delete p { font-size: 12px; }
+.office-role-delete button { margin-right: 8px; }
+.office-role-card.needs-configuration { border-color: #dcc69f; }
+.office-role-card.needs-configuration::before { content: '本次任务所需'; display: block; margin-bottom: 8px; font-size: 12px; color: #876230; }
+.office-role-default { display: flex; align-items: center; gap: 10px; padding: 16px; border: 1px solid var(--office-line); border-radius: var(--office-card-radius, 16px); background: var(--office-soft); box-shadow: var(--office-card-shadow); }
+.office-role-default > div { flex: 1; min-width: 0; }
+.office-role-default strong { font-size: 13px; }
+.office-role-default small { display: block; margin: 4px 0; overflow-wrap: anywhere; }
+.office-role-default p { margin: 0; color: var(--office-muted); font-size: 12px; }
+.office-role-default > button { flex: none; }
+.office-role-avatar-preview, .office-role-identity { display: flex; align-items: center; gap: 12px; padding: 14px; border: 1px solid var(--office-line); border-radius: var(--office-card-radius, 16px); background: var(--office-paper); }
+.office-role-avatar-preview > div, .office-role-identity > div { display: grid; flex: 1; min-width: 0; gap: 4px; }
+.office-role-avatar-preview small, .office-role-identity small { color: var(--office-muted); overflow-wrap: anywhere; }
+.office-role-avatar-preview h2 { margin: 0; font-size: 16px; }
+.office-role-identity .office-role-note { margin: 0; }
+.office-role-project { display: grid; gap: 4px; padding: 10px 0; border-bottom: 1px solid var(--office-line); }
+.office-role-project strong { font-size: 13px; overflow-wrap: anywhere; }
+.office-role-project small { color: var(--office-muted); }
+.office-role-custom > summary { font-size: 13px; }
+.office-animal-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(62px, 1fr)); gap: 8px; padding: 8px 0; }
+.office-root .office-animal-grid button { display: flex; flex-direction: column; gap: 5px; min-height: 74px; padding: 7px 4px; font-size: 12px; }
+.office-animal-grid .office-animal-avatar { width: 36px; height: 36px; }
+.office-root .office-animal-grid button[aria-pressed=true] { border-color: var(--office-accent); background: var(--office-soft); color: var(--office-accent); }
+.office-fatigue { display: inline-block; padding: 2px 6px; border-radius: 7px; background: #eef3fa; color: var(--office-muted); font-size: 12px; font-weight: 400; line-height: 1.4; }
+.office-fatigue-energetic, .office-fatigue-working { color: var(--office-accent); background: var(--office-soft); }
+.office-fatigue-tired { color: #876230; background: #fff6e9; }
+.office-fatigue-exhausted { color: #ad4545; background: #fdf0f0; }
+@media (max-width: 767px) {
+  .office-role-grid { grid-template-columns: 1fr; }
+  .office-role-default { align-items: flex-start; }
+  .office-role-default > button { width: 92px; font-size: 12px; }
+}
+
+.office-agent-chain-head { flex-wrap: wrap; }
+.office-agent-chain-options > button { display: flex; align-items: center; justify-content: flex-start; gap: 7px; min-width: 0; text-align: left; }
+.office-agent-chain-options > button > svg { flex: none; }
+.office-agent-chain-options > button > span { min-width: 0; overflow-wrap: anywhere; }
+.office-role-usage-summary { display: grid; gap: 10px; margin: 10px 0 14px; padding: 14px; border: 1px solid var(--office-line); border-radius: 12px; background: var(--office-surface); }
+.office-role-usage-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.office-role-usage-heading > strong { font-size: 13px; }
+.office-role-usage-heading > span { padding: 3px 8px; border-radius: 999px; background: var(--office-soft); color: var(--office-accent); font-size: 11px; font-weight: 600; }
+.office-role-usage-summary[data-state=tired] .office-role-usage-heading > span { background: #fff4df; color: #876230; }
+.office-role-usage-summary[data-state=exhausted] .office-role-usage-heading > span { background: #fdf0f0; color: #a53f3f; }
+.office-role-usage-summary[data-state=unknown] .office-role-usage-heading > span { background: #eef2f7; color: var(--office-muted); }
+.office-role-usage-meter { display: grid; gap: 6px; }
+.office-role-usage-meter > div { display: flex; align-items: baseline; gap: 6px; }
+.office-role-usage-meter > div > strong { color: var(--office-ink); font-size: 22px; letter-spacing: -.03em; }
+.office-role-usage-meter > div > span, .office-role-usage-recovery > small { color: var(--office-muted); font-size: 11px; }
+.office-role-usage-meter > progress { width: 100%; height: 7px; border: 0; border-radius: 4px; accent-color: var(--office-accent); }
+.office-role-usage-meter > progress::-webkit-progress-bar { border-radius: 4px; background: #e5edf8; }
+.office-role-usage-meter > progress::-webkit-progress-value { border-radius: 4px; background: var(--office-accent); }
+.office-role-usage-summary[data-state=tired] progress { accent-color: #c18a35; }
+.office-role-usage-summary[data-state=tired] progress::-webkit-progress-value { background: #c18a35; }
+.office-role-usage-summary[data-state=exhausted] progress { accent-color: #b34d4d; }
+.office-role-usage-summary[data-state=exhausted] progress::-webkit-progress-value { background: #b34d4d; }
+.office-role-usage-recovery { display: grid; gap: 3px; padding-top: 8px; border-top: 1px solid var(--office-line); }
+.office-role-usage-recovery > strong { overflow-wrap: anywhere; font-size: 12px; font-weight: 550; }

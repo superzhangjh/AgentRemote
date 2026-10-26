@@ -4,13 +4,13 @@ import { useTranslation } from 'react-i18next';
 import { Clock } from 'lucide-react';
 
 import { cn } from '@/shared/utils';
-import { useComposerMenuAnchor } from '@/modules/chat/hooks/useComposerMenuAnchor';
+import { usePopoverMenuAnchor } from '@/shared/hooks/usePopoverMenuAnchor';
 import {
-  ComposerMenuHeading,
-  ComposerMenuItem,
-  ComposerMenuSeparator,
-  ComposerMenuSurface,
-} from '@/modules/chat/composer/ComposerMenuPrimitives';
+  PopoverMenuHeading,
+  PopoverMenuItem,
+  PopoverMenuSeparator,
+  PopoverMenuSurface,
+} from '@/shared/ui';
 
 type ScheduleMessagePopoverProps = {
   disabled: boolean;
@@ -48,7 +48,7 @@ export function ScheduleMessagePopover({ disabled, onSchedule }: ScheduleMessage
   // Portalled and anchored like the model and permission menus: the composer
   // sits inside the scrolling transcript's stacking context, so a popover
   // positioned inside it is clipped by the message pane.
-  const { triggerRef, menuRef, anchor, updateAnchor } = useComposerMenuAnchor(isOpen, close);
+  const { triggerRef, menuRef, anchor, updateAnchor } = usePopoverMenuAnchor(isOpen, close);
   // Seeded an hour out, because a picker that opens on "now" is never what
   // scheduling means.
   const [customValue, setCustomValue] = useState(() => toLocalInputValue(new Date(Date.now() + 3_600_000)));
@@ -84,10 +84,10 @@ export function ScheduleMessagePopover({ disabled, onSchedule }: ScheduleMessage
       </button>
 
       {isOpen && anchor && createPortal(
-        <ComposerMenuSurface anchor={anchor} menuRef={menuRef} ariaLabel={ariaLabel}>
-          <ComposerMenuHeading>{t('schedule.heading')}</ComposerMenuHeading>
+        <PopoverMenuSurface anchor={anchor} menuRef={menuRef} ariaLabel={ariaLabel}>
+          <PopoverMenuHeading>{t('schedule.heading')}</PopoverMenuHeading>
           {QUICK_OFFSETS_MINUTES.map((minutes) => (
-            <ComposerMenuItem
+            <PopoverMenuItem
               key={minutes}
               label={t(`schedule.in.${minutes}`)}
               description={new Date(Date.now() + minutes * 60_000).toLocaleTimeString([], {
@@ -99,7 +99,7 @@ export function ScheduleMessagePopover({ disabled, onSchedule }: ScheduleMessage
             />
           ))}
 
-          <ComposerMenuSeparator />
+          <PopoverMenuSeparator />
           <div className="px-2.5 pb-1.5">
             <label className="block text-[11px] font-medium text-muted-foreground" htmlFor="schedule-at">
               {t('schedule.customLabel')}
@@ -122,7 +122,7 @@ export function ScheduleMessagePopover({ disabled, onSchedule }: ScheduleMessage
               {t('schedule.confirm')}
             </button>
           </div>
-        </ComposerMenuSurface>,
+        </PopoverMenuSurface>,
         document.body,
       )}
     </>

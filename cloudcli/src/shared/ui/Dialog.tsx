@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { createPortal } from 'react-dom';
 
-import { cn } from '@/shared/utils';
+import { cn, registerNativeBackHandler } from '@/shared/utils';
 
 type DialogContextValue = {
   open: boolean;
@@ -151,12 +151,18 @@ export const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps
       };
 
       document.addEventListener('keydown', handleKeyDown, true);
+      const unregisterNativeBack = registerNativeBackHandler(() => {
+        onEscapeKeyDown?.();
+        onOpenChange(false);
+        return true;
+      }, 3);
 
       // Prevent body scroll
       const prev = document.body.style.overflow;
       document.body.style.overflow = 'hidden';
 
       return () => {
+        unregisterNativeBack();
         document.removeEventListener('keydown', handleKeyDown, true);
         document.body.style.overflow = prev;
       };
@@ -179,7 +185,7 @@ export const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps
       <div className={cn('fixed inset-0 z-50', wrapperClassName)}>
         {/* Overlay */}
         <div
-          className="fixed inset-0 animate-dialog-overlay-show bg-black/50 backdrop-blur-sm"
+          className="fixed inset-0 animate-dialog-overlay-show bg-slate-950/45 backdrop-blur-sm"
           onClick={() => {
             onPointerDownOutside?.();
             onOpenChange(false);
@@ -197,7 +203,7 @@ export const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps
           aria-modal="true"
           className={cn(
             'fixed left-1/2 top-1/2 z-50 w-full max-w-lg -translate-x-1/2 -translate-y-1/2',
-            'rounded-xl border bg-popover text-popover-foreground shadow-lg',
+            'rounded-2xl border bg-popover text-popover-foreground shadow-[0_24px_80px_#182b4329]',
             animationClassName ?? 'animate-dialog-content-show',
             className
           )}
@@ -219,4 +225,3 @@ export const DialogTitle = React.forwardRef<HTMLHeadingElement, React.HTMLAttrib
   )
 );
 DialogTitle.displayName = 'DialogTitle';
-

@@ -1,0 +1,26 @@
+{
+  "3001": {
+    "/health": {
+      "status": 200,
+      "sha256": "cb6ce3fa4e4cf5025b5855fd927de49d4636f703f30994d0b27118217be86407",
+      "bytes": 93
+    },
+    "/office": {
+      "status": 200,
+      "sha256": "55feb20fe8cc9ff212d24393b83c078369b758e3ac814c4241a36694e8b62eb9",
+      "bytes": 2512
+    }
+  },
+  "3002": {
+    "/health": {
+      "status": 200,
+      "sha256": "659486c2bb0963a45865557ce435aee1650e80d4089a9bd986a44a18749bd817",
+      "bytes": 93
+    },
+    "/office": {
+      "status": 200,
+      "sha256": "55feb20fe8cc9ff212d24393b83c078369b758e3ac814c4241a36694e8b62eb9",
+      "bytes": 2512
+    }
+  }
+}

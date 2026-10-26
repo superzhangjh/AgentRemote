@@ -91,6 +91,11 @@ export function createProviderRuntimeService(
       return Boolean(await dependencies.resolveProvider(providerName).runtime.abort(sessionId));
     },
 
+    /** Tasks uses native turn steering when the selected runtime supports it. */
+    async steer(providerName: LLMProvider, sessionId: string, content: string): Promise<boolean> {
+      return Boolean(await dependencies.resolveProvider(providerName).runtime.steer?.(sessionId, content));
+    },
+
     resolveToolApproval(requestId: string, decision: ProviderPermissionDecision): void {
       for (const provider of dependencies.listProviders()) {
         provider.runtime.permissions?.resolve(requestId, decision);

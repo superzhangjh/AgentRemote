@@ -81,7 +81,7 @@ function ChatMessageFile({ file }: { file: ChatAttachment }) {
 }
 
 /**
- * Rendered by chat's MessageComponent to list the non-image file attachments
+ * Rendered by chat's MessageComponent and agent-office's OfficeMessageAttachments to list the non-image file attachments
  * on a user turn as downloadable cards.
  */
 export default function ChatMessageFiles({ files }: ChatMessageFilesProps) {

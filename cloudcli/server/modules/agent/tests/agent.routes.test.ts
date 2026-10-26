@@ -32,6 +32,8 @@ function createDependencies(
     models: {} as AgentDependencies['models'],
     queryClaude: unexpectedProviderCall as AgentDependencies['queryClaude'],
     queryCursor: unexpectedProviderCall as AgentDependencies['queryCursor'],
+    queryGemini: unexpectedProviderCall as AgentDependencies['queryGemini'],
+    queryAntigravity: unexpectedProviderCall as AgentDependencies['queryAntigravity'],
     queryCodex: unexpectedProviderCall as AgentDependencies['queryCodex'],
     queryOpenCode: unexpectedProviderCall as AgentDependencies['queryOpenCode'],
     GithubClient: class {} as unknown as AgentDependencies['GithubClient'],

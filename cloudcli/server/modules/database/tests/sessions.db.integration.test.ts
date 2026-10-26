@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { closeConnection } from '@/modules/database/connection.js';
+import { closeConnection, getConnection } from '@/modules/database/connection.js';
 import { initializeDatabase } from '@/modules/database/init-db.js';
 import { projectsDb } from '@/modules/database/repositories/projects.db.js';
 import { sessionsDb } from '@/modules/database/repositories/sessions.db.js';
@@ -30,6 +30,23 @@ async function withIsolatedDatabase(runTest: () => void | Promise<void>): Promis
     await rm(tempDirectory, { recursive: true, force: true });
   }
 }
+
+test('session title customization migrates existing rows and survives database initialization', async () => {
+  await withIsolatedDatabase(async () => {
+    sessionsDb.createSession('old-opencode-session', 'opencode', '/workspace/demo-project', 'Cached title');
+    getConnection().exec('ALTER TABLE sessions DROP COLUMN is_name_customized');
+
+    await initializeDatabase();
+
+    assert.equal(sessionsDb.getSessionById('old-opencode-session')?.custom_name, 'Cached title');
+    assert.equal(sessionsDb.getSessionById('old-opencode-session')?.is_name_customized, 0);
+    sessionsDb.updateSessionCustomName('old-opencode-session', 'Explicit app title', true);
+    await initializeDatabase();
+    assert.equal(sessionsDb.getSessionById('old-opencode-session')?.is_name_customized, 1);
+    sessionsDb.createSession('old-opencode-session', 'opencode', '/workspace/demo-project', 'Desktop title');
+    assert.equal(sessionsDb.getSessionById('old-opencode-session')?.custom_name, 'Explicit app title');
+  });
+});
 
 test('session archive queries hide archived rows from active project views', async () => {
   await withIsolatedDatabase(() => {

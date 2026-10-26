@@ -5,7 +5,8 @@ import { beforeEach, test, vi } from 'vitest';
 
 import { useProjectsState } from '@/modules/project-workspace/hooks/useProjectsState';
 import { readCachedProjects, writeCachedProjects } from '@/modules/project-workspace/utils/projectsLocalCache';
-import { writeSelectedProvider } from '@/shared/selectedProvider';
+import { readSelectedProvider, writeSelectedProvider } from '@/shared/selectedProvider';
+import { resetUserPreferences } from '@/shared/userSettings';
 import type { LLMProvider, Project } from '@/shared/types';
 
 const projectsResponse = vi.fn();
@@ -15,6 +16,7 @@ vi.mock('@/shared/api', () => ({
     projects: (provider: string) => projectsResponse(provider),
     projectTaskmaster: () => Promise.resolve({ ok: false }),
     sessionDetails: (sessionId: string) => sessionDetailsResponse(sessionId),
+    markSessionRead: () => Promise.resolve({ ok: true }),
   },
 }));
 
@@ -30,6 +32,7 @@ const projectFor = (provider: LLMProvider): Project => ({
 
 beforeEach(() => {
   localStorage.clear();
+  resetUserPreferences();
   projectsResponse.mockReset();
   sessionDetailsResponse.mockReset();
 });
@@ -89,5 +92,81 @@ test('switching providers preserves the new cache even when the old response arr
   await act(async () => {
     resolveRequests.get('opencode')?.({ ok: true, json: async () => [projectFor('opencode')] });
   });
+  view.unmount();
+});
+
+test('switching the sidebar agent filter re-lists sessions without touching the open conversation', async () => {
+  const { writeSidebarProvider } = await import('@/shared/selectedProvider');
+  writeSelectedProvider('codex');
+  writeCachedProjects('codex', [projectFor('codex')]);
+  writeCachedProjects('opencode', [projectFor('opencode')]);
+  projectsResponse.mockImplementation(async (provider: string) => ({
+    ok: true,
+    json: async () => [projectFor(provider as LLMProvider)],
+  }));
+  const subscribe = () => () => {};
+  const navigate = vi.fn();
+  const view = renderHook(() => useProjectsState({
+    sessionId: 'codex-session',
+    navigate: navigate as never,
+    subscribe,
+    isMobile: true,
+    isSessionProcessing: () => false,
+  }));
+  await waitFor(() => assert.equal(view.result.current.selectedSession?.id, 'codex-session'));
+
+  // The filter is view-only: it swaps the list but must not clear the chat.
+  act(() => writeSidebarProvider('opencode'));
+
+  await waitFor(() => assert.equal(view.result.current.projects[0]?.projectId, 'opencode-project'));
+  assert.equal(view.result.current.selectedSession?.id, 'codex-session');
+  assert.deepEqual(navigate.mock.calls, []);
+  view.unmount();
+});
+
+test('starting a new session adopts the sidebar agent tab', async () => {
+  const { writeSidebarProvider } = await import('@/shared/selectedProvider');
+  writeSelectedProvider('codex');
+  writeSidebarProvider('opencode');
+  projectsResponse.mockResolvedValue({ ok: true, json: async () => [projectFor('opencode')] });
+  const navigate = vi.fn();
+  const view = renderHook(() => useProjectsState({
+    navigate: navigate as never,
+    subscribe: () => () => {},
+    isMobile: false,
+    isSessionProcessing: () => false,
+  }));
+  await waitFor(() => assert.equal(view.result.current.projects[0]?.projectId, 'opencode-project'));
+
+  act(() => view.result.current.handleNewSession(projectFor('opencode')));
+
+  // The empty state reads `selectedProvider`, so a new chat must run on the tab.
+  assert.equal(readSelectedProvider(), 'opencode');
+  view.unmount();
+});
+
+test('a chat-level agent change does not revert the sidebar filter', async () => {
+  const { readSidebarProvider, writeSidebarProvider } = await import('@/shared/selectedProvider');
+  writeSelectedProvider('codex');
+  writeSidebarProvider('opencode');
+  writeCachedProjects('opencode', [projectFor('opencode')]);
+  projectsResponse.mockImplementation(async (provider: string) => ({
+    ok: true,
+    json: async () => [projectFor(provider as LLMProvider)],
+  }));
+  const view = renderHook(() => useProjectsState({
+    navigate: vi.fn() as never,
+    subscribe: () => () => {},
+    isMobile: false,
+    isSessionProcessing: () => false,
+  }));
+  await waitFor(() => assert.equal(view.result.current.projects[0]?.projectId, 'opencode-project'));
+
+  // Opening a session / preference hydration moves the active provider; the
+  // list the user is browsing must stay put.
+  act(() => writeSelectedProvider('cursor'));
+
+  assert.equal(readSidebarProvider(), 'opencode');
+  assert.equal(view.result.current.projects[0]?.projectId, 'opencode-project');
   view.unmount();
 });

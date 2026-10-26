@@ -34,10 +34,13 @@ if (flutterVersionName == null) {
     flutterVersionName = "1.0"
 }
 
+// Preview is opt-in so the existing release build keeps its application ID.
+def previewBuild = System.getenv("AGENT_REMOTE_PREVIEW") == "1"
+
 android {
     namespace = "dev.agentremote.agent_remote"
     compileSdk = flutter.compileSdkVersion
-    ndkVersion = "27.0.12077973"
+    ndkVersion = "28.2.13676358"
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_1_8
@@ -50,7 +53,10 @@ android {
 
     defaultConfig {
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "dev.agentremote.agent_remote"
+        applicationId = previewBuild
+                ? "dev.agentremote.agent_remote.preview"
+                : "dev.agentremote.agent_remote"
+        manifestPlaceholders["appLabel"] = previewBuild ? "AgentRemote 测试版" : "Agent Cli"
         // You can update the following values to match your application needs.
         // For more information, see: https://docs.flutter.dev/deployment/android#reviewing-the-gradle-build-configuration.
         minSdk = flutter.minSdkVersion

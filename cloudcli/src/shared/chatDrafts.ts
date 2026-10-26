@@ -52,6 +52,10 @@ const listeners = new Set<() => void>();
 
 let drafts = new Map<string, DraftRecord>();
 const pendingScopes = new Set<string>();
+// A slow hydrate must preserve edits even after their debounced save has left the browser.
+const scopeRevisions = new Map<string, number>();
+let mutationRevision = 0;
+let resetRevision = 0;
 let serverWriteTimer: ReturnType<typeof setTimeout> | null = null;
 
 const isRecord = (value: unknown): value is Record<string, unknown> => (
@@ -173,6 +177,7 @@ function updateDraft(scope: string, update: Partial<DraftRecord>): void {
     nextDrafts.set(scope, next);
   }
   drafts = nextDrafts;
+  scopeRevisions.set(scope, ++mutationRevision);
 
   writeMirror();
   queueServerWrite(scope);
@@ -229,11 +234,13 @@ export function subscribeToChatDrafts(listener: () => void): () => void {
 /**
  * Loads the server's drafts and adopts them as the source of truth.
  *
- * A scope the client has typed into since this page loaded is left alone: the
- * user is looking at that composer right now, and replacing its contents with a
- * staler server copy would delete what they are in the middle of writing.
+ * Pending local edits and changes made while the request is in flight are left
+ * alone, even when their save debounce has already flushed. A stale server copy
+ * must never replace what the user is currently writing.
  */
 export async function hydrateChatDrafts(): Promise<void> {
+  const startedRevision = mutationRevision;
+  const startedReset = resetRevision;
   let serverDrafts: Array<{ scope?: unknown; text?: unknown; queuedMessage?: unknown }> = [];
 
   try {
@@ -253,10 +260,17 @@ export async function hydrateChatDrafts(): Promise<void> {
     return;
   }
 
+  // A sign-out invalidates requests from the previous account.
+  if (startedReset !== resetRevision) return;
+  const protectedScopes = new Set([
+    ...pendingScopes,
+    ...[...scopeRevisions].filter(([, revision]) => revision > startedRevision).map(([scope]) => scope),
+  ]);
+
   const merged = new Map<string, DraftRecord>();
   for (const draft of serverDrafts) {
     const scope = typeof draft.scope === 'string' ? draft.scope : '';
-    if (!scope || pendingScopes.has(scope)) {
+    if (!scope || protectedScopes.has(scope)) {
       continue;
     }
 
@@ -268,10 +282,9 @@ export async function hydrateChatDrafts(): Promise<void> {
     });
   }
 
-  // Local edits whose debounced write has not left the browser yet win over
-  // the server snapshot. Every other missing scope was deleted remotely and
-  // must also disappear from the mirror.
-  for (const scope of pendingScopes) {
+  // In-flight local edits and edits made after this read began win over its snapshot.
+  // Every other missing scope was deleted remotely and disappears from the mirror.
+  for (const scope of protectedScopes) {
     const pending = drafts.get(scope);
     if (pending) {
       merged.set(scope, pending);
@@ -287,6 +300,8 @@ export async function hydrateChatDrafts(): Promise<void> {
 export function resetChatDrafts(): void {
   drafts = new Map();
   pendingScopes.clear();
+  scopeRevisions.clear();
+  resetRevision += 1;
   if (serverWriteTimer !== null) {
     clearTimeout(serverWriteTimer);
     serverWriteTimer = null;

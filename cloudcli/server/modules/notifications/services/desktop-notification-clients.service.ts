@@ -13,6 +13,13 @@ type TaskProgress = {
   detail: string;
   steps: number;
   state: 'running' | 'finished';
+  /**
+   * True while the run is parked on a user answer or approval rather than
+   * actively working. Both keep the session in the active set, so a client that
+   * only reads `state` would label a waiting run as "processing" forever — the
+   * phone's persistent notification uses this to say "等待回答" instead.
+   */
+  waiting: boolean;
 };
 const runningTasksByUserId = new Map<number, Map<string, TaskProgress>>();
 

@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 
-import type { ServerEvent,MarkSessionIdle,MarkSessionProcessing,PendingPermissionRequest,ProjectSession,LLMProvider,NormalizedMessage } from '@/shared/types';
+import type { ServerEvent,MarkSessionIdle,MarkSessionProcessing,PendingPermissionRequest,ProjectSession,LLMProvider,NormalizedMessage,RunFailure } from '@/shared/types';
 import { showCompletionTitleIndicator } from '@/modules/chat/utils/pageTitleNotification';
 import { playChatCompletionSound, playNotificationSound } from '@/shared/utils';
 import type { SessionStore } from '@/modules/chat/hooks/useSessionStore';
@@ -23,8 +23,8 @@ type UseChatRealtimeHandlersArgs = {
   setTokenBudget: (budget: Record<string, unknown> | null) => void;
   pendingPermissionRequests: PendingPermissionRequest[];
   setPendingPermissionRequests: Dispatch<SetStateAction<PendingPermissionRequest[]>>;
-  streamTimerRef: MutableRefObject<number | null>;
-  accumulatedStreamRef: MutableRefObject<string>;
+  streamTimersRef: MutableRefObject<Map<string, number>>;
+  accumulatedStreamsRef: MutableRefObject<Map<string, string>>;
   /**
    * Highest live `seq` observed per session. Essential for reconnect catch-up:
    * `chat.subscribe` sends this value as `lastSeq` so the server replays only
@@ -36,6 +36,12 @@ type UseChatRealtimeHandlersArgs = {
   statusCheckSentAtRef: MutableRefObject<Map<string, number>>;
   onSessionProcessing?: MarkSessionProcessing;
   onSessionIdle?: MarkSessionIdle;
+  /**
+   * Reports that a run ended without producing a usable reply — a refused
+   * protocol request or a run that failed or was interrupted — so the message
+   * that triggered it can offer a resend.
+   */
+  onSessionRunFailed?: (sessionId: string, reason: RunFailure) => void;
   onWebSocketReconnect?: () => void;
   requestLatestMessages: (sessionId: string, allowNetwork?: boolean) => Promise<void>;
   sessionStore: SessionStore;
@@ -63,12 +69,13 @@ export function useChatRealtimeHandlers({
   setTokenBudget,
   pendingPermissionRequests,
   setPendingPermissionRequests,
-  streamTimerRef,
-  accumulatedStreamRef,
+  streamTimersRef,
+  accumulatedStreamsRef,
   lastSeqRef,
   statusCheckSentAtRef,
   onSessionProcessing,
   onSessionIdle,
+  onSessionRunFailed,
   onWebSocketReconnect,
   requestLatestMessages,
   sessionStore,
@@ -98,7 +105,10 @@ export function useChatRealtimeHandlers({
       }
 
       const activeViewSessionId = activeViewSessionIdRef.current;
-      const sid = (typeof msg.sessionId === 'string' && msg.sessionId) || activeViewSessionId;
+      // Provider events must identify their own session. Falling back to the
+      // currently viewed session can leak a delayed event into another chat.
+      const sid = typeof msg.sessionId === 'string' && msg.sessionId ? msg.sessionId : null;
+      const eventProvider = typeof msg.provider === 'string' ? msg.provider as LLMProvider : provider;
 
       // Record replay progress for every sequenced live event.
       if (sid && typeof msg.seq === 'number') {
@@ -168,10 +178,13 @@ export function useChatRealtimeHandlers({
               id: `protocol_error_${Date.now()}`,
               sessionId: sid,
               timestamp: new Date().toISOString(),
-              provider,
+              provider: eventProvider,
               kind: 'error',
               content: String(msg.error || 'Request failed'),
             } as NormalizedMessage);
+            // The refused request never ran, so the user turn that carried it
+            // is re-dispatched as-is rather than replaced.
+            onSessionRunFailed?.(sid, 'send_failed');
           }
           return;
         }
@@ -193,35 +206,33 @@ export function useChatRealtimeHandlers({
       // --- Streaming: buffer for performance ---
       if (msg.kind === 'stream_delta') {
         const text = (msg.content as string) || '';
-        if (!text) return;
-        accumulatedStreamRef.current += text;
-        if (!streamTimerRef.current) {
-          streamTimerRef.current = window.setTimeout(() => {
-            streamTimerRef.current = null;
-            if (sid) {
-              sessionStore.updateStreaming(sid, accumulatedStreamRef.current, provider);
+        if (!sid || !text) return;
+        const accumulatedText = (accumulatedStreamsRef.current.get(sid) || '') + text;
+        accumulatedStreamsRef.current.set(sid, accumulatedText);
+        if (!streamTimersRef.current.has(sid)) {
+          const timer = window.setTimeout(() => {
+            streamTimersRef.current.delete(sid);
+            const currentText = accumulatedStreamsRef.current.get(sid);
+            if (currentText) {
+              sessionStore.updateStreaming(sid, currentText, eventProvider);
             }
           }, 100);
-        }
-        // Also route to store for non-active sessions
-        if (sid && sid !== activeViewSessionId) {
-          sessionStore.appendRealtime(sid, msg as unknown as NormalizedMessage);
+          streamTimersRef.current.set(sid, timer);
         }
         return;
       }
 
       if (msg.kind === 'stream_end') {
-        if (streamTimerRef.current) {
-          clearTimeout(streamTimerRef.current);
-          streamTimerRef.current = null;
+        if (!sid) return;
+        const timer = streamTimersRef.current.get(sid);
+        if (timer) clearTimeout(timer);
+        streamTimersRef.current.delete(sid);
+        const accumulatedText = accumulatedStreamsRef.current.get(sid) || '';
+        if (accumulatedText) {
+          sessionStore.updateStreaming(sid, accumulatedText, eventProvider);
         }
-        if (sid) {
-          if (accumulatedStreamRef.current) {
-            sessionStore.updateStreaming(sid, accumulatedStreamRef.current, provider);
-          }
-          sessionStore.finalizeStreaming(sid);
-        }
-        accumulatedStreamRef.current = '';
+        sessionStore.finalizeStreaming(sid);
+        accumulatedStreamsRef.current.delete(sid);
         return;
       }
 
@@ -241,15 +252,17 @@ export function useChatRealtimeHandlers({
       switch (msg.kind) {
         case 'complete': {
           // Flush any remaining streaming state
-          if (streamTimerRef.current) {
-            clearTimeout(streamTimerRef.current);
-            streamTimerRef.current = null;
+          if (sid) {
+            const timer = streamTimersRef.current.get(sid);
+            if (timer) clearTimeout(timer);
+            streamTimersRef.current.delete(sid);
+            const accumulatedText = accumulatedStreamsRef.current.get(sid) || '';
+            if (accumulatedText) {
+              sessionStore.updateStreaming(sid, accumulatedText, eventProvider);
+              sessionStore.finalizeStreaming(sid);
+            }
+            accumulatedStreamsRef.current.delete(sid);
           }
-          if (sid && accumulatedStreamRef.current) {
-            sessionStore.updateStreaming(sid, accumulatedStreamRef.current, provider);
-            sessionStore.finalizeStreaming(sid);
-          }
-          accumulatedStreamRef.current = '';
 
           // `complete` is the unified terminal event — every provider run ends
           // with exactly one, regardless of success, failure, or abort. The
@@ -262,13 +275,17 @@ export function useChatRealtimeHandlers({
           }
 
           if (msg.aborted) {
-            // Abort was requested — the complete event confirms it. No
-            // further UI action is needed beyond clearing the entry above.
+            // Abort was requested — the complete event confirms it. The prompt
+            // that was interrupted stays resendable.
+            if (sid) onSessionRunFailed?.(sid, 'interrupted');
             break;
           }
 
-          // Celebrate only successful runs (failed runs end with success: false).
-          if (msg.success !== false) {
+          // A failed run ends with success: false; offer the resend on the
+          // prompt that produced it. Only successful runs celebrate.
+          if (msg.success === false) {
+            if (sid) onSessionRunFailed?.(sid, 'error');
+          } else {
             showCompletionTitleIndicator();
             void playChatCompletionSound();
           }
@@ -368,12 +385,13 @@ export function useChatRealtimeHandlers({
     setTokenBudget,
     pendingPermissionRequests,
     setPendingPermissionRequests,
-    streamTimerRef,
-    accumulatedStreamRef,
+    streamTimersRef,
+    accumulatedStreamsRef,
     lastSeqRef,
     statusCheckSentAtRef,
     onSessionProcessing,
     onSessionIdle,
+    onSessionRunFailed,
     onWebSocketReconnect,
     requestLatestMessages,
     sessionStore,

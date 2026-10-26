@@ -42,8 +42,9 @@ export async function mergeWorktree(
   const { removeWorktree, runGit } = dependencies;
   const entries = await listWorktreePorcelainEntries(input.projectPath, runGit);
   const entry = findWorktreeEntryByPath(entries, input.worktreePath);
-  const repositoryRoot = entries[0].path;
-  const targetBranch = entries[0].branch;
+  const target = input.targetWorktreePath ? findWorktreeEntryByPath(entries, input.targetWorktreePath) : entries[0];
+  const repositoryRoot = target.path;
+  const targetBranch = target.branch;
 
   if (entry.path === repositoryRoot) {
     throw new AppError('The main worktree cannot be merged into itself', {

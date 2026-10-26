@@ -1,3 +1,4 @@
+import { showWebDialog } from '@/shared/ui/webDialog';
 import { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
@@ -120,7 +121,7 @@ export default function TaskDetailModal({
       onEdit?.(editableTask);
     } catch (error) {
       console.error('Failed to save task changes:', error);
-      alert(error instanceof Error ? error.message : 'Failed to update task');
+      void showWebDialog(error instanceof Error ? error.message : 'Failed to update task');
     } finally {
       setIsSaving(false);
     }
@@ -142,7 +143,7 @@ export default function TaskDetailModal({
       onStatusChange?.(task.id, nextStatus);
     } catch (error) {
       console.error('Failed to update task status:', error);
-      alert(error instanceof Error ? error.message : 'Failed to update task status');
+      void showWebDialog(error instanceof Error ? error.message : 'Failed to update task status');
     }
   };
 

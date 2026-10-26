@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ShieldAlertIcon } from 'lucide-react';
 
@@ -14,6 +14,8 @@ import {
   ConfirmationRequest,
   ConfirmationTitle,
 } from '@/modules/chat/composer/Confirmation';
+
+import '@/modules/chat/composer/approval.css';
 
 registerPermissionPanel('AskUserQuestion', AskUserQuestionPanel);
 
@@ -36,6 +38,8 @@ export default function PermissionRequestsBanner({
   handleGrantToolPermission,
 }: PermissionRequestsBannerProps) {
   const { t } = useTranslation();
+  // Display one pending request so its actions cannot be pushed away by other prompts.
+  const [selectedRequestId, setSelectedRequestId] = useState<string | null>(null);
   // Filter out plan tool requests — they are handled inline by PlanDisplay
   const filteredRequests = pendingPermissionRequests.filter(
     (r) => r.toolName !== 'ExitPlanMode' && r.toolName !== 'exit_plan_mode'
@@ -45,17 +49,19 @@ export default function PermissionRequestsBanner({
     return null;
   }
 
+  const activeRequest = filteredRequests.find((request) => request.requestId === selectedRequestId) ?? filteredRequests[0];
   return (
-    <div className="mb-3 space-y-2">
+    <div className="chat-approval-stack">
+      {filteredRequests.length > 1 && <nav className="chat-approval-pages" aria-label="Pending approvals">{filteredRequests.map((request, index) => <button type="button" key={request.requestId} aria-label={`Approval ${index + 1}: ${request.toolName}`} aria-pressed={request.requestId === activeRequest.requestId} onClick={() => setSelectedRequestId(request.requestId)}>{index + 1} · {request.toolName}</button>)}</nav>}
       {filteredRequests.map((request) => {
+        const isActive = request.requestId === activeRequest.requestId;
         const CustomPanel = getPermissionPanel(request.toolName);
         if (CustomPanel) {
+          // Retain question drafts while another request is visible.
           return (
-            <CustomPanel
-              key={request.requestId}
-              request={request}
-              onDecision={handlePermissionDecision}
-            />
+            <div key={request.requestId} hidden={!isActive}>
+              {request.toolName === 'AskUserQuestion' ? <AskUserQuestionPanel request={request} onDecision={handlePermissionDecision} autoFocus={isActive} disabled={!isActive} /> : <CustomPanel request={request} onDecision={handlePermissionDecision} />}
+            </div>
           );
         }
 
@@ -74,8 +80,8 @@ export default function PermissionRequestsBanner({
           : [request.requestId];
 
         return (
-          <Confirmation key={request.requestId} approval="pending">
-            <ConfirmationTitle className="flex items-start gap-3">
+          <Confirmation key={request.requestId} approval="pending" className="chat-tool-approval" hidden={!isActive}>
+            <ConfirmationTitle className="chat-tool-approval-heading flex items-start gap-3">
               <ShieldAlertIcon className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
               <ConfirmationRequest>
                 <div>
@@ -92,8 +98,9 @@ export default function PermissionRequestsBanner({
               </ConfirmationRequest>
             </ConfirmationTitle>
 
+            <div className="chat-tool-approval-body">
             {rawInput && (
-              <details className="mt-2">
+              <details open className="mt-2">
                 <summary className="cursor-pointer text-xs text-muted-foreground hover:text-foreground">
                   View tool input
                 </summary>
@@ -103,7 +110,8 @@ export default function PermissionRequestsBanner({
               </details>
             )}
 
-            <ConfirmationActions>
+            </div>
+            <ConfirmationActions className="chat-tool-approval-footer">
               <ConfirmationAction
                 variant="outline"
                 onClick={() => handlePermissionDecision(request.requestId, { allow: false, message: t('chat:misc.userDeniedTool') })}

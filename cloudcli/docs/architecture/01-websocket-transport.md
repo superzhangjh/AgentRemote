@@ -410,7 +410,12 @@ sockets, and everything written to it is translated before it goes anywhere.**
 A run started with `connection: null` — a scheduled message firing with no browser attached
 (`chat-run-registry.service.ts:171-177`, `runDetachedChatTurn` at
 `chat-websocket.service.ts:550-581`) — still records everything into the buffer, so whoever
-subscribes later replays it from `seq` 1.
+subscribes later replays it from `seq` 1. It also **attaches every socket already watching the
+session**: `chat.subscribe` records watchers in `sessionSubscribers`, and `startRun` adds them to
+the new run's writer before its first event (`subscribeSession`/`startRun` in
+`chat-run-registry.service.ts`, called from `handleChatSubscribe`). Without that, a queued message
+the dispatcher claims for an open client would stream to nobody — the client would not see the
+turn's output or approval prompts until it happened to reconnect.
 
 ## Drop, reconnect, replay
 

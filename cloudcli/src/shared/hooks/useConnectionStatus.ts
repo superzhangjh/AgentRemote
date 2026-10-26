@@ -115,10 +115,14 @@ export function useConnectionStatus(): ConnectionStatus {
     reconnect();
   }, [probeHealth, reconnect]);
 
-  const state: ConnectionState = !isOnline
-    ? 'offline'
-    : isConnected
-      ? 'connected'
+  // A live socket outranks the browser's network flag: the Android shell's
+  // WebView can report `navigator.onLine === false` (missing network-state
+  // permission) while the chat socket is open and carrying traffic, so letting
+  // `!isOnline` win would show "已断开" during a working session.
+  const state: ConnectionState = isConnected
+    ? 'connected'
+    : !isOnline
+      ? 'offline'
       : 'connecting';
 
   return {

@@ -1,0 +1,330 @@
+[
+  {
+    "name": "approval-question",
+    "file": "approval-question-360x740-approvals.png",
+    "viewport": {
+      "w": 360,
+      "h": 740
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 360,
+      "height": 740,
+      "bottom": 740
+    },
+    "header": {
+      "x": 0,
+      "y": 0,
+      "width": 360,
+      "height": 72,
+      "bottom": 72
+    },
+    "footer": {
+      "x": 0,
+      "y": 687,
+      "width": 360,
+      "height": 53,
+      "bottom": 740
+    },
+    "body": {
+      "x": 0,
+      "y": 193,
+      "width": 360,
+      "height": 494,
+      "bottom": 687
+    },
+    "bodyOverflow": false,
+    "scrollable": false,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "approval-tool",
+    "file": "approval-tool-360x740-approvals.png",
+    "viewport": {
+      "w": 360,
+      "h": 740
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 360,
+      "height": 740,
+      "bottom": 740
+    },
+    "header": {
+      "x": 0,
+      "y": 0,
+      "width": 360,
+      "height": 72,
+      "bottom": 72
+    },
+    "footer": {
+      "x": 0,
+      "y": 687,
+      "width": 360,
+      "height": 53,
+      "bottom": 740
+    },
+    "body": {
+      "x": 0,
+      "y": 193,
+      "width": 360,
+      "height": 494,
+      "bottom": 687
+    },
+    "bodyOverflow": false,
+    "scrollable": false,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "approval-question",
+    "file": "approval-question-390x844-approvals.png",
+    "viewport": {
+      "w": 390,
+      "h": 844
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 844,
+      "bottom": 844
+    },
+    "header": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 72,
+      "bottom": 72
+    },
+    "footer": {
+      "x": 0,
+      "y": 791,
+      "width": 390,
+      "height": 53,
+      "bottom": 844
+    },
+    "body": {
+      "x": 0,
+      "y": 193,
+      "width": 390,
+      "height": 598,
+      "bottom": 791
+    },
+    "bodyOverflow": false,
+    "scrollable": false,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "approval-tool",
+    "file": "approval-tool-390x844-approvals.png",
+    "viewport": {
+      "w": 390,
+      "h": 844
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 844,
+      "bottom": 844
+    },
+    "header": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 72,
+      "bottom": 72
+    },
+    "footer": {
+      "x": 0,
+      "y": 791,
+      "width": 390,
+      "height": 53,
+      "bottom": 844
+    },
+    "body": {
+      "x": 0,
+      "y": 193,
+      "width": 390,
+      "height": 598,
+      "bottom": 791
+    },
+    "bodyOverflow": false,
+    "scrollable": false,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "approval-question",
+    "file": "approval-question-430x932-approvals.png",
+    "viewport": {
+      "w": 430,
+      "h": 932
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 430,
+      "height": 932,
+      "bottom": 932
+    },
+    "header": {
+      "x": 0,
+      "y": 0,
+      "width": 430,
+      "height": 72,
+      "bottom": 72
+    },
+    "footer": {
+      "x": 0,
+      "y": 879,
+      "width": 430,
+      "height": 53,
+      "bottom": 932
+    },
+    "body": {
+      "x": 0,
+      "y": 193,
+      "width": 430,
+      "height": 686,
+      "bottom": 879
+    },
+    "bodyOverflow": false,
+    "scrollable": false,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "approval-tool",
+    "file": "approval-tool-430x932-approvals.png",
+    "viewport": {
+      "w": 430,
+      "h": 932
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 430,
+      "height": 932,
+      "bottom": 932
+    },
+    "header": {
+      "x": 0,
+      "y": 0,
+      "width": 430,
+      "height": 72,
+      "bottom": 72
+    },
+    "footer": {
+      "x": 0,
+      "y": 879,
+      "width": 430,
+      "height": 53,
+      "bottom": 932
+    },
+    "body": {
+      "x": 0,
+      "y": 193,
+      "width": 430,
+      "height": 686,
+      "bottom": 879
+    },
+    "bodyOverflow": false,
+    "scrollable": false,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "approval-question",
+    "file": "approval-question-390x480-approvals.png",
+    "viewport": {
+      "w": 390,
+      "h": 480
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 480,
+      "bottom": 480
+    },
+    "header": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 72,
+      "bottom": 72
+    },
+    "footer": {
+      "x": 0,
+      "y": 427,
+      "width": 390,
+      "height": 53,
+      "bottom": 480
+    },
+    "body": {
+      "x": 0,
+      "y": 193,
+      "width": 390,
+      "height": 234,
+      "bottom": 427
+    },
+    "bodyOverflow": false,
+    "scrollable": true,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "approval-tool",
+    "file": "approval-tool-390x480-approvals.png",
+    "viewport": {
+      "w": 390,
+      "h": 480
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 480,
+      "bottom": 480
+    },
+    "header": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 72,
+      "bottom": 72
+    },
+    "footer": {
+      "x": 0,
+      "y": 427,
+      "width": 390,
+      "height": 53,
+      "bottom": 480
+    },
+    "body": {
+      "x": 0,
+      "y": 193,
+      "width": 390,
+      "height": 234,
+      "bottom": 427
+    },
+    "bodyOverflow": false,
+    "scrollable": false,
+    "errors": [],
+    "failures": []
+  }
+]

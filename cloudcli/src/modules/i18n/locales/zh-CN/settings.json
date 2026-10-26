@@ -107,6 +107,7 @@
   "mainTabs": {
     "label": "设置",
     "agents": "智能体",
+    "quota": "模型额度",
     "appearance": "外观",
     "git": "Git",
     "apiTokens": "API 和令牌",
@@ -116,6 +117,53 @@
     "notifications": "通知",
     "plugins": "插件",
     "about": "关于"
+  },
+  "quota": {
+    "title": "账号额度",
+    "description": "查看已登录账号当前的额度窗口和重置时间。",
+    "refresh": "刷新",
+    "loading": "正在读取额度…",
+    "loadFailed": "读取额度失败。",
+    "codexUnavailable": "暂时无法读取 Codex 订阅额度，请确认 CLI 已登录。API Key 账号没有订阅额度窗口。",
+    "noLimits": "Codex 没有返回额度窗口。",
+    "window": "额度窗口",
+    "days_one": "{{count}} 天",
+    "days_other": "{{count}} 天",
+    "hours_one": "{{count}} 小时",
+    "hours_other": "{{count}} 小时",
+    "minutes_one": "{{count}} 分钟",
+    "minutes_other": "{{count}} 分钟",
+    "remainingPercent": "剩余 {{percent}}%",
+    "usedAndRemainingPercent": "已用 {{used}}% · 剩余 {{remaining}}%",
+    "resetsAt": "重置时间：{{time}}",
+    "opencodeConnected": "已连接：{{providers}}",
+    "opencodeDisconnected": "OpenCode 尚未连接账号。",
+    "opencodeDescription": "连接 OpenCode Go 后，可查看滚动、每周和每月额度。",
+    "opencodeGoNotConnected": "此 OpenCode 实例未连接 OpenCode Go。",
+    "opencodeGoUnavailable": "暂时无法读取 OpenCode Go 额度。",
+    "opencodeGoRolling": "滚动额度",
+    "opencodeGoWeekly": "每周额度",
+    "opencodeGoMonthly": "每月额度",
+    "opencodeGoCredentialsUnavailable": "未在 OpenCode 凭证文件或 OPENCODE_API_KEY 环境变量中找到 Go API key。",
+    "opencodeGoUnauthorized": "OpenCode Go 拒绝了 API key，请在 OpenCode 中重新连接。",
+    "opencodeGoNoSubscription": "此 OpenCode 账号没有有效的 Go 订阅。",
+    "opencodeGoRequestUnavailable": "无法读取 OpenCode Go 额度，请检查网络后重试。",
+    "resetCreditsTitle": "重置卡",
+    "resetCreditsAvailable_one": "可用 {{count}} 张",
+    "resetCreditsAvailable_other": "可用 {{count}} 张",
+    "resetCreditsDescription": "使用重置卡可提前清除 Codex 已达上限的额度，无需等待自动重置。",
+    "resetCreditsUse": "使用重置卡",
+    "resetCreditsConfirm": "确认使用",
+    "resetCreditsCancel": "取消",
+    "resetCreditsUsing": "使用中…",
+    "resetCreditsFailed": "使用重置卡失败。",
+    "resetCreditUntitled": "重置卡",
+    "resetCreditNoExpiry": "永不过期",
+    "resetCreditExpiresAt": "有效期至 {{time}}",
+    "resetCreditOutcomeReset": "重置卡已生效，额度上限已清除。",
+    "resetCreditOutcomeNothingToReset": "当前无需重置，未消耗重置卡。",
+    "resetCreditOutcomeNoCredit": "没有可用的重置卡。",
+    "resetCreditOutcomeAlreadyRedeemed": "该重置卡已被使用。"
   },
   "notifications": {
     "title": "通知",
@@ -308,10 +356,7 @@
       "description": "了解如何使用外部 API 从您的应用程序触发 Claude/Cursor 会话。",
       "viewLink": "查看 API 文档 →"
     },
-    "loading": "加载中...",
-    "version": {
-      "updateAvailable": "有可用更新：v{{version}}"
-    }
+    "loading": "加载中..."
   },
   "tasks": {
     "checking": "正在检查 TaskMaster 安装...",

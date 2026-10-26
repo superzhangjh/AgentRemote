@@ -4,6 +4,7 @@ import {
   storeAuthToken,
 } from '@/shared/authToken';
 import { IS_PLATFORM } from '@/shared/utils';
+import type { ChatAttachment, CredentialProfileInput, CredentialProfileKind, LLMProvider, PermissionMode, RoleAgentConfig, TaskDefaultAgent, TaskRoleTemplate } from '@/shared/types';
 import { readVoiceConfig, voiceConfigHeaders } from '@/shared/voiceConfig';
 
 // Headers are a plain record rather than the full `HeadersInit` union so the
@@ -41,8 +42,9 @@ export const authenticatedFetch = (
     if (refreshedToken) {
       storeAuthToken(refreshedToken);
     }
-    if (response.headers.get('X-Auth-Error')) {
-      expireAuthSession();
+    const authError = response.headers.get('X-Auth-Error');
+    if (authError && token && getStoredAuthToken() === token) {
+      expireAuthSession(`X-Auth-Error="${authError}" from ${url} (status ${response.status})`, token);
     }
     return response;
   });
@@ -155,6 +157,21 @@ const assetFilePath = (storedName: string) =>
 const pluginAssetPath = (pluginName: string, assetFile: string) =>
   `/api/plugins/${encodeURIComponent(pluginName)}/assets/${encodeURIComponent(assetFile)}`;
 
+/** Planning fields accepted when creating or editing an unstarted collaboration work item. */
+type TaskWorkItemInput = {
+  title: string;
+  goal?: string;
+  acceptance?: string;
+  scope?: string;
+  dependencies?: string[];
+  resultFormat?: string;
+  canModifyRepo?: boolean;
+  provider?: LLMProvider;
+  model?: string;
+  openCodeServerId?: string;
+  credentialId?: string | null;
+};
+
 // ─── API endpoints ──────────────────────────────────────────────────────────
 // Every `/api/...` path the frontend talks to is declared here; components
 // import a named method instead of assembling URLs of their own.
@@ -245,8 +262,26 @@ export const api = {
   // `upToAnchorId` (all of it when omitted). The source is left untouched.
   forkSession: (sessionId: string, body: { upToAnchorId?: string; title?: string } = {}) =>
     post(`/api/providers/sessions/${encodeURIComponent(sessionId)}/fork`, body),
+  // Read-only estimate of how large a handoff into `provider` would be.
+  previewSessionHandoff: (sessionId: string, provider: LLMProvider) =>
+    get(`/api/providers/sessions/${encodeURIComponent(sessionId)}/handoff-preview${query({ provider })}`),
+  // Hands the conversation off to another agent in a new session. `allowOverLimit`
+  // confirms compression when the transcript is too large for the target;
+  // `openCodeServerId` pins the OpenCode instance an OpenCode target runs on.
+  handoffSession: (sessionId: string, body: {
+    provider: LLMProvider;
+    allowOverLimit?: boolean;
+    openCodeServerId?: string;
+    /** Model the target agent's compression turn runs with. */
+    model?: string;
+  }) => post(`/api/providers/sessions/${encodeURIComponent(sessionId)}/handoff`, body),
   renameSession: (sessionId: string, summary: string) =>
     put(`/api/providers/sessions/${sessionId}`, { summary }),
+  // Clears the server-side unread marker for one session so the green dot does
+  // not reappear after a cold start; sent when a session is opened or a watched
+  // run settles.
+  markSessionRead: (sessionId: string) =>
+    post(`/api/providers/sessions/${encodeURIComponent(sessionId)}/read`),
 
   // Scheduled messages: send a message to a session at a future time.
   scheduledMessages: {
@@ -363,11 +398,146 @@ export const api = {
     ) => post('/api/worktrees/remove', { project: projectId, worktreePath, ...options }),
   },
 
+  // Task / execution-session layering. A task is the stable, user-visible work
+  // unit; switching its agent keeps the same task id and records a structured
+  // handoff summary instead of creating a separate top-level conversation.
+  tasks: {
+    list: (filters: { projectId?: string; status?: 'active' | 'archived' | 'all' } = {}) =>
+      get(`/api/tasks${query(filters)}`),
+    roles: () => get('/api/tasks/roles'),
+    roleDetail: (roleId: string) => get(`/api/tasks/roles/${encodeURIComponent(roleId)}`),
+    rolePresets: () => get('/api/tasks/role-presets'),
+    defaultAgent: () => get('/api/tasks/default-agent'),
+    updateDefaultAgent: (body: TaskDefaultAgent) => patch('/api/tasks/default-agent', body),
+    createRole: (body: { presetId: string | null; provider: LLMProvider | null; model: string | null; note?: string; credentialId?: string | null; effort?: string | null; fastMode?: boolean; animalId?: string; accessory?: TaskRoleTemplate['accessory']; level?: TaskRoleTemplate['level']; openCodeServerId?: string; name?: string; responsibility?: string; kind?: 'boss' | 'worker' | 'solo'; agents?: RoleAgentConfig[] }) =>
+      post('/api/tasks/roles', body),
+    updateRole: (roleId: string, body: { useDefaultAgent: true } | { presetId?: string | null; name?: string; responsibility?: string; kind?: 'boss' | 'worker' | 'solo'; provider?: LLMProvider | null; model?: string | null; note?: string; credentialId?: string | null; effort?: string | null; fastMode?: boolean; animalId?: string; accessory?: TaskRoleTemplate['accessory']; level?: TaskRoleTemplate['level']; openCodeServerId?: string | null; agents?: RoleAgentConfig[] }) =>
+      patch(`/api/tasks/roles/${encodeURIComponent(roleId)}`, body),
+    deleteRole: (roleId: string) => del(`/api/tasks/roles/${encodeURIComponent(roleId)}`),
+    requirements: (roleId?: string) => get(`/api/tasks/requirements${roleId ? `?roleId=${encodeURIComponent(roleId)}` : ''}`),
+    createRequirement: (body: { roleId: string; projectId: string | null; trigger?: string; content: string; enabled?: boolean }) =>
+      post('/api/tasks/requirements', body),
+    updateRequirement: (requirementId: string, body: { roleId?: string; projectId?: string | null; trigger?: string; content?: string; enabled?: boolean }) =>
+      patch(`/api/tasks/requirements/${encodeURIComponent(requirementId)}`, body),
+    deleteRequirement: (requirementId: string) => del(`/api/tasks/requirements/${encodeURIComponent(requirementId)}`),
+    create: (body: { projectId: string; title?: string; goal: string; provider: LLMProvider; model?: string; openCodeServerId?: string; roleIds?: string[]; permissionMode?: PermissionMode }) =>
+      post('/api/tasks', body),
+    createAuto: (body: { projectId?: string; projectPath?: string; projectIds?: string[]; projectPaths?: string[]; extraProjectPaths?: string[]; goal: string; attachments?: ChatAttachment[]; title?: string; provider?: LLMProvider; model?: string; openCodeServerId?: string; credentialId?: string | null; effort?: string | null; fastMode?: boolean; permissionMode?: PermissionMode }) => post('/api/tasks/auto', body),
+    retryAuto: (taskId: string) => post(`/api/tasks/${encodeURIComponent(taskId)}/auto/retry`),
+    update: (taskId: string, body: { title?: string; goal?: string; status?: 'active' | 'archived'; permissionMode?: PermissionMode }) =>
+      patch(`/api/tasks/${encodeURIComponent(taskId)}`, body),
+    delete: (taskId: string) => del(`/api/tasks/${encodeURIComponent(taskId)}`),
+    skill: (taskId: string) => get(`/api/tasks/${encodeURIComponent(taskId)}/skill`),
+    skillDownloadUrl: (taskId: string) => `/api/tasks/${encodeURIComponent(taskId)}/skill/download`,
+    downloadSkill: (taskId: string) => get(`/api/tasks/${encodeURIComponent(taskId)}/skill/download`),
+    saveSkill: (taskId: string, body: { name?: string } = {}) => post(`/api/tasks/${encodeURIComponent(taskId)}/skill`, body),
+    message: (taskId: string, body: { content: string; attachments?: ChatAttachment[]; sessionId?: string; autoAssignRoles?: boolean; mode?: 'send' | 'steer' | 'queue'; permissionMode?: PermissionMode }) =>
+      post(`/api/tasks/${encodeURIComponent(taskId)}/message`, body),
+    stop: (taskId: string) => post(`/api/tasks/${encodeURIComponent(taskId)}/stop`),
+    stopBoss: (taskId: string, sessionId: string) => post(`/api/tasks/${encodeURIComponent(taskId)}/stop`, { sessionId }),
+    history: (taskId: string, executionId?: string) =>
+      get(`/api/tasks/${encodeURIComponent(taskId)}/history${query({ executionId })}`),
+    // Cheap live cost for the office; refreshed on each `token_usage` push.
+    cost: (taskId: string) => get(`/api/tasks/${encodeURIComponent(taskId)}/cost`),
+    approvals: (taskId: string) => get(`/api/tasks/${encodeURIComponent(taskId)}/approvals`),
+    resolveApproval: (taskId: string, requestId: string, body: { executionId: string; runId?: string | null; allow: boolean; updatedInput?: unknown; message?: string; rememberEntry?: string }) =>
+      post(`/api/tasks/${encodeURIComponent(taskId)}/approvals/${encodeURIComponent(requestId)}`, body),
+    // Resolves (and lazily creates) the task a session belongs to.
+    bySession: (sessionId: string) =>
+      get(`/api/tasks/by-session/${encodeURIComponent(sessionId)}`),
+    detail: (taskId: string) => get(`/api/tasks/${encodeURIComponent(taskId)}`),
+    // 员工工作志：delivered work records with auto-derived tags for reuse.
+    workRecords: (filters: { taskId?: string | null; tag?: string | null; limit?: number } = {}) =>
+      get(`/api/tasks/work-records${query({ ...filters })}`),
+    workRecordTags: (filters: { taskId?: string | null } = {}) =>
+      get(`/api/tasks/work-records/tags${query({ ...filters })}`),
+    // Obsidian vault / ai-memory configuration shown and edited in the office UI.
+    memorySettings: () => get('/api/tasks/memory-settings'),
+    updateMemorySettings: (body: { vaultPath?: string | null }) => patch('/api/tasks/memory-settings', body),
+    previewSwitch: (taskId: string, provider: LLMProvider, workItemId?: string) =>
+      get(`/api/tasks/${encodeURIComponent(taskId)}/switch-preview${query({ provider, workItemId })}`),
+    switchAgent: (taskId: string, body: {
+      provider: LLMProvider;
+      /** Optional model override; the server reuses the last-used or a usable one. */
+      model?: string;
+      openCodeServerId?: string;
+      credentialId?: string | null;
+      revision?: number;
+      requestId?: string;
+      stopCurrent?: boolean;
+    }) => post(`/api/tasks/${encodeURIComponent(taskId)}/switch`, body),
+    // Delegated work items (milestone 3+) and the concurrency scheduler.
+    createWorkItem: (taskId: string, body: TaskWorkItemInput) =>
+      post(`/api/tasks/${encodeURIComponent(taskId)}/work-items`, body),
+    updateWorkItem: (workItemId: string, body: TaskWorkItemInput) =>
+      patch(`/api/tasks/work-items/${encodeURIComponent(workItemId)}`, body),
+    // Asks the boss to break the task into work items (detached plan turn).
+    planTaskWorkItems: (taskId: string, body: { goal?: string } = {}) =>
+      post(`/api/tasks/${encodeURIComponent(taskId)}/plan`, body),
+    dispatchTask: (taskId: string, maxConcurrency?: number) =>
+      post(`/api/tasks/${encodeURIComponent(taskId)}/dispatch`,
+        maxConcurrency ? { maxConcurrency } : {}),
+    integrateTask: (taskId: string) =>
+      post(`/api/tasks/${encodeURIComponent(taskId)}/integrate`),
+    workItem: (workItemId: string) =>
+      get(`/api/tasks/work-items/${encodeURIComponent(workItemId)}`),
+    stopWorkItem: (workItemId: string) =>
+      post(`/api/tasks/work-items/${encodeURIComponent(workItemId)}/stop`),
+    retryWorkItem: (workItemId: string, body: { provider?: LLMProvider; model?: string } = {}) =>
+      post(`/api/tasks/work-items/${encodeURIComponent(workItemId)}/retry`, body),
+    switchWorkItem: (workItemId: string, body: { provider: LLMProvider; model?: string; openCodeServerId?: string; credentialId?: string | null; requestId?: string }) =>
+      post(`/api/tasks/work-items/${encodeURIComponent(workItemId)}/switch`, body),
+    reworkWorkItem: (workItemId: string, body: { feedback: string; attachments?: ChatAttachment[]; mode?: 'send' | 'steer' | 'queue'; permissionMode?: PermissionMode }) =>
+      post(`/api/tasks/work-items/${encodeURIComponent(workItemId)}/rework`, body),
+    workItemChanges: (workItemId: string) =>
+      get(`/api/tasks/work-items/${encodeURIComponent(workItemId)}/changes`),
+    acceptWorkItem: (workItemId: string) =>
+      post(`/api/tasks/work-items/${encodeURIComponent(workItemId)}/accept`),
+    mergeWorkItem: (workItemId: string) =>
+      post(`/api/tasks/work-items/${encodeURIComponent(workItemId)}/merge`),
+    deleteWorkItem: (workItemId: string) =>
+      del(`/api/tasks/work-items/${encodeURIComponent(workItemId)}`),
+    // Brings one reusable worker role into an existing task as a new employee.
+    addRole: (taskId: string, roleId: string) =>
+      post(`/api/tasks/${encodeURIComponent(taskId)}/roles`, { roleId }),
+  },
+
   // Provider (coding agent) endpoints — models, capabilities, sessions, MCP, skills.
   providers: {
+    credentialProfiles: () => get('/api/providers/credential-profiles'),
+    credentialPresets: () => get('/api/providers/credential-profiles/presets'),
+    createCredentialProfile: (body: CredentialProfileInput) => post('/api/providers/credential-profiles', body),
+    updateCredentialProfile: (credentialId: string, body: Partial<CredentialProfileInput>) =>
+      patch(`/api/providers/credential-profiles/${encodeURIComponent(credentialId)}`, body),
+    deleteCredentialProfile: (credentialId: string) =>
+      del(`/api/providers/credential-profiles/${encodeURIComponent(credentialId)}`),
+    credentialProfileQuota: (credentialId: string) => get(`/api/providers/credential-profiles/${encodeURIComponent(credentialId)}/quota`),
+    credentialProfileModels: (credentialId: string) =>
+      // `refresh=true` asks the provider for its real catalog so the role model
+      // picker shows every model the key can use, not only the saved subset.
+      get(`/api/providers/credential-profiles/${encodeURIComponent(credentialId)}/models?refresh=true`),
+    // Queries the provider's real model endpoint for the given key/base URL so the
+    // editor can offer actual model ids instead of only preset defaults.
+    discoverCredentialModels: (body: { kind: CredentialProfileKind; baseUrl?: string; apiKey: string }) =>
+      post('/api/providers/credential-profiles/discover-models', body),
+    // Re-checks the saved key against its default model; the server persists the
+    // result as the profile's verification badge.
+    verifyCredentialProfile: (credentialId: string) =>
+      post(`/api/providers/credential-profiles/${encodeURIComponent(credentialId)}/verify`),
     capabilities: () => get('/api/providers/capabilities'),
+    accountQuota: (options?: ApiRequestOptions) => get('/api/providers/quota', options),
+    // Redeems a Codex reset card. The idempotency key names one logical
+    // attempt; reuse it when retrying so a dropped response cannot spend two.
+    consumeCodexResetCredit: (body: { idempotencyKey: string; creditId?: string }) =>
+      post('/api/providers/quota/codex/reset-credit', body),
     authStatus: (provider: string) =>
       get(`/api/providers/${encodeURIComponent(provider)}/auth/status`),
+    // Server-stored provider API keys (masked; secrets are never returned).
+    credentials: () => get('/api/providers/credentials'),
+    setProviderCredentials: (provider: string, body: { apiKey?: string; envVars?: Record<string, string> }) =>
+      put(`/api/providers/${encodeURIComponent(provider)}/credentials`, body),
+    clearProviderCredentials: (provider: string) =>
+      del(`/api/providers/${encodeURIComponent(provider)}/credentials`),
 
     models: (provider: string, serverId?: string) =>
       get(`/api/providers/${provider}/models${serverId ? `?serverId=${encodeURIComponent(serverId)}` : ''}`),
@@ -435,6 +605,8 @@ export const api = {
 
   // Chat attachments, stored globally under ~/.cloudcli/assets
   assets: {
+    localImage: (path: string, options: ApiRequestOptions = {}) =>
+      get(`/api/assets/local-image${query({ path })}`, options),
     uploadFiles: (formData: FormData) =>
       authenticatedFetch('/api/assets/files', {
         method: 'POST',
@@ -556,10 +728,6 @@ export const api = {
         body: formData,
       }),
     tts: (text: string, options: ApiRequestOptions = {}) => post('/api/voice/tts', { text }, options),
-  },
-
-  system: {
-    update: () => post('/api/system/update'),
   },
 };
 
