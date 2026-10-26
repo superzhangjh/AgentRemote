@@ -36,6 +36,8 @@ export function readTaskRoleSnapshot(raw: string): TaskRoleTemplate[] {
   return roles.map((role) => ({
     ...role,
     projectId: role.projectId ?? null,
+    workCoreCount: role.workCoreCount ?? 1,
+    maxConcurrency: role.maxConcurrency ?? 3,
     note: role.note ?? '',
     credentialId: role.credentialId ?? null,
     provider: role.provider ?? null,
