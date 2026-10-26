@@ -41,7 +41,22 @@
     "showMore": "Show more sessions",
     "messageCount": "{{count}} messages",
     "sessionOptions": "Session options",
-    "forkSession": "Fork session"
+    "forkSession": "Fork session",
+    "continueWithAgent": "Continue with another agent",
+    "continueWithAgentDescription": "Carry this conversation over to a different agent."
+  },
+  "handoff": {
+    "title": "Continue with another agent",
+    "description": "Start a new session with a different agent to continue this work. It first compresses the conversation so far into a handoff summary, then waits for your next instruction. This session is left untouched.",
+    "estimating": "Estimating the carried conversation…",
+    "summary": "{{count}} message(s) · about {{estimated}} tokens (limit about {{limit}})",
+    "overLimitWarning": "This conversation is larger than {{target}} can accept. Continuing will compress it to the original request plus the most recent turns.",
+    "noOpenCodeInstance": "No OpenCode instance is available. Start OpenCode on your computer first.",
+    "cancel": "Cancel",
+    "continue": "Continue",
+    "continueWith": "Continue with {{target}}",
+    "compressAndContinue": "Compress and continue",
+    "starting": "Starting…"
   },
   "tooltips": {
     "viewEnvironments": "View Environments",
@@ -59,7 +74,35 @@
     "cancel": "Cancel",
     "clearSearch": "Clear search",
     "openCommandPalette": "Open command palette",
-    "attentionRequiredIndicator": "Session needs attention"
+    "attentionRequiredIndicator": "Session needs attention",
+    "missingTranscriptIndicator": "Conversation history is missing"
+  },
+  "agentSelector": {
+    "label": "Agent",
+    "running": "Running",
+    "awaitingInput": "Waiting for your answer",
+    "completedUnread": "Finished since you last looked",
+    "quota": "Quota",
+    "quotaForAgent": "Quota for {{provider}}",
+    "quotaLoading": "Loading…",
+    "quotaLoadFailed": "Unavailable",
+    "quotaStale": "last known",
+    "quotaUnavailable": "No account quota available",
+    "quotaWindow": "Window",
+    "quotaDays_one": "{{count}}d",
+    "quotaDays_other": "{{count}}d",
+    "quotaHours_one": "{{count}}h",
+    "quotaHours_other": "{{count}}h",
+    "quotaMinutes_one": "{{count}}m",
+    "quotaMinutes_other": "{{count}}m",
+    "quotaRolling": "Rolling",
+    "quotaWeekly": "Weekly",
+    "quotaMonthly": "Monthly",
+    "quotaRemaining": "{{percent}}% left",
+    "quotaUsedAndRemaining": "Used {{used}}% · {{remaining}}% remaining",
+    "quotaResetsAt": "Resets at {{time}}",
+    "quotaResetCredits_one": "{{count}} reset card available in Settings",
+    "quotaResetCredits_other": "{{count}} reset cards available in Settings"
   },
   "navigation": {
     "chat": "Chat",
@@ -70,6 +113,7 @@
   },
   "actions": {
     "refresh": "Refresh",
+    "refreshQuota": "Refresh quota",
     "settings": "Settings",
     "collapseAll": "Collapse All",
     "expandAll": "Expand All",
@@ -127,7 +171,6 @@
     "batchDeleteSessionPartial": "{{count}} sessions could not be deleted."
   },
   "version": {
-    "updateAvailable": "Update available",
     "restartRequired": "Update installed — restart the server to apply"
   },
   "search": {

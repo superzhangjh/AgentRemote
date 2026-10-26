@@ -11,13 +11,19 @@ import {
   sendDesktopTaskProgress,
 } from '@/modules/notifications/index.js';
 import { chatRunRegistry, connectedClients, setExternalSessionActivity, WS_OPEN_STATE } from '@/modules/websocket/index.js';
+import { credentialProfilesService } from '@/modules/providers/index.js';
 import type {
   LLMProvider,
   OpenCodeServerConfig,
   ProviderPermissionDecision,
   ProviderRuntimePermissionGateway,
 } from '@/shared/types.js';
-import { createNormalizedMessage, resolveOpenCodeServerConfigs } from '@/shared/utils.js';
+import {
+  createNormalizedMessage,
+  readSharedOpenCodeServerUrl,
+  resolveOpenCodeServerConfigs,
+  watchCredentialRuntimeServers,
+} from '@/shared/utils.js';
 
 const PROVIDER: LLMProvider = 'opencode';
 const INITIAL_RETRY_DELAY_MS = 2_000;
@@ -25,6 +31,30 @@ const MAX_RETRY_DELAY_MS = 30_000;
 /** How often a live stream re-reads the active set to heal missed idle events. */
 const STATUS_RECONCILE_INTERVAL_MS = 30_000;
 const MAX_TRACKED_IDS = 500;
+
+/**
+ * How long an unanswered approval or question may stay pending on a session the
+ * server no longer reports as active before the bridge cancels it.
+ *
+ * A parked prompt is still a valid request on the OpenCode server, but the
+ * bridge counts its session as active, so without a ceiling the phone's
+ * persistent notification reads "processing" indefinitely — an eleven-day-old
+ * question did exactly that. Long enough that an overnight prompt is still
+ * answerable; short enough that an abandoned one stops pinning the phone.
+ */
+const STALE_INTERACTION_TTL_MS = 12 * 60 * 60 * 1000;
+
+/**
+ * Operational override for the stale-interaction TTL, in milliseconds.
+ *
+ * Read per sweep rather than once at import so the value can be retuned (or
+ * shortened in tests) without a rebuild. Non-positive and non-numeric values
+ * fall back to `STALE_INTERACTION_TTL_MS`.
+ */
+function staleInteractionTtlMs(): number {
+  const override = Number(process.env.OPENCODE_STALE_INTERACTION_TTL_MS);
+  return Number.isFinite(override) && override > 0 ? override : STALE_INTERACTION_TTL_MS;
+}
 
 type OpenCodeClient = ReturnType<typeof createOpencodeClient>;
 
@@ -95,15 +125,29 @@ type OpenCodeForm = {
  *
  * Several can run at once — the console-managed `opencode serve` plus each
  * desktop app's background service — so every server keeps its own client and
- * event loop. The v2 API is used everywhere because both 1.18 and 2.0 expose it.
+ * event loop. Official 1.x runtimes use native routes; desktop 2.x uses v2.
  */
 type OpenCodeServer = {
   config: OpenCodeServerConfig;
   client: OpenCodeClient;
 };
 
+/**
+ * How often the console's OpenCode descriptor is re-read for a port change.
+ *
+ * The console picks a fresh loopback port whenever it restarts OpenCode, and it
+ * writes the descriptor only after the new server is healthy. CloudCLI often
+ * starts first, so reading the file once at boot can pin the previous port and
+ * retry a dead address every 30 seconds until the next manual restart.
+ */
+const SHARED_SERVER_POLL_MS = 5_000;
+
 let servers: OpenCodeServer[] = [];
 let bridgeAbortController: AbortController | null = null;
+let unwatchCredentialRuntimes: (() => void) | null = null;
+let unwatchSharedServerDescriptor: (() => void) | null = null;
+/** Per-server abort handles, so one address can be dropped without stopping the rest. */
+const bridgeServerControllers = new Map<string, AbortController>();
 let started = false;
 /** Provider-native ids each server reports active, so one server's snapshot cannot clear another's. */
 const activeProviderSessionsByServer = new Map<string, Set<string>>();
@@ -245,7 +289,12 @@ function applySessionActivity(providerSessionId: string, isBusy: boolean): void 
   // an externally-started OpenCode turn is invisible there unless the bridge
   // reports it too. Only on the transition, to avoid re-sending every status frame.
   if (wasBusy !== isBusy) {
-    sendSessionTaskProgress(appSessionId, isBusy ? 'running' : 'finished', isBusy ? phase : '');
+    sendSessionTaskProgress(
+      appSessionId,
+      isBusy ? 'running' : 'finished',
+      isBusy ? phase : '',
+      isBusy && hasPendingInteraction(providerSessionId),
+    );
   }
 
   if (wasBusy && !isBusy) {
@@ -281,7 +330,7 @@ function notifyExternalRunCompleted(appSessionId: string, providerSessionId: str
   }
 
   notifyRunStopped({
-    userId: resolveNotificationUserId(),
+    userId: resolveNotificationUserId(appSessionId),
     provider: PROVIDER,
     // The orchestrator's JavaScript signature under-types these two string
     // fields as `null`; the provider runtimes cast them the same way.
@@ -303,7 +352,11 @@ function getBusySessionPhase(providerSessionId: string): string {
 }
 
 /** Returns the first user id so external-provider notifications have a recipient. */
-function resolveNotificationUserId(): number | null {
+function resolveNotificationUserId(sessionId?: string): number | null {
+  if (sessionId) {
+    const session = sessionsDb.getSessionById(sessionId) ?? sessionsDb.getSessionByProviderSessionId(sessionId, PROVIDER);
+    if (session?.open_code_server_id?.startsWith('credential:')) return credentialProfilesService.getPrivateSessionOwnerId(sessionId);
+  }
   const user = userDb.getFirstUser();
   return typeof user?.id === 'number' ? user.id : null;
 }
@@ -316,8 +369,9 @@ function sendSessionTaskProgress(
   appSessionId: string,
   state: 'running' | 'finished',
   detail: string,
+  waiting: boolean,
 ): void {
-  const userId = resolveNotificationUserId();
+  const userId = resolveNotificationUserId(appSessionId);
   if (!userId) {
     return;
   }
@@ -329,6 +383,7 @@ function sendSessionTaskProgress(
     detail,
     steps: 0,
     state,
+    waiting,
   });
 }
 
@@ -336,7 +391,7 @@ function sendSessionTaskProgress(
 function broadcastChatEvent(event: ReturnType<typeof createNormalizedMessage>): void {
   const payload = JSON.stringify(event);
   connectedClients.forEach((client) => {
-    if (client.readyState === WS_OPEN_STATE) {
+    if (client.readyState === WS_OPEN_STATE && (!event.sessionId || credentialProfilesService.canAccessSession(client.userId, event.sessionId))) {
       client.send(payload);
     }
   });
@@ -541,7 +596,7 @@ function registerPendingPermission(
     notifyUserOfPermission(sessionId, entry.toolName);
   }
   applySessionActivity(sessionId, true);
-  sendSessionTaskProgress(appSessionId, 'running', '等待审批');
+  sendSessionTaskProgress(appSessionId, 'running', '等待审批', true);
   broadcastPendingPermission(entry);
 }
 
@@ -605,7 +660,7 @@ function registerPendingQuestion(
 
   notifyUserOfQuestion(sessionId, questions[0]?.question ?? null);
   applySessionActivity(sessionId, true);
-  sendSessionTaskProgress(appSessionId, 'running', '等待回答');
+  sendSessionTaskProgress(appSessionId, 'running', '等待回答', true);
   broadcastPendingQuestion(entry);
 }
 
@@ -652,12 +707,13 @@ async function reconcilePendingQuestions(
 ): Promise<void> {
   // The part can become `running` a beat before the server registers the
   // request, so retry briefly instead of giving up on the first empty list.
+  const native = await resolvePermissionReplyDialect(server) === 'reply';
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      const result = await server.client.v2.question.request.list(
-        { location: { directory } },
-        { throwOnError: true },
-      );
+      const options = { throwOnError: true as const };
+      const result = await (native
+        ? server.client.question.list({ directory }, options)
+        : server.client.v2.question.request.list({ location: { directory } }, options));
       const requests = readRequestList(result.data);
       let registered = false;
       for (const request of requests) {
@@ -694,6 +750,32 @@ async function reconcilePendingQuestions(
 }
 
 /**
+ * Registers pending forms for one session.
+ *
+ * Desktop servers (2.0+) raise the `question` tool as a form and do not serve
+ * the legacy question routes `reconcilePendingQuestions` depends on, so a
+ * running `question` part has to ask the server for forms directly instead of
+ * waiting up to a full status interval for the sweep.
+ */
+async function reconcilePendingForms(sessionId: string, server: OpenCodeServer): Promise<void> {
+  if (await resolvePermissionReplyDialect(server) === 'reply') return;
+  let forms: OpenCodeForm[] | null;
+  try {
+    forms = await listOpenCodeForms(server, sessionId, new AbortController().signal);
+  } catch {
+    // A transient failure is retried by the next snapshot.
+    return;
+  }
+  if (!forms) {
+    return;
+  }
+
+  for (const form of forms) {
+    registerPendingForm(form, sessionId, server.config.url, sessionDirectories.get(sessionId));
+  }
+}
+
+/**
  * True while the server still reports the session as running.
  *
  * The local busy set only refreshes every 30 seconds, so checking it alone
@@ -703,6 +785,12 @@ async function reconcilePendingQuestions(
  */
 async function isProviderSessionActive(server: OpenCodeServer, sessionId: string): Promise<boolean> {
   try {
+    if (await resolvePermissionReplyDialect(server) === 'reply') {
+      const directory = sessionsDb.getSessionByProviderSessionId(sessionId, PROVIDER)?.project_path ?? undefined;
+      const result = await server.client.session.status({ directory }, { throwOnError: true, signal: AbortSignal.timeout(5000) });
+      const state = readRecord(readRecord(result.data)?.[sessionId]);
+      return Boolean(state && state.type !== 'idle');
+    }
     const response = await fetch(`${server.config.url}/api/session/active`, {
       headers: server.config.headers,
     });
@@ -716,6 +804,55 @@ async function isProviderSessionActive(server: OpenCodeServer, sessionId: string
     return active ? Object.prototype.hasOwnProperty.call(active, sessionId) : true;
   } catch {
     return true;
+  }
+}
+
+/**
+ * Cancels approvals and questions left unanswered on a session the server no
+ * longer reports as active.
+ *
+ * A parked prompt is still a valid request on the OpenCode server, but the
+ * bridge counts its session as active, so without this the phone's persistent
+ * notification reads "processing" forever. Only prompts older than the stale
+ * TTL on an idle session are dropped; a prompt raised by a turn that is still
+ * running stays answerable.
+ *
+ * Denying goes back through the same gateway the phone uses, so the server
+ * request is removed and every client is told the prompt settled.
+ */
+async function settleStaleInteractions(server: OpenCodeServer): Promise<void> {
+  const now = Date.now();
+  const ttl = staleInteractionTtlMs();
+  const pending = [
+    ...Array.from(pendingPermissions.values(), (entry) => ({
+      requestId: entry.permissionId,
+      sessionId: entry.sessionId,
+      serverUrl: entry.serverUrl,
+      receivedAt: entry.receivedAt,
+    })),
+    ...Array.from(pendingQuestions.values(), (entry) => ({
+      requestId: entry.requestId,
+      sessionId: entry.sessionId,
+      serverUrl: entry.serverUrl,
+      receivedAt: entry.receivedAt,
+    })),
+  ].filter((entry) => entry.serverUrl === server.config.url
+    && now - entry.receivedAt.getTime() >= ttl);
+
+  for (const entry of pending) {
+    if (resolvingInteractions.has(entry.requestId)) {
+      continue;
+    }
+    // A failed probe keeps the prompt rather than dropping a real request.
+    if (await isProviderSessionActive(server, entry.sessionId)) {
+      continue;
+    }
+    console.warn('[OpenCodeBridge] Cancelling a prompt left unanswered on an idle session', {
+      requestId: entry.requestId,
+      sessionId: entry.sessionId,
+      ageMs: now - entry.receivedAt.getTime(),
+    });
+    openCodePermissionGateway.resolve(entry.requestId, { allow: false });
   }
 }
 
@@ -756,7 +893,7 @@ function broadcastInteractionSettled(
       return;
     }
     applySessionActivity(sessionId, true);
-    sendSessionTaskProgress(appSessionId, 'running', getBusySessionPhase(sessionId));
+    sendSessionTaskProgress(appSessionId, 'running', getBusySessionPhase(sessionId), true);
   }).catch(() => {
     // The bridge may be shutting down between the probe and the update; a
     // failed activity refresh is harmless.
@@ -912,7 +1049,7 @@ async function listOpenCodeForms(
 
 
 function notifyUserOfPermission(sessionId: string, toolName: string | null): void {
-  const userId = resolveNotificationUserId();
+  const userId = resolveNotificationUserId(sessionId);
   if (!userId) {
     return;
   }
@@ -926,7 +1063,7 @@ function notifyUserOfPermission(sessionId: string, toolName: string | null): voi
 }
 
 function notifyUserOfQuestion(sessionId: string, question: string | null): void {
-  const userId = resolveNotificationUserId();
+  const userId = resolveNotificationUserId(sessionId);
   if (!userId) {
     return;
   }
@@ -956,6 +1093,8 @@ export function handleOpenCodeEvent(
   if (!sessionId) {
     return;
   }
+  // OpenCode may create internal subagent sessions; private events require an owned app-session mapping.
+  if (server.config.credentialId && sessionsDb.getSessionByProviderSessionId(sessionId, PROVIDER)?.open_code_server_id !== server.config.id) return;
   // v1 events carry `directory`; v2 events carry it under `location`.
   const directory = readString(event.directory) ?? readString(readRecord(event.location)?.directory) ?? undefined;
   if (directory) {
@@ -1041,9 +1180,12 @@ export function handleOpenCodeEvent(
     if (part.type === 'tool' && part.tool === 'question' && readString(state?.status) === 'running') {
       // The event stream does not reliably carry the question request id, so
       // reconcile against the server's pending list using this part's call id.
+      // 2.0+ raises the question as a form instead of a question request, so
+      // the form listing has to run alongside the legacy lookup.
       // `registerPendingQuestion` dedupes, so repeated updates are harmless.
       const callId = readString(part.callID);
       void reconcilePendingQuestions(sessionId, callId, directory, server);
+      void reconcilePendingForms(sessionId, server);
     }
   }
 }
@@ -1063,24 +1205,39 @@ function readRequestList(data: unknown): Record<string, unknown>[] {
  */
 async function syncStatusSnapshot(server: OpenCodeServer, signal: AbortSignal): Promise<void> {
   const options = { signal, throwOnError: true as const };
+  const native = await resolvePermissionReplyDialect(server) === 'reply';
+  const directories = new Set<string | undefined>([undefined]);
+  for (const directory of sessionDirectories.values()) if (existsSync(directory)) directories.add(directory);
+  for (const session of sessionsDb.getAllSessions()) {
+    if (session.provider === PROVIDER && session.project_path && existsSync(session.project_path)
+      && (!server.config.credentialId || session.open_code_server_id === server.config.id)) directories.add(session.project_path);
+  }
 
   // Busy sessions: `session/active` lists the foreground drains this server
   // owns, so a session is busy exactly when it is present. A session blocked on
   // an approval is added back below so the activity flip cannot drop its prompt.
-  const activeResult = await Promise.allSettled([server.client.v2.session.active(options)]);
+  const activeResult = await Promise.allSettled(native
+    ? [...directories].map((directory) => server.client.session.status({ directory }, options))
+    : [server.client.v2.session.active(options)]);
   if (signal.aborted) {
     return;
   }
   const previousActive = activeProviderSessionsByServer.get(server.config.url) ?? new Set<string>();
   const activeIds = new Set<string>();
-  if (activeResult[0].status === 'fulfilled') {
+  if (activeResult.some((result) => result.status === 'fulfilled')) {
     // The v2 endpoint wraps its map once more (`{ data: { <sessionId>: ... } }`).
     // Reading the outer object's keys would yield the literal "data".
-    const activeData = readRecord(readRecord(activeResult[0].value.data)?.data) ?? {};
-    for (const providerSessionId of Object.keys(activeData)) {
-      activeIds.add(providerSessionId);
-      applySessionActivity(providerSessionId, true);
+    for (const result of activeResult) {
+      if (result.status !== 'fulfilled') continue;
+      const activeData = native ? readRecord(result.value.data) ?? {} : readRecord(readRecord(result.value.data)?.data) ?? {};
+      for (const [providerSessionId, status] of Object.entries(activeData)) {
+        if (native && readRecord(status)?.type === 'idle') continue;
+        if (server.config.credentialId && sessionsDb.getSessionByProviderSessionId(providerSessionId, PROVIDER)?.open_code_server_id !== server.config.id) continue;
+        activeIds.add(providerSessionId);
+        applySessionActivity(providerSessionId, true);
+      }
     }
+    if (activeResult.some((result) => result.status === 'rejected')) for (const id of previousActive) activeIds.add(id);
   } else {
     // A failed query cannot establish that an unseen run is idle; keep the
     // previous set so the next snapshot reconciles it.
@@ -1104,24 +1261,10 @@ async function syncStatusSnapshot(server: OpenCodeServer, signal: AbortSignal): 
   // does not exist on disk cannot hold a live approval, and a server asked
   // about a stale path answers HTTP 500 on every reconcile (the CLI's internal
   // probe directories vanish when it exits), so dead paths are dropped here.
-  const directories = new Set<string | undefined>([undefined]);
-  const addDirectory = (directory: string): void => {
-    if (directory && existsSync(directory)) {
-      directories.add(directory);
-    }
-  };
-  for (const directory of sessionDirectories.values()) {
-    addDirectory(directory);
-  }
-  for (const session of sessionsDb.getAllSessions()) {
-    if (session.provider === PROVIDER && session.project_path) {
-      addDirectory(session.project_path);
-    }
-  }
   for (const directory of directories) {
     const results = await Promise.allSettled([
-      server.client.v2.permission.request.list({ location: { directory } }, options),
-      server.client.v2.question.request.list({ location: { directory } }, options),
+      native ? server.client.permission.list({ directory }, options) : server.client.v2.permission.request.list({ location: { directory } }, options),
+      native ? server.client.question.list({ directory }, options) : server.client.v2.question.request.list({ location: { directory } }, options),
     ]);
     if (signal.aborted) {
       return;
@@ -1138,6 +1281,7 @@ async function syncStatusSnapshot(server: OpenCodeServer, signal: AbortSignal): 
         }
       }
       for (const request of requests) {
+        if (server.config.credentialId && sessionsDb.getSessionByProviderSessionId(readString(request.sessionID) ?? '', PROVIDER)?.open_code_server_id !== server.config.id) continue;
         registerPendingPermission(request, directory, server.config.url);
       }
     }
@@ -1157,6 +1301,7 @@ async function syncStatusSnapshot(server: OpenCodeServer, signal: AbortSignal): 
         }
       }
       for (const request of requests) {
+        if (server.config.credentialId && sessionsDb.getSessionByProviderSessionId(readString(request.sessionID) ?? '', PROVIDER)?.open_code_server_id !== server.config.id) continue;
         registerPendingQuestion(
           readString(request.id) ?? '',
           readString(request.sessionID) ?? '',
@@ -1168,10 +1313,18 @@ async function syncStatusSnapshot(server: OpenCodeServer, signal: AbortSignal): 
     }
   }
 
+  // Prompts never answered while their session sat idle would otherwise pin the
+  // phone's notification indefinitely; drop the abandoned ones before the sweep
+  // can re-register them on the next pass.
+  await settleStaleInteractions(server);
+
+  // Official 1.x runtimes use question requests; desktop forms belong to 2.x.
+  if (native) return;
+
   // v2 forms (OpenCode 2.0+ desktop servers) are the question mechanism there,
   // listed per session rather than per location. Only sessions this server owns
-  // are queried; the first 404 stops the sweep because it means the server
-  // predates the form routes, and transient failures wait for the next pass.
+  // are queried. A 404 is skipped rather than ending the sweep: it usually
+  // means one stale DB row, and stopping there hid every later session's form.
   const formSessions = new Set<string>();
   for (const entry of pendingQuestions.values()) {
     if (entry.serverUrl === server.config.url && entry.form) {
@@ -1199,8 +1352,11 @@ async function syncStatusSnapshot(server: OpenCodeServer, signal: AbortSignal): 
     } catch {
       continue;
     }
+    // A 404 can mean the session no longer exists (a stale DB row), not that
+    // the server lacks form routes. Skipping keeps one dead session from
+    // hiding every other session's form.
     if (!forms) {
-      break;
+      continue;
     }
 
     const formIds = new Set(forms.map((form) => form.id));
@@ -1221,9 +1377,12 @@ async function runEventLoop(server: OpenCodeServer, signal: AbortSignal): Promis
   while (!signal.aborted) {
     try {
       await syncStatusSnapshot(server, signal);
-      // The v2 event stream carries every project's events, including the
+      // The global event stream carries every project's events, including the
       // location needed to find and answer each prompt.
-      const { stream } = await server.client.v2.event.subscribe({ signal, sseMaxRetryAttempts: 1 });
+      const streamOptions = { signal, sseMaxRetryAttempts: 1 };
+      const { stream } = await (await resolvePermissionReplyDialect(server) === 'reply'
+        ? server.client.global.event(streamOptions)
+        : server.client.v2.event.subscribe(streamOptions));
       // A dropped `session.idle` event would otherwise leave the phone's
       // progress notification stuck on "processing" until the next reconnect.
       // Re-reading the server's authoritative active set heals that within one
@@ -1266,27 +1425,164 @@ async function runEventLoop(server: OpenCodeServer, signal: AbortSignal): Promis
   }
 }
 
+/** Creates the SDK client for one discovered server without starting its loop. */
+function createBridgeServer(config: OpenCodeServerConfig): OpenCodeServer {
+  return {
+    config,
+    client: createOpencodeClient({ baseUrl: config.url, headers: config.headers }),
+  };
+}
+
+/** Starts mirroring one server, keeping an abort handle scoped to that address. */
+function startBridgeServer(
+  config: OpenCodeServerConfig,
+  bridgeController: AbortController,
+): OpenCodeServer {
+  const server = createBridgeServer(config);
+  servers.push(server);
+  const controller = new AbortController();
+  bridgeServerControllers.set(config.url, controller);
+  console.log(`[OpenCodeBridge] Watching OpenCode server at ${config.url}`);
+  void runEventLoop(server, AbortSignal.any([bridgeController.signal, controller.signal]));
+  return server;
+}
+
+/** Stops mirroring one server whose address is no longer discovered. */
+function stopBridgeServer(server: OpenCodeServer): void {
+  bridgeServerControllers.get(server.config.url)?.abort();
+  bridgeServerControllers.delete(server.config.url);
+  const previousActive = activeProviderSessionsByServer.get(server.config.url);
+  activeProviderSessionsByServer.delete(server.config.url);
+  servers = servers.filter((candidate) => candidate !== server);
+  console.log(`[OpenCodeBridge] Stopped watching OpenCode server at ${server.config.url}`);
+
+  // A dropped address can no longer report its sessions as idle, so release
+  // their phone-side "processing" state unless another server still owns them.
+  if (previousActive?.size) {
+    const stillActive = new Set<string>();
+    for (const ids of activeProviderSessionsByServer.values()) {
+      for (const id of ids) {
+        stillActive.add(id);
+      }
+    }
+    for (const providerSessionId of previousActive) {
+      if (!stillActive.has(providerSessionId)) {
+        applySessionActivity(providerSessionId, false);
+      }
+    }
+  }
+}
+
+/**
+ * Aligns the mirrored servers with a fresh discovery result.
+ *
+ * Adds addresses that appeared, drops addresses that disappeared, and restarts
+ * a loop when the same address now carries different credentials (a desktop
+ * service can rewrite its descriptor password without changing the port).
+ */
+function reconcileBridgeServers(
+  configs: OpenCodeServerConfig[],
+  bridgeController: AbortController,
+): void {
+  if (!started || bridgeAbortController !== bridgeController || bridgeController.signal.aborted) return;
+
+  const nextUrls = new Set(configs.map((config) => config.url));
+  for (const server of [...servers]) {
+    if (!nextUrls.has(server.config.url)) {
+      stopBridgeServer(server);
+    }
+  }
+
+  for (const config of configs) {
+    const existing = servers.find((server) => server.config.url === config.url);
+    if (!existing) {
+      startBridgeServer(config, bridgeController);
+      continue;
+    }
+    if (JSON.stringify(existing.config.headers) !== JSON.stringify(config.headers)) {
+      stopBridgeServer(existing);
+      startBridgeServer(config, bridgeController);
+    }
+  }
+}
+
+/**
+ * Follows the console's OpenCode descriptor so a restart that moves the server
+ * to a new port is adopted without restarting CloudCLI.
+ *
+ * Explicit `OPENCODE_SERVER_URL`/password configuration bypasses the descriptor,
+ * so no polling is installed in that case. The timer is unref'd because it must
+ * never keep the process alive after shutdown.
+ */
+function watchSharedServerDescriptor(
+  bridgeController: AbortController,
+  reconcile: () => void,
+): () => void {
+  if (process.env.OPENCODE_SERVER_URL?.trim() || process.env.OPENCODE_SERVER_PASSWORD) {
+    return () => {};
+  }
+
+  let lastUrl = readSharedOpenCodeServerUrl();
+  const timer = setInterval(() => {
+    if (!started || bridgeAbortController !== bridgeController || bridgeController.signal.aborted) {
+      return;
+    }
+    const url = readSharedOpenCodeServerUrl();
+    if (url === lastUrl) {
+      return;
+    }
+    lastUrl = url;
+    console.info(`[OpenCodeBridge] Shared OpenCode server changed to ${url ?? 'none'}; re-discovering servers`);
+    reconcile();
+  }, SHARED_SERVER_POLL_MS);
+  timer.unref?.();
+  return () => clearInterval(timer);
+}
+
 /** Consumed by the server entrypoint to mirror external OpenCode run activity. */
-export function startOpenCodeBridge(): void {
+export async function startOpenCodeBridge(): Promise<void> {
   if (started || process.env.OPENCODE_BRIDGE_DISABLED === 'true') {
     return;
   }
   started = true;
-  bridgeAbortController = new AbortController();
+  const bridgeController = new AbortController();
+  bridgeAbortController = bridgeController;
 
   const configs = resolveServerConfigs();
-  servers = configs.map((config) => ({
-    config,
-    client: createOpencodeClient({ baseUrl: config.url, headers: config.headers }),
-  }));
-  for (const server of servers) {
+  servers = configs.map(createBridgeServer);
+  // Reconcile external writers before startup recovery can offer retries.
+  const initialServers = servers;
+  await Promise.allSettled(initialServers.map((server) => syncStatusSnapshot(
+    server, AbortSignal.any([bridgeController.signal, AbortSignal.timeout(5000)]),
+  )));
+  // stop/restart may have replaced the global controller while the snapshot was awaiting.
+  if (bridgeController.signal.aborted || bridgeAbortController !== bridgeController || !started) return;
+  for (const server of initialServers) {
+    const controller = new AbortController();
+    bridgeServerControllers.set(server.config.url, controller);
     console.log(`[OpenCodeBridge] Watching OpenCode server at ${server.config.url}`);
-    void runEventLoop(server, bridgeAbortController.signal);
+    void runEventLoop(
+      server,
+      AbortSignal.any([bridgeController.signal, controller.signal]),
+    );
   }
+
+  const reconcile = () => reconcileBridgeServers(resolveServerConfigs(), bridgeController);
+  unwatchCredentialRuntimes = watchCredentialRuntimeServers(reconcile);
+  unwatchSharedServerDescriptor = watchSharedServerDescriptor(bridgeController, reconcile);
+  // A runtime may have registered, or the console may have written a new port,
+  // while the initial remote status requests were awaiting.
+  reconcile();
 }
 
 /** Consumed by the server entrypoint on shutdown. */
 export function stopOpenCodeBridge(): void {
+  unwatchCredentialRuntimes?.();
+  unwatchCredentialRuntimes = null;
+  unwatchSharedServerDescriptor?.();
+  unwatchSharedServerDescriptor = null;
+  for (const controller of bridgeServerControllers.values()) controller.abort();
+  bridgeServerControllers.clear();
   started = false;
   bridgeAbortController?.abort();
   bridgeAbortController = null;
@@ -1296,7 +1592,7 @@ export function stopOpenCodeBridge(): void {
     const appSessionId = resolveAppSessionId(providerSessionId);
     // Clear the phone's persistent task entry too, not just the websocket
     // activity flag; otherwise the notification stays on "processing".
-    sendSessionTaskProgress(appSessionId, 'finished', '');
+    sendSessionTaskProgress(appSessionId, 'finished', '', false);
     setExternalSessionActivity(appSessionId, PROVIDER, false);
   }
   busyProviderSessions.clear();
@@ -1413,6 +1709,7 @@ async function resolvePermissionReplyDialect(server: OpenCodeServer): Promise<'d
   try {
     const response = await fetch(`${server.config.url}/global/health`, {
       headers: server.config.headers,
+      signal: AbortSignal.timeout(5000),
     });
     const contentType = response.headers.get('content-type') ?? '';
     if (response.ok && contentType.includes('application/json')) {
@@ -1435,8 +1732,8 @@ async function replyToOpenCodePermission(
   message: string | undefined,
 ): Promise<void> {
   if (await resolvePermissionReplyDialect(server) === 'reply') {
-    await server.client.v2.session.permission.reply(
-      { sessionID: entry.sessionId, requestID: entry.permissionId, reply, message },
+    await server.client.permission.reply(
+      { directory: entry.directory, requestID: entry.permissionId, reply, message },
       { throwOnError: true },
     );
     return;
@@ -1459,7 +1756,7 @@ async function replyToOpenCodePermission(
  * Answers through the endpoint matching the event, retaining failed submissions.
  *
  * Questions raised as v2 forms go through the form API; legacy 1.18 questions
- * go through the SDK's session question reply/reject endpoints.
+ * go through the native question reply/reject endpoints.
  */
 function resolveOpenCodeQuestion(entry: OpenCodePendingQuestion, decision: ProviderPermissionDecision): void {
   const server = findServer(entry.serverUrl);
@@ -1476,15 +1773,19 @@ function resolveOpenCodeQuestion(entry: OpenCodePendingQuestion, decision: Provi
       : cancelOpenCodeForm(server, entry);
   } else {
     const answers = buildQuestionAnswers(entry, decision);
-    request = decision.allow
-      ? server.client.v2.session.question.reply(
-        { sessionID: entry.sessionId, requestID: entry.requestId, questionV2Reply: { answers } },
-        options,
-      )
-      : server.client.v2.session.question.reject(
-        { sessionID: entry.sessionId, requestID: entry.requestId },
-        options,
-      );
+    request = resolvePermissionReplyDialect(server).then<unknown>((dialect) => dialect === 'reply'
+      ? decision.allow
+        ? server.client.question.reply({ directory: entry.directory, requestID: entry.requestId, answers }, options)
+        : server.client.question.reject({ directory: entry.directory, requestID: entry.requestId }, options)
+      : decision.allow
+        ? server.client.v2.session.question.reply(
+          { sessionID: entry.sessionId, requestID: entry.requestId, questionV2Reply: { answers } },
+          options,
+        )
+        : server.client.v2.session.question.reject(
+          { sessionID: entry.sessionId, requestID: entry.requestId },
+          options,
+        ));
   }
 
   void Promise.resolve(request)

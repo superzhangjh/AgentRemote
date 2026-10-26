@@ -1,3 +1,4 @@
+import { showWebDialog } from '@/shared/ui/webDialog';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -486,7 +487,7 @@ export function useMcpServers({ selectedProvider, currentProjects }: UseMcpServe
 
   const deleteServer = useCallback(
     async (server: ProviderMcpServer) => {
-      if (!window.confirm(t('mcpServersAddErrors.deleteConfirm'))) {
+      if (!await showWebDialog(t('mcpServersAddErrors.deleteConfirm'), true)) {
         return;
       }
 

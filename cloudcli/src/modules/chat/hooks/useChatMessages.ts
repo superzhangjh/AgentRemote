@@ -202,7 +202,7 @@ export function normalizedToChatMessages(messages: NormalizedMessage[]): ChatMes
         const content = msg.content || '';
         const images = Array.isArray(msg.images) && msg.images.length > 0 ? msg.images : undefined;
         const files = Array.isArray(msg.files) && msg.files.length > 0 ? msg.files : undefined;
-        if (!content.trim() && !images && !files) break;
+        if (!content.trim() && !images && !files && !msg.asyncQuestions?.length) break;
 
         if (msg.role === 'user') {
           // Parse task notifications
@@ -243,6 +243,9 @@ export function normalizedToChatMessages(messages: NormalizedMessage[]): ChatMes
             content: text,
             timestamp: msg.timestamp,
             memoryCitations: msg.memoryCitations,
+            asyncQuestions: msg.asyncQuestions,
+            // Async question cards need their stable provider id for local dismissal.
+            ...(msg.asyncQuestions?.length ? { id: msg.id } : {}),
             ...sharedMetadata,
           });
         }

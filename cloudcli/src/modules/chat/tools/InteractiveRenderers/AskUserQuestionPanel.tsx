@@ -1,49 +1,51 @@
 import React, { useState, useCallback, useRef, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import type { PermissionPanelProps,Question } from '@/shared/types';
+import type { PermissionPanelProps, Question } from '@/shared/types';
+import '@/modules/chat/composer/approval.css';
 
 /** Stable fallback so the memoized handlers below are not invalidated on every
  *  render by a fresh `[]` literal when a request carries no questions. */
 const NO_QUESTIONS: Question[] = [];
 
 /**
- * Registered by chat's PermissionRequestsBanner as the permission panel for
- * AskUserQuestion requests, so the user answers the model's questions inline.
+ * Used by PermissionRequestsBanner for blocking questions and MessageComponent
+ * for async deliveries answered through ordinary chat input.
  */
-export const AskUserQuestionPanel: React.FC<PermissionPanelProps> = ({
+export const AskUserQuestionPanel: React.FC<PermissionPanelProps & { autoFocus?: boolean; disabled?: boolean }> = ({
   request,
   onDecision,
+  autoFocus = true,
+  disabled = false,
 }) => {
   const { t } = useTranslation();
   const input = request.input as { questions?: Question[] } | undefined;
   const questions: Question[] = input?.questions ?? NO_QUESTIONS;
 
+  // Keep the visible question while the user navigates a multi-question request.
   const [currentStep, setCurrentStep] = useState(0);
+  // Preserve each question's choices when moving between steps.
   const [selections, setSelections] = useState<Map<number, Set<string>>>(() => new Map());
+  // Retain custom answers independently from the preset option labels.
   const [otherTexts, setOtherTexts] = useState<Map<number, string>>(() => new Map());
+  // Only include a custom answer after the user enables its option.
   const [otherActive, setOtherActive] = useState<Map<number, boolean>>(() => new Map());
-  const [mounted, setMounted] = useState(false);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const otherInputRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => {
-    requestAnimationFrame(() => setMounted(true));
-  }, []);
-
   // Focus the container for keyboard events when step changes
   useEffect(() => {
-    if (!otherActive.get(currentStep)) {
+    if (autoFocus && !otherActive.get(currentStep)) {
       containerRef.current?.focus();
     }
-  }, [currentStep, otherActive]);
+  }, [autoFocus, currentStep, otherActive]);
 
   useEffect(() => {
-    if (otherActive.get(currentStep)) {
+    if (autoFocus && otherActive.get(currentStep)) {
       otherInputRef.current?.focus();
     }
-  }, [otherActive, currentStep]);
+  }, [autoFocus, otherActive, currentStep]);
 
   const toggleOption = useCallback((qIdx: number, label: string, multiSelect: boolean) => {
     setSelections(prev => {
@@ -91,17 +93,22 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps> = ({
   }, [questions, selections, otherActive, otherTexts]);
 
   const handleSubmit = useCallback(() => {
-    onDecision(request.requestId, { allow: true, updatedInput: { ...input, answers: buildAnswers() } });
-  }, [onDecision, request.requestId, input, buildAnswers]);
+    const answers = buildAnswers();
+    if (disabled || !Object.keys(answers).length) return;
+    onDecision(request.requestId, { allow: true, updatedInput: { ...input, answers } });
+  }, [disabled, onDecision, request.requestId, input, buildAnswers]);
 
   const handleSkip = useCallback(() => {
+    if (disabled) return;
     onDecision(request.requestId, { allow: true, updatedInput: { ...input, answers: {} } });
-  }, [onDecision, request.requestId, input]);
+  }, [disabled, onDecision, request.requestId, input]);
 
   // Keyboard handler for number keys and navigation
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
     // Don't capture keys when typing in the "Other" input
-    if (e.target instanceof HTMLInputElement) return;
+    if (disabled || e.target instanceof HTMLInputElement) return;
+    // A focused button owns Enter/Space; shortcuts must not submit a different action.
+    if (e.target instanceof HTMLButtonElement && ['Enter', ' '].includes(e.key)) return;
 
     const q = questions[currentStep];
     if (!q) return;
@@ -138,7 +145,7 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps> = ({
       handleSkip();
       return;
     }
-  }, [currentStep, questions, toggleOption, toggleOther, handleSubmit, handleSkip]);
+  }, [disabled, currentStep, questions, toggleOption, toggleOther, handleSubmit, handleSkip]);
 
   if (questions.length === 0) return null;
 
@@ -157,16 +164,14 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps> = ({
       ref={containerRef}
       tabIndex={-1}
       onKeyDown={handleKeyDown}
-      className={`w-full outline-none transition-all duration-500 ease-out ${
-        mounted ? 'translate-y-0 opacity-100' : 'translate-y-3 opacity-0'
-      }`}
+      className="chat-question-panel w-full outline-none"
     >
-      <div className="relative overflow-hidden rounded-2xl border border-gray-200/80 bg-white shadow-lg dark:border-gray-700/50 dark:bg-gray-800/90 dark:shadow-2xl">
+      <div className="chat-question-card relative overflow-hidden rounded-2xl border border-gray-200/80 bg-white shadow-lg dark:border-gray-700/50 dark:bg-gray-800/90 dark:shadow-2xl">
         {/* Accent line */}
         <div className="absolute left-0 right-0 top-0 h-[2px] bg-gradient-to-r from-blue-500 via-cyan-400 to-teal-400" />
 
-        {/* Header + Question — compact */}
-        <div className="px-4 pb-2.5 pt-4">
+        {/* Request header remains visible above the scroll body. */}
+        <div className="chat-question-heading px-4 pb-2.5 pt-4">
           <div className="mb-1.5 flex items-center gap-2.5">
             {/* Question icon */}
             <div className="relative flex-shrink-0">
@@ -199,11 +204,14 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps> = ({
 
           {/* Progress dots (multi-question) */}
           {!isSingle && (
-            <div className="mb-2 flex items-center gap-1">
+            <div className="chat-question-progress mb-2 flex items-center gap-1">
               {questions.map((_, i) => (
                 <button
                   key={i}
                   type="button"
+                  disabled={disabled}
+                  aria-label={`Question ${i + 1}`}
+                  aria-current={i === currentStep ? 'step' : undefined}
                   onClick={() => setCurrentStep(i)}
                   className={`h-[3px] rounded-full transition-all duration-300 ${
                     i === currentStep
@@ -217,6 +225,10 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps> = ({
             </div>
           )}
 
+        </div>
+
+        {/* Question and options scroll while the decision bar stays visible. */}
+        <div className="chat-question-body scrollbar-thin overflow-y-auto px-4 pb-3" role="group" aria-label={q.question}>
           {/* Question text */}
           <p className="text-[15px] font-medium leading-snug text-gray-900 dark:text-gray-100">
             {q.question}
@@ -224,10 +236,6 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps> = ({
           {multi && (
             <span className="text-[11px] text-gray-400 dark:text-gray-500">Select all that apply</span>
           )}
-        </div>
-
-        {/* Options — roomy on phones; scrolls only when the list is long */}
-        <div className="scrollbar-thin max-h-[45vh] overflow-y-auto px-4 pb-3" role={multi ? 'group' : 'radiogroup'} aria-label={q.question}>
           <div className="space-y-1.5">
             {q.options.map((opt, optIdx) => {
               const isSelected = selected.has(opt.label);
@@ -235,8 +243,10 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps> = ({
                 <button
                   key={opt.label}
                   type="button"
+                  disabled={disabled}
+                  aria-pressed={isSelected}
                   onClick={() => toggleOption(currentStep, opt.label, multi)}
-                  className={`group flex w-full items-center gap-3 rounded-xl border px-3.5 py-2.5 text-left transition-all duration-150 ${
+                  className={`chat-question-option group flex w-full items-center gap-3 rounded-xl border px-3.5 py-2.5 text-left transition-all duration-150 ${
                     isSelected
                       ? 'border-blue-300 bg-blue-50/80 ring-1 ring-blue-200/50 dark:border-blue-600 dark:bg-blue-900/25 dark:ring-blue-700/30'
                       : 'border-gray-200 hover:border-gray-300 hover:bg-gray-50/60 dark:border-gray-700/60 dark:hover:border-gray-600 dark:hover:bg-gray-700/40'
@@ -283,8 +293,10 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps> = ({
             {/* "Other" option */}
             <button
               type="button"
+              disabled={disabled}
+              aria-pressed={isOtherOn}
               onClick={() => toggleOther(currentStep, multi)}
-              className={`group flex w-full items-center gap-3 rounded-xl border px-3.5 py-2.5 text-left transition-all duration-150 ${
+              className={`chat-question-option group flex w-full items-center gap-3 rounded-xl border px-3.5 py-2.5 text-left transition-all duration-150 ${
                 isOtherOn
                   ? 'border-blue-300 bg-blue-50/80 ring-1 ring-blue-200/50 dark:border-blue-600 dark:bg-blue-900/25 dark:ring-blue-700/30'
                   : 'border-dashed border-gray-200 hover:border-gray-300 hover:bg-gray-50/60 dark:border-gray-700/60 dark:hover:border-gray-600 dark:hover:bg-gray-700/40'
@@ -311,40 +323,47 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps> = ({
               )}
             </button>
 
-            {/* Other text input — inline */}
-            {isOtherOn && (
-              <div className="pl-[36px] pr-0.5">
-                <div className="relative">
-                  <input
-                    ref={otherInputRef}
-                    type="text"
-                    value={otherTexts.get(currentStep) || ''}
-                    onChange={(e) => setOtherText(currentStep, e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        if (isLast) handleSubmit();
-                        else setCurrentStep(s => s + 1);
-                      }
-                      // Prevent container keydown from firing
-                      e.stopPropagation();
-                    }}
-                    placeholder={t('chat:misc.typeAnswer')}
-                    className="w-full rounded-lg border-0 bg-gray-50 px-3 py-2 text-[14px] text-gray-900 outline-none ring-1 ring-gray-200 transition-shadow duration-200 placeholder:text-gray-400 focus:ring-2 focus:ring-blue-400 dark:bg-gray-900/60 dark:text-gray-100 dark:ring-gray-700 dark:placeholder:text-gray-600 dark:focus:ring-blue-500"
-                  />
-                  <kbd className="absolute right-2 top-1/2 -translate-y-1/2 rounded border border-gray-200 bg-gray-100 px-1 py-0.5 font-mono text-[9px] text-gray-300 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-600">
-                    Enter
-                  </kbd>
-                </div>
-              </div>
-            )}
           </div>
         </div>
 
-        {/* Footer — roomier touch targets */}
-        <div className="flex items-center justify-between gap-2 border-t border-gray-100 bg-gray-50/50 px-4 py-2.5 dark:border-gray-700/50 dark:bg-gray-800/50">
+        {/* Other text input — pinned between the option list and the footer so a
+            long list can never scroll the custom answer under the submit row. */}
+        {isOtherOn && (
+          <div className="chat-question-custom px-4 pb-3">
+            <div className="pl-[36px] pr-0.5">
+              <div className="relative">
+                <input
+                  ref={otherInputRef}
+                  type="text"
+                  disabled={disabled}
+                  aria-label={t('chat:misc.typeAnswer')}
+                  value={otherTexts.get(currentStep) || ''}
+                  onChange={(e) => setOtherText(currentStep, e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      if (isLast) handleSubmit();
+                      else setCurrentStep(s => s + 1);
+                    }
+                    // Prevent container keydown from firing
+                    e.stopPropagation();
+                  }}
+                  placeholder={t('chat:misc.typeAnswer')}
+                  className="w-full rounded-lg border-0 bg-gray-50 py-2 pl-3 pr-12 text-[14px] text-gray-900 outline-none ring-1 ring-gray-200 transition-shadow duration-200 placeholder:text-gray-400 focus:ring-2 focus:ring-blue-400 dark:bg-gray-900/60 dark:text-gray-100 dark:ring-gray-700 dark:placeholder:text-gray-600 dark:focus:ring-blue-500"
+                />
+                <kbd className="absolute right-2 top-1/2 -translate-y-1/2 rounded border border-gray-200 bg-gray-100 px-1 py-0.5 font-mono text-[9px] text-gray-300 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-600">
+                  Enter
+                </kbd>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Decisions stay reachable below the question body. */}
+        <div className="chat-question-footer flex items-center justify-between gap-2 border-t border-gray-100 bg-gray-50/50 px-4 py-2.5 dark:border-gray-700/50 dark:bg-gray-800/50">
           <button
             type="button"
+            disabled={disabled}
             onClick={handleSkip}
             className="text-[12px] text-gray-400 transition-colors hover:text-gray-600 dark:text-gray-500 dark:hover:text-gray-300"
           >
@@ -356,6 +375,7 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps> = ({
             {!isSingle && !isFirst && (
               <button
                 type="button"
+                disabled={disabled}
                 onClick={() => setCurrentStep(s => s - 1)}
                 className="inline-flex items-center gap-0.5 rounded-lg px-3 py-2 text-[12px] font-medium text-gray-600 transition-all duration-150 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-700/60"
               >
@@ -370,7 +390,7 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps> = ({
               <button
                 type="button"
                 onClick={handleSubmit}
-                disabled={!hasCurrentSelection && !Object.keys(buildAnswers()).length}
+                disabled={disabled || (!hasCurrentSelection && !Object.keys(buildAnswers()).length)}
                 className="inline-flex items-center gap-1 rounded-lg bg-gradient-to-r from-blue-600 to-blue-500 px-4 py-2 text-[12px] font-semibold text-white shadow-sm transition-all duration-200 hover:shadow-md disabled:cursor-not-allowed disabled:opacity-30 disabled:shadow-none dark:from-blue-500 dark:to-blue-600"
               >
                 Submit
@@ -379,6 +399,7 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps> = ({
             ) : (
               <button
                 type="button"
+                disabled={disabled}
                 onClick={() => setCurrentStep(s => s + 1)}
                 className="inline-flex items-center gap-1 rounded-lg bg-gradient-to-r from-blue-600 to-blue-500 px-4 py-2 text-[12px] font-semibold text-white shadow-sm transition-all duration-200 hover:shadow-md dark:from-blue-500 dark:to-blue-600"
               >

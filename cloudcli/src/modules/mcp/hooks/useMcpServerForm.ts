@@ -1,3 +1,4 @@
+import { showWebDialog } from '@/shared/ui/webDialog';
 import { type FormEvent, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -239,7 +240,7 @@ export function useMcpServerForm({
       // lines or partial KEY=value entries without the form rewriting them.
       await onSubmit(createSubmitFormData(), editingServer);
     } catch (error) {
-      alert(`Error: ${getErrorMessage(error)}`);
+      void showWebDialog(`Error: ${getErrorMessage(error)}`);
     } finally {
       setIsSubmitting(false);
     }

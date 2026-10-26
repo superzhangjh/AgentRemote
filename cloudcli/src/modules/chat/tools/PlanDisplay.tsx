@@ -16,6 +16,7 @@ import {
 } from '@/shared/ui';
 import { usePermission } from '@/modules/chat/context/PermissionContext';
 import { MarkdownContent } from '@/modules/chat/tools/ContentRenderers/MarkdownContent';
+import '@/modules/chat/composer/approval.css';
 
 type PlanDisplayProps = {
   title: string;
@@ -65,9 +66,9 @@ export const PlanDisplay: React.FC<PlanDisplayProps> = ({
 
   return (
     <Collapsible defaultOpen={defaultOpen}>
-      <Card className="my-1 flex flex-col shadow-none">
+      <Card className={`my-1 flex flex-col shadow-none${pendingRequest ? ' chat-plan-approval' : ''}`}>
         {/* Header — always visible */}
-        <CardHeader className="flex flex-row items-start justify-between space-y-0 px-4 pb-0 pt-4">
+        <CardHeader className="chat-plan-heading flex flex-row items-start justify-between space-y-0 px-4 pb-0 pt-4">
           <div className="flex items-center gap-2">
             <FileText className="h-4 w-4 shrink-0 text-muted-foreground" />
             <CardTitle className="text-sm font-semibold">
@@ -81,7 +82,7 @@ export const PlanDisplay: React.FC<PlanDisplayProps> = ({
         </CardHeader>
 
         {/* Collapsible content */}
-        <CollapsibleContent>
+        <CollapsibleContent className="chat-plan-body">
           <CardContent className="px-4 pb-4 pt-3">
             {content ? (
               <MarkdownContent
@@ -119,7 +120,7 @@ export const PlanDisplay: React.FC<PlanDisplayProps> = ({
 
         {/* Footer — always visible when permission is pending */}
         {pendingRequest && (
-          <CardFooter className="justify-end gap-2 border-t border-border/40 px-4 pb-3 pt-3">
+          <CardFooter className="chat-plan-footer justify-end gap-2 border-t border-border/40 px-4 pb-3 pt-3">
             <Button
               variant="ghost"
               size="sm"

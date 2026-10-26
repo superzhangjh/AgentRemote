@@ -2,23 +2,30 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:webview_flutter_android/webview_flutter_android.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 import 'cloudcli_address.dart';
+import 'cloudcli_back.dart';
 import 'desktop_console.dart';
+import 'offline_tts.dart';
+import 'offline_voice_input.dart';
 import 'qr_scanner_page.dart';
+import 'shell_web_panel.dart';
 
-const _defaultStatusBarColor = Color(0xFF141414);
+const _defaultStatusBarColor = Color(0xFFF6F8FB);
+const _shellBlue = Color(0xFF1675DF);
 
 const _systemUiOverlayStyle = SystemUiOverlayStyle(
   statusBarColor: _defaultStatusBarColor,
-  statusBarIconBrightness: Brightness.light,
-  statusBarBrightness: Brightness.dark,
+  statusBarIconBrightness: Brightness.dark,
+  statusBarBrightness: Brightness.light,
   systemNavigationBarColor: Colors.transparent,
-  systemNavigationBarIconBrightness: Brightness.light,
+  systemNavigationBarIconBrightness: Brightness.dark,
   systemNavigationBarDividerColor: Colors.transparent,
 );
 
@@ -42,9 +49,36 @@ class CloudCliRemoteApp extends StatelessWidget {
     debugShowCheckedModeBanner: false,
     theme: ThemeData(
       useMaterial3: true,
-      brightness: Brightness.dark,
-      colorSchemeSeed: const Color(0xFF8AE4C0),
-      scaffoldBackgroundColor: const Color(0xFF111111),
+      colorScheme:
+          ColorScheme.fromSeed(
+            seedColor: _shellBlue,
+            brightness: Brightness.light,
+          ).copyWith(
+            primary: _shellBlue,
+            onPrimary: Colors.white,
+            surface: Colors.white,
+            onSurface: const Color(0xFF1F2937),
+            onSurfaceVariant: const Color(0xFF536176),
+            outlineVariant: const Color(0xFFDFE6EF),
+          ),
+      scaffoldBackgroundColor: _defaultStatusBarColor,
+      cardTheme: CardThemeData(
+        color: Colors.white,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: const BorderSide(color: Color(0xFFDFE6EF)),
+        ),
+      ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          minimumSize: const Size(0, 48),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+        ),
+      ),
     ),
     home: const CloudCliHomePage(),
   );
@@ -62,10 +96,17 @@ class _CloudCliHomePageState extends State<CloudCliHomePage>
   static const _storage = MethodChannel('agent_remote/storage');
   static const _notifications = MethodChannel('agent_remote/notifications');
   static const _microphone = MethodChannel('agent_remote/microphone');
-  static const _speech = MethodChannel('agent_remote/speech');
+  static const _filePicker = MethodChannel('agent_remote/file_picker');
   static const _shake = MethodChannel('agent_remote/shake');
   final List<Uri> _addresses = [];
+  final AudioPlayer _ttsPlayer = AudioPlayer();
+  final OfflineTtsService _offlineTts = OfflineTtsService();
+  final OfflineVoiceInput _offlineVoiceInput = OfflineVoiceInput();
+  Future<void> _voiceMessageQueue = Future<void>.value();
+  int _ttsGeneration = 0;
   bool _modalOpen = false;
+  WebViewController? _panelWeb;
+  Completer<Map<String, dynamic>?>? _panelReply;
   Uri? _active;
   WebViewController? _web;
   Timer? _tokenTimer;
@@ -82,6 +123,8 @@ class _CloudCliHomePageState extends State<CloudCliHomePage>
   bool _batteryUnrestricted = false;
   bool _syncingToken = false;
   bool _syncingVisibleSession = false;
+  bool _rebuildBusy = false;
+  bool _handlingBack = false;
   int _addressGeneration = 0;
   Color _statusBarColor = _defaultStatusBarColor;
   Map<String, dynamic>? _pendingNotificationTarget;
@@ -92,7 +135,9 @@ class _CloudCliHomePageState extends State<CloudCliHomePage>
     WidgetsBinding.instance.addObserver(this);
     _notifications.setMethodCallHandler(_handleNativeNotification);
     unawaited(_consumePendingNotification());
-    _speech.setMethodCallHandler(_handleSpeechEvent);
+    _ttsPlayer.onPlayerComplete.listen(
+      (_) => _dispatchTtsEvent({'type': 'ended'}),
+    );
     _shake.setMethodCallHandler(_handleShake);
     unawaited(_startShakeDetection());
     unawaited(_loadSaved());
@@ -100,15 +145,6 @@ class _CloudCliHomePageState extends State<CloudCliHomePage>
 
   Future<void> _handleShake(MethodCall call) async {
     if (call.method == 'onShake') unawaited(_showControlPanel());
-  }
-
-  /// Forwards a native on-device recognition event to the CloudCLI page, which
-  /// exposes `AgentRemoteVoiceBridge.dispatch` while its composer is mounted.
-  Future<void> _handleSpeechEvent(MethodCall call) async {
-    if (call.method != 'event') return;
-    final arguments = call.arguments;
-    if (arguments is! Map) return;
-    await _dispatchNativeVoice(Map<String, dynamic>.from(arguments));
   }
 
   Future<void> _dispatchNativeVoice(Map<String, dynamic> event) async {
@@ -123,15 +159,14 @@ class _CloudCliHomePageState extends State<CloudCliHomePage>
   }
 
   /// Handles messages posted through the injected `AgentRemoteVoice` JavaScript
-  /// channel: the page asks the shell to start or stop on-device dictation.
+  /// channel: the page asks the shell to start or stop offline dictation.
   Future<void> _handleVoiceBridgeMessage(String message) async {
     try {
       final data = jsonDecode(message);
       if (data is! Map) return;
       switch (data['action']) {
         case 'start':
-          final granted =
-              await _microphone
+          final granted = await _microphone
                   .invokeMethod<bool>('requestPermission')
                   .catchError((_) => false) ??
               false;
@@ -142,18 +177,70 @@ class _CloudCliHomePageState extends State<CloudCliHomePage>
             });
             return;
           }
-          final language = data['language'];
-          await _speech.invokeMethod<void>('start', {
-            if (language is String && language.isNotEmpty) 'language': language,
-          });
+          await _offlineVoiceInput.start(
+            onLevel: (level) =>
+                _dispatchNativeVoice({'type': 'level', 'level': level}),
+            onPartial: (text) =>
+                _dispatchNativeVoice({'type': 'partial', 'text': text}),
+            onRecognizerError: (message) => _dispatchNativeVoice({
+              'type': 'recognizerError',
+              'message': message,
+            }),
+          );
+          await _dispatchNativeVoice(const {'type': 'ready'});
         case 'stop':
-          await _speech.invokeMethod<void>('stop');
+          await _dispatchNativeVoice(const {'type': 'processing'});
+          final text = await _offlineVoiceInput.stop();
+          await _dispatchNativeVoice(
+            text.isEmpty
+                ? const {'type': 'empty'}
+                : {'type': 'final', 'text': text},
+          );
         case 'cancel':
-          await _speech.invokeMethod<void>('cancel');
+          await _offlineVoiceInput.cancel();
       }
     } catch (error) {
       await _dispatchNativeVoice({'type': 'error', 'message': '$error'});
     }
+  }
+
+  Future<void> _handleTtsBridgeMessage(String message) async {
+    var generation = _ttsGeneration;
+    try {
+      final data = jsonDecode(message);
+      if (data is! Map) return;
+      if (data['action'] == 'stop') {
+        _ttsGeneration++;
+        await _ttsPlayer.stop();
+        await _dispatchTtsEvent({'type': 'ended'});
+        return;
+      }
+      if (data['action'] != 'speak' || data['text'] is! String) return;
+      final text = (data['text'] as String).trim();
+      if (text.isEmpty) return;
+      generation = ++_ttsGeneration;
+      await _ttsPlayer.stop();
+      await _dispatchTtsEvent({'type': 'loading'});
+      final path = await _offlineTts.synthesize(text);
+      if (generation != _ttsGeneration) return;
+      await _dispatchTtsEvent({'type': 'playing'});
+      await _ttsPlayer.play(DeviceFileSource(path));
+    } catch (error) {
+      if (generation == _ttsGeneration) {
+        await _dispatchTtsEvent({'type': 'error', 'message': '$error'});
+      }
+    }
+  }
+
+  Future<void> _dispatchTtsEvent(Map<String, dynamic> event) async {
+    final controller = _web;
+    if (controller == null || !_webReady) return;
+    try {
+      await controller.runJavaScript(
+        'window.AgentRemoteTtsBridge && '
+        'window.AgentRemoteTtsBridge.dispatch(${jsonEncode(event)});',
+      );
+    } catch (_) {}
   }
 
   Future<void> _handleNativeNotification(MethodCall call) async {
@@ -187,10 +274,13 @@ class _CloudCliHomePageState extends State<CloudCliHomePage>
     final sessionUri = address.resolve(
       '/session/${Uri.encodeComponent(sessionId)}',
     );
-    final notificationProvider = const {'claude', 'cursor', 'codex', 'opencode'};
-    final targetUri = provider is String && notificationProvider.contains(provider)
-        ? sessionUri.replace(queryParameters: {'notificationProvider': provider})
-        : sessionUri;
+    const notificationProvider = {'claude', 'cursor', 'codex', 'gemini', 'antigravity', 'opencode'};
+    final targetUri =
+        provider is String && notificationProvider.contains(provider)
+            ? sessionUri.replace(
+                queryParameters: {'notificationProvider': provider},
+              )
+            : sessionUri;
 
     if (_pendingNotificationTarget?['sessionId'] == sessionId) {
       _pendingNotificationTarget = null;
@@ -221,7 +311,8 @@ class _CloudCliHomePageState extends State<CloudCliHomePage>
       final currentUrl = await controller.currentUrl();
       final current = currentUrl == null ? null : Uri.tryParse(currentUrl);
       if (current == null || current.origin != address.origin) return false;
-      final destination = '${target.path}${target.hasQuery ? '?${target.query}' : ''}';
+      final destination =
+          '${target.path}${target.hasQuery ? '?${target.query}' : ''}';
       final result = await controller.runJavaScriptReturningResult('''
 (function () {
   try {
@@ -241,6 +332,48 @@ class _CloudCliHomePageState extends State<CloudCliHomePage>
       return result == true || result == 'true';
     } catch (_) {
       return false;
+    }
+  }
+
+  Future<void> _handleBack() async {
+    // Scanner routes keep Flutter's own back behavior. The shell panel is
+    // HTML in a WebView and handles back here instead of using a native route.
+    if (_modalOpen && _panelWeb != null) {
+      _closeWebPanel();
+      return;
+    }
+    if (_handlingBack ||
+        _modalOpen ||
+        !mounted ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
+    _handlingBack = true;
+    final controller = _web;
+    final address = _active;
+    try {
+      final handled = controller != null && address != null
+          ? await returnToCloudCliParent(
+              address: address,
+              evaluate: controller.runJavaScriptReturningResult,
+              currentUrl: controller.currentUrl,
+              returnToRoot: (target) async {
+                if (!mounted || controller != _web) return;
+                if (!await _navigateWithinSpa(controller, address, target)) {
+                  await controller.loadRequest(target);
+                }
+              },
+            )
+          : false;
+      if (!handled &&
+          mounted &&
+          controller == _web &&
+          !_modalOpen &&
+          ModalRoute.of(context)?.isCurrent == true) {
+        await SystemNavigator.pop();
+      }
+    } finally {
+      _handlingBack = false;
     }
   }
 
@@ -276,9 +409,11 @@ class _CloudCliHomePageState extends State<CloudCliHomePage>
     _tokenTimer?.cancel();
     _visibleSessionTimer?.cancel();
     _pageWatchdog?.cancel();
+    _panelReply?.complete(null);
     unawaited(_stopShakeDetection());
     _shake.setMethodCallHandler(null);
-    _speech.setMethodCallHandler(null);
+    unawaited(_ttsPlayer.dispose());
+    unawaited(_offlineVoiceInput.dispose());
     super.dispose();
   }
 
@@ -287,13 +422,35 @@ class _CloudCliHomePageState extends State<CloudCliHomePage>
     if (state == AppLifecycleState.resumed) {
       unawaited(_startShakeDetection());
       _startVisibleSessionTracking();
+      _startTokenTracking();
       unawaited(_syncToken());
       unawaited(_notifyWebResume());
       unawaited(_refreshBatteryStatus());
     } else {
       unawaited(_stopShakeDetection());
       _stopVisibleSessionTracking();
+      // The token in localStorage cannot change while the app is paused, so
+      // polling the WebView every 10s in the background only kept the CPU
+      // awake without any benefit.
+      _stopTokenTracking();
     }
+  }
+
+  void _startTokenTracking() {
+    if (_tokenTimer != null ||
+        _web == null ||
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+      return;
+    }
+    _tokenTimer = Timer.periodic(
+      const Duration(seconds: 10),
+      (_) => unawaited(_syncToken()),
+    );
+  }
+
+  void _stopTokenTracking() {
+    _tokenTimer?.cancel();
+    _tokenTimer = null;
   }
 
   void _startVisibleSessionTracking() {
@@ -376,24 +533,13 @@ class _CloudCliHomePageState extends State<CloudCliHomePage>
         return;
       }
 
-      final confirmed = await showDialog<bool>(
-        context: context,
-        builder: (dialogContext) => AlertDialog(
-          title: const Text('下载文件？'),
-          content: Text('是否下载“$fileName”？文件会保存到“下载”文件夹。'),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(false),
-              child: const Text('取消'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(dialogContext).pop(true),
-              child: const Text('下载'),
-            ),
-          ],
-        ),
-      );
-      if (confirmed != true ||
+      final decision = await _showWebPanel({
+        'type': 'confirm',
+        'title': '下载文件？',
+        'message': '是否下载“$fileName”？文件会保存到“下载”文件夹。',
+        'confirmText': '下载',
+      });
+      if (decision?['action'] != 'confirm' ||
           !mounted ||
           _active != baseUrl ||
           _web != controller ||
@@ -474,14 +620,25 @@ class _CloudCliHomePageState extends State<CloudCliHomePage>
     } catch (_) {}
   }
 
+  Color get _visibleChromeColor =>
+      _panelWeb != null ||
+          _loading ||
+          _pageLoading ||
+          _pageError != null ||
+          _web == null
+      ? _defaultStatusBarColor
+      : _statusBarColor;
+
   SystemUiOverlayStyle get _overlayStyle {
-    final isBright = _statusBarColor.computeLuminance() > 0.5;
+    final isBright = _visibleChromeColor.computeLuminance() > 0.5;
     return SystemUiOverlayStyle(
-      statusBarColor: _statusBarColor,
+      statusBarColor: _visibleChromeColor,
       statusBarIconBrightness: isBright ? Brightness.dark : Brightness.light,
       statusBarBrightness: isBright ? Brightness.light : Brightness.dark,
       systemNavigationBarColor: Colors.transparent,
-      systemNavigationBarIconBrightness: Brightness.light,
+      systemNavigationBarIconBrightness: isBright
+          ? Brightness.dark
+          : Brightness.light,
       systemNavigationBarDividerColor: Colors.transparent,
     );
   }
@@ -579,118 +736,126 @@ class _CloudCliHomePageState extends State<CloudCliHomePage>
     if (generation != _addressGeneration) return;
     _addresses.remove(address);
     _addresses.insert(0, address);
-    final controller =
-        WebViewController(
-            onPermissionRequest: (request) async {
-              if (request.types.length != 1 ||
-                  !request.types.contains(
-                    WebViewPermissionResourceType.microphone,
-                  )) {
-                await request.deny();
-                return;
-              }
-              if (Platform.isAndroid) {
-                final granted =
-                    await _microphone
-                        .invokeMethod<bool>('requestPermission')
-                        .catchError((_) => false) ??
-                    false;
-                if (!granted) {
-                  await request.deny();
-                  return;
-                }
-              }
-              await request.grant();
-            },
-          )
-          ..setJavaScriptMode(JavaScriptMode.unrestricted)
-          ..setBackgroundColor(const Color(0xFF111111))
-          ..setNavigationDelegate(
-            NavigationDelegate(
-              onNavigationRequest: (request) {
-                final target = Uri.tryParse(request.url);
-                if (target == null) return NavigationDecision.prevent;
-                if (target.origin == address.origin) {
-                  return NavigationDecision.navigate;
-                }
-                if (target.scheme == 'http' || target.scheme == 'https') {
-                  unawaited(
-                    launchUrl(target, mode: LaunchMode.externalApplication),
-                  );
-                }
-                return NavigationDecision.prevent;
-              },
-              onPageStarted: (_) {
-                if (generation != _addressGeneration || !mounted) return;
-                setState(() {
-                  _pageLoading = true;
-                  _pageProgress = 0;
-                });
-                _startPageWatchdog(generation);
-              },
-              onProgress: (progress) {
-                if (generation != _addressGeneration ||
-                    !mounted ||
-                    progress == _pageProgress) {
-                  return;
-                }
-                setState(() => _pageProgress = progress);
-              },
-              onPageFinished: (_) {
-                if (generation == _addressGeneration) {
-                  _webReady = true;
-                  _pageWatchdog?.cancel();
-                }
-                if (mounted) setState(() => _pageLoading = false);
-                unawaited(_syncToken());
-                unawaited(_syncVisibleSession());
-                unawaited(_installThemeWatcher());
-                if (pairToken != null &&
-                    !pairClaiming &&
-                    !pairClaimed &&
-                    _pageError == null &&
-                    generation == _addressGeneration) {
-                  pairClaiming = true;
-                  unawaited(
-                    _claimPairing(address, pairToken).then((claimed) {
-                      pairClaimed = claimed;
-                      pairClaiming = false;
-                    }),
-                  );
-                }
-              },
-              onWebResourceError: (error) {
-                if (error.isForMainFrame == true && mounted) {
-                  _pageWatchdog?.cancel();
-                  setState(() {
-                    _pageLoading = false;
-                    _pageError = error.description;
-                  });
-                }
-              },
-            ),
-          );
+    final controller = WebViewController(
+      onPermissionRequest: (request) async {
+        if (request.types.length != 1 ||
+            !request.types.contains(
+              WebViewPermissionResourceType.microphone,
+            )) {
+          await request.deny();
+          return;
+        }
+        if (Platform.isAndroid) {
+          final granted = await _microphone
+                  .invokeMethod<bool>('requestPermission')
+                  .catchError((_) => false) ??
+              false;
+          if (!granted) {
+            await request.deny();
+            return;
+          }
+        }
+        await request.grant();
+      },
+    )
+      ..setJavaScriptMode(JavaScriptMode.unrestricted)
+      ..setBackgroundColor(_defaultStatusBarColor)
+      ..setNavigationDelegate(
+        NavigationDelegate(
+          onNavigationRequest: (request) {
+            final target = Uri.tryParse(request.url);
+            if (target == null) return NavigationDecision.prevent;
+            if (target.origin == address.origin) {
+              return NavigationDecision.navigate;
+            }
+            if (target.scheme == 'http' || target.scheme == 'https') {
+              unawaited(
+                launchUrl(target, mode: LaunchMode.externalApplication),
+              );
+            }
+            return NavigationDecision.prevent;
+          },
+          onPageStarted: (_) {
+            if (generation != _addressGeneration || !mounted) return;
+            setState(() {
+              _pageLoading = true;
+              _pageProgress = 0;
+            });
+            _startPageWatchdog(generation);
+          },
+          onProgress: (progress) {
+            if (generation != _addressGeneration ||
+                !mounted ||
+                progress == _pageProgress) {
+              return;
+            }
+            setState(() => _pageProgress = progress);
+          },
+          onPageFinished: (_) {
+            if (generation == _addressGeneration) {
+              _webReady = true;
+              _pageWatchdog?.cancel();
+            }
+            if (mounted) setState(() => _pageLoading = false);
+            unawaited(_syncToken());
+            unawaited(_syncVisibleSession());
+            unawaited(_installThemeWatcher());
+            if (pairToken != null &&
+                !pairClaiming &&
+                !pairClaimed &&
+                _pageError == null &&
+                generation == _addressGeneration) {
+              pairClaiming = true;
+              unawaited(
+                _claimPairing(address, pairToken).then((claimed) {
+                  pairClaimed = claimed;
+                  pairClaiming = false;
+                }),
+              );
+            }
+          },
+          onWebResourceError: (error) {
+            if (error.isForMainFrame == true && mounted) {
+              _pageWatchdog?.cancel();
+              setState(() {
+                _pageLoading = false;
+                _pageError = error.description;
+              });
+            }
+          },
+        ),
+      );
     if (Platform.isAndroid) {
+      await controller.addJavaScriptChannel(
+        'AgentRemoteTts',
+        onMessageReceived: (message) =>
+            unawaited(_handleTtsBridgeMessage(message.message)),
+      );
+      await (controller.platform as AndroidWebViewController)
+          .setOnShowFileSelector((params) async {
+        try {
+          return await _filePicker.invokeListMethod<String>('pickFiles', {
+                'acceptTypes': params.acceptTypes,
+                'allowMultiple': params.mode == FileSelectorMode.openMultiple,
+              }) ??
+              const [];
+        } on PlatformException {
+          return const [];
+        }
+      });
       await controller.addJavaScriptChannel(
         'AgentRemoteDownload',
         onMessageReceived: (message) =>
             unawaited(_confirmFileDownload(message.message)),
       );
-      // Only expose the voice bridge when the device actually has a speech
-      // recognition service, so CloudCLI hides the mic button instead of
-      // failing on devices without one.
-      var speechAvailable = false;
-      try {
-        speechAvailable =
-            await _speech.invokeMethod<bool>('isAvailable') ?? false;
-      } catch (_) {}
-      if (speechAvailable) {
-        await controller.addJavaScriptChannel(
-          'AgentRemoteVoice',
-          onMessageReceived: (message) =>
-              unawaited(_handleVoiceBridgeMessage(message.message)),
-        );
-      }
+      await controller.addJavaScriptChannel(
+        'AgentRemoteVoice',
+        onMessageReceived: (message) {
+          _voiceMessageQueue = _voiceMessageQueue
+              .then((_) => _handleVoiceBridgeMessage(message.message))
+              .catchError((Object _) {});
+        },
+      );
     }
     await controller.addJavaScriptChannel(
       'AgentRemoteTheme',
@@ -717,10 +882,7 @@ class _CloudCliHomePageState extends State<CloudCliHomePage>
     if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
       _startVisibleSessionTracking();
     }
-    _tokenTimer = Timer.periodic(
-      const Duration(seconds: 10),
-      (_) => unawaited(_syncToken()),
-    );
+    _startTokenTracking();
     if (save) unawaited(_save());
   }
 
@@ -832,9 +994,167 @@ class _CloudCliHomePageState extends State<CloudCliHomePage>
     } catch (_) {}
   }
 
+  /// Asks the Mac's CloudCLI server to rebuild from source and restart itself.
+  /// The phone cannot touch the Mac's filesystem, so the server runs the build
+  /// and then relaunches through the console's launchd job.
+  Future<void> _rebuildAndRestartServer() async {
+    if (_rebuildBusy || !mounted) return;
+    final address = _active;
+    if (address == null) {
+      _message('请先连接 CloudCLI 服务。');
+      return;
+    }
+    await _syncToken();
+    final token = _token;
+    if (token == null) {
+      _message('请先在 CloudCLI 中登录。');
+      return;
+    }
+    if (!mounted) return;
+    final decision = await _showWebPanel({
+      'type': 'confirm',
+      'title': '重新构建并重启 CloudCLI？',
+      'message': 'Mac 上的服务将重新构建前端和后端并自动重启，正在进行的任务会中断。'
+          '构建可能需要一到几分钟，期间请保持连接。',
+      'confirmText': '开始重建',
+    });
+    if (decision?['action'] != 'confirm' || !mounted) return;
+    setState(() => _rebuildBusy = true);
+    _message('正在重新构建 CloudCLI，完成后会自动重启…');
+    try {
+      final body = await _postSystemRebuild(address, token);
+      final result = jsonDecode(body) as Map<String, dynamic>;
+      if (result['success'] != true) {
+        final details =
+            (result['errorOutput'] ?? result['output'] ?? result['error'] ?? '')
+                .toString()
+                .trim();
+        _message('重新构建失败：${details.isEmpty ? '请查看 Mac 日志' : details}');
+        return;
+      }
+      if (result['restarting'] == true) {
+        await _waitForServerRestart(address);
+      } else {
+        _message('重新构建完成。请到 Mac 控制台手动重启后台服务。');
+      }
+    } catch (error) {
+      _message('重新构建请求失败：$error');
+    } finally {
+      if (mounted) setState(() => _rebuildBusy = false);
+    }
+  }
+
+  /// Sends the authenticated rebuild request. The build runs before the server
+  /// answers, so this call can take a minute or more.
+  Future<String> _postSystemRebuild(Uri address, String token) async {
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 10);
+    try {
+      final request = await client.postUrl(
+        address.resolve('/api/system/rebuild'),
+      );
+      request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
+      request.headers.contentType = ContentType.json;
+      request.write('{}');
+      final response = await request.close();
+      final body = await utf8.decoder.bind(response).join();
+      if (response.statusCode != HttpStatus.ok && body.isEmpty) {
+        throw StateError('服务返回 ${response.statusCode}');
+      }
+      return body;
+    } finally {
+      client.close();
+    }
+  }
+
+  /// Waits for the relaunched server by polling `/health`, then reloads the
+  /// WebView so it reconnects to the freshly built bundle.
+  Future<void> _waitForServerRestart(Uri address) async {
+    _message('CloudCLI 正在重启，等待服务恢复…');
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 3);
+    try {
+      // The launchd restart is scheduled a moment after the response, so give
+      // it time to stop the old process before probing the health endpoint.
+      await Future<void>.delayed(const Duration(seconds: 4));
+      for (var attempt = 0; attempt < 120; attempt++) {
+        if (!mounted) return;
+        try {
+          final request = await client.getUrl(address.resolve('/health'));
+          final response = await request.close();
+          await response.drain<void>();
+          if (response.statusCode == HttpStatus.ok) {
+            final controller = _web;
+            if (controller != null && mounted) {
+              // The WebView errored while the server was down; clear that
+              // overlay before reloading so the fresh page is visible.
+              setState(() {
+                _pageError = null;
+                _pageLoading = true;
+                _pageProgress = 0;
+              });
+              _startPageWatchdog(_addressGeneration);
+              await controller.reload();
+            }
+            _message('CloudCLI 已重新构建并重启。');
+            return;
+          }
+        } catch (_) {
+          // Still building or between launchd restarts.
+        }
+        await Future<void>.delayed(const Duration(seconds: 1));
+      }
+      _message('等待服务重启超时，请稍后手动刷新。');
+    } finally {
+      client.close();
+    }
+  }
+
   void _message(String value) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(value)));
+  }
+
+  Future<Map<String, dynamic>?> _showWebPanel(Map<String, Object?> data) async {
+    if (!mounted || _modalOpen) return null;
+    _modalOpen = true;
+    final reply = Completer<Map<String, dynamic>?>();
+    try {
+      final controller = WebViewController();
+      await controller.setJavaScriptMode(JavaScriptMode.unrestricted);
+      await controller.setBackgroundColor(_defaultStatusBarColor);
+      await controller.addJavaScriptChannel(
+        'AgentRemoteShell',
+        onMessageReceived: (message) {
+          if (controller != _panelWeb || reply.isCompleted) return;
+          try {
+            final value = jsonDecode(message.message);
+            if (value is Map && value['action'] is String) {
+              _closeWebPanel(Map<String, dynamic>.from(value));
+            }
+          } catch (_) {}
+        },
+      );
+      if (!mounted) {
+        _modalOpen = false;
+        return null;
+      }
+      _panelReply = reply;
+      setState(() => _panelWeb = controller);
+      await controller.loadHtmlString(shellWebPanelHtml(data));
+    } catch (_) {
+      _closeWebPanel();
+      _message('无法显示操作面板。');
+      return null;
+    }
+    return reply.future;
+  }
+
+  void _closeWebPanel([Map<String, dynamic>? result]) {
+    final reply = _panelReply;
+    _panelReply = null;
+    _modalOpen = false;
+    if (mounted) setState(() => _panelWeb = null);
+    if (reply != null && !reply.isCompleted) reply.complete(result);
   }
 
   Future<void> _scan() async {
@@ -847,379 +1167,306 @@ class _CloudCliHomePageState extends State<CloudCliHomePage>
   }
 
   Future<void> _addManually() async {
-    final input = TextEditingController();
-    final value = await showDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('添加 CloudCLI 地址'),
-        content: TextField(
-          controller: input,
-          autofocus: true,
-          keyboardType: TextInputType.url,
-          decoration: const InputDecoration(
-            hintText: 'http://192.168.1.2:3001',
-            helperText: 'Tailscale 可填写 HTTPS 域名或 100.x 地址',
-          ),
-          onSubmitted: (value) => Navigator.pop(context, value),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, input.text),
-            child: const Text('连接'),
-          ),
-        ],
-      ),
-    );
-    input.dispose();
-    if (value == null) return;
+    final result = await _showWebPanel({'type': 'manual'});
+    if (result?['action'] != 'submit') return;
     try {
-      await _selectAddress(parseCloudCliAddress(value));
+      await _selectAddress(
+        parseCloudCliAddress(result?['value'] as String? ?? ''),
+      );
     } on FormatException catch (error) {
       _message(error.message);
     }
   }
 
   Future<void> _showAddresses() async {
-    if (_modalOpen) return;
-    _modalOpen = true;
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      builder: (context) => StatefulBuilder(
-        builder: (context, refreshSheet) => SafeArea(
-          child: ListView(
-            shrinkWrap: true,
-            children: [
-              const ListTile(title: Text('已保存的地址')),
-              for (final address in _addresses)
-                ListTile(
-                  leading: Icon(
-                    address == _active
-                        ? Icons.radio_button_checked
-                        : Icons.radio_button_off,
-                  ),
-                  title: Text(address.host),
-                  subtitle: Text(address.toString()),
-                  onTap: () {
-                    Navigator.pop(context);
-                    unawaited(_selectAddress(address));
-                  },
-                  trailing: IconButton(
-                    tooltip: '移除地址',
-                    icon: const Icon(Icons.delete_outline),
-                    onPressed: () {
-                      final wasActive = address == _active;
-                      setState(() => _addresses.remove(address));
-                      refreshSheet(() {});
-                      unawaited(_save());
-                      if (wasActive) {
-                        Navigator.pop(context);
-                        final next = _addresses.isEmpty
-                            ? null
-                            : _addresses.first;
-                        if (next == null) {
-                          _tokenTimer?.cancel();
-                          _web = null;
-                          _active = null;
-                          _token = null;
-                          unawaited(_notifications.invokeMethod<void>('stop'));
-                          setState(() {});
-                          unawaited(_save());
-                        } else {
-                          unawaited(_selectAddress(next));
-                        }
-                      }
-                    },
-                  ),
-                ),
-              ListTile(
-                leading: const Icon(Icons.qr_code_scanner),
-                title: const Text('扫描二维码'),
-                onTap: () {
-                  Navigator.pop(context);
-                  unawaited(_scan());
-                },
-              ),
-              ListTile(
-                leading: const Icon(Icons.add),
-                title: const Text('手动添加'),
-                onTap: () {
-                  Navigator.pop(context);
-                  unawaited(_addManually());
-                },
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-    _modalOpen = false;
+    while (mounted) {
+      final result = await _showWebPanel({
+        'type': 'addresses',
+        'addresses': [
+          for (final address in _addresses)
+            {
+              'host': address.host,
+              'url': address.toString(),
+              'active': address == _active,
+            },
+        ],
+      });
+      final action = result?['action'];
+      if (action == 'select' || action == 'remove') {
+        final index = int.tryParse(result?['value']?.toString() ?? '');
+        if (index == null || index < 0 || index >= _addresses.length) return;
+        final address = _addresses[index];
+        if (action == 'select') {
+          await _selectAddress(address);
+          return;
+        }
+        final wasActive = address == _active;
+        setState(() => _addresses.removeAt(index));
+        unawaited(_save());
+        if (wasActive) {
+          final next = _addresses.isEmpty ? null : _addresses.first;
+          if (next == null) {
+            _stopTokenTracking();
+            _stopVisibleSessionTracking();
+            _web = null;
+            _active = null;
+            _token = null;
+            unawaited(_notifications.invokeMethod<void>('stop'));
+            setState(() {});
+          } else {
+            await _selectAddress(next);
+            return;
+          }
+        }
+        continue;
+      }
+      if (action == 'scan') await _scan();
+      if (action == 'manual') await _addManually();
+      return;
+    }
   }
 
   Future<void> _showSettings() async {
-    if (_modalOpen) return;
-    _modalOpen = true;
     await _refreshBatteryStatus();
-    if (!mounted) {
-      _modalOpen = false;
-      return;
+    while (mounted) {
+      final result = await _showWebPanel({
+        'type': 'settings',
+        'notifications': _notificationsEnabled,
+        'battery': _batteryUnrestricted,
+      });
+      switch (result?['action']) {
+        case 'toggle':
+          try {
+            await _toggleNotifications(!_notificationsEnabled);
+          } catch (error) {
+            _message('无法开启通知：$error');
+          }
+        case 'battery':
+          await _notifications.invokeMethod<void>('openBatterySettings');
+          return;
+        case 'notificationSettings':
+          await _notifications.invokeMethod<void>('openNotificationSettings');
+          return;
+        case 'rebuild':
+          await _rebuildAndRestartServer();
+          return;
+        default:
+          return;
+      }
     }
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      builder: (context) => StatefulBuilder(
-        builder: (context, refreshSheet) => SafeArea(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const ListTile(title: Text('后台与通知')),
-              SwitchListTile(
-                title: const Text('后台通知与常驻连接'),
-                subtitle: const Text('常驻通知静默显示，锁屏后继续接收；仅完成与审批时弹出提醒'),
-                value: _notificationsEnabled,
-                onChanged: (value) async {
-                  try {
-                    await _toggleNotifications(value);
-                    refreshSheet(() {});
-                  } catch (error) {
-                    _message('无法开启通知：$error');
-                  }
-                },
-              ),
-              ListTile(
-                title: const Text('电池优化'),
-                subtitle: Text(
-                  _batteryUnrestricted ? '已允许后台持续运行' : '建议为本应用设置不受限制',
-                ),
-                trailing: const Icon(Icons.open_in_new),
-                onTap: () => unawaited(
-                  _notifications.invokeMethod<void>('openBatterySettings'),
-                ),
-              ),
-              ListTile(
-                title: const Text('系统通知权限'),
-                trailing: const Icon(Icons.open_in_new),
-                onTap: () => unawaited(
-                  _notifications.invokeMethod<void>('openNotificationSettings'),
-                ),
-              ),
-              const Padding(
-                padding: EdgeInsets.fromLTRB(16, 8, 16, 20),
-                child: Text('通知只监听当前选中的地址；切换本地或 Tailscale 地址后会自动重连。'),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-    _modalOpen = false;
   }
 
   Future<void> _showControlPanel() async {
     if (_modalOpen || !mounted) return;
     final route = ModalRoute.of(context);
     if (route != null && !route.isCurrent) return;
-    _modalOpen = true;
-    _PanelAction? action;
-    try {
-      action = await showModalBottomSheet<_PanelAction>(
-        context: context,
-        isScrollControlled: true,
-        builder: (context) => SafeArea(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const ListTile(
-                leading: Icon(Icons.vibration),
-                title: Text('摇一摇控制台'),
-                subtitle: Text('选择要执行的操作'),
-              ),
-              const Divider(height: 1),
-              ListTile(
-                leading: const Icon(Icons.dns_outlined),
-                title: const Text('切换服务器'),
-                subtitle: Text(_active?.host ?? '未连接'),
-                onTap: () => Navigator.pop(context, _PanelAction.switchServer),
-              ),
-              ListTile(
-                leading: const Icon(Icons.qr_code_scanner),
-                title: const Text('扫描二维码'),
-                onTap: () => Navigator.pop(context, _PanelAction.scan),
-              ),
-              ListTile(
-                leading: const Icon(Icons.add_link),
-                title: const Text('手动添加地址'),
-                onTap: () => Navigator.pop(context, _PanelAction.addManually),
-              ),
-              ListTile(
-                leading: const Icon(Icons.notifications_outlined),
-                title: const Text('后台与通知'),
-                subtitle: Text(_notificationsEnabled ? '已开启' : '未开启'),
-                onTap: () => Navigator.pop(context, _PanelAction.settings),
-              ),
-            ],
-          ),
-        ),
-      );
-    } finally {
-      _modalOpen = false;
-    }
+    final result = await _showWebPanel({
+      'type': 'control',
+      'host': _active?.host,
+      'notifications': _notificationsEnabled,
+    });
     if (!mounted) return;
-    await Future<void>.delayed(Duration.zero);
-    switch (action) {
-      case _PanelAction.switchServer:
+    switch (result?['action']) {
+      case 'switchServer':
         await _showAddresses();
-      case _PanelAction.scan:
+      case 'scan':
         await _scan();
-      case _PanelAction.addManually:
+      case 'manual':
         await _addManually();
-      case _PanelAction.settings:
+      case 'settings':
         await _showSettings();
-      case null:
-        break;
+      case 'rebuild':
+        await _rebuildAndRestartServer();
     }
   }
 
-  @override
-  Widget build(BuildContext context) => AnnotatedRegion<SystemUiOverlayStyle>(
-    value: _overlayStyle,
-    child: PopScope(
-      canPop: false,
-      onPopInvokedWithResult: (didPop, _) async {
-        if (didPop) return;
-        if (await _web?.canGoBack() == true) {
-          await _web?.goBack();
-        } else {
-          SystemNavigator.pop();
-        }
-      },
-      child: Scaffold(
-        body: Column(
-          children: [
-            Container(
-              height: MediaQuery.paddingOf(context).top,
-              color: _statusBarColor,
+  Widget _shellCard(List<Widget> children) => Center(
+    child: SingleChildScrollView(
+      padding: const EdgeInsets.all(24),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 440),
+        child: Card(
+          margin: EdgeInsets.zero,
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: children,
             ),
-            Expanded(
-              child: SafeArea(
-                top: false,
-                child: _loading
-                    ? const Center(child: CircularProgressIndicator())
-                    : _active == null || _web == null
-                    ? Center(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Icon(Icons.computer, size: 64),
-                            const SizedBox(height: 16),
-                            const Text('连接你的 CloudCLI 服务'),
-                            const SizedBox(height: 20),
-                            FilledButton.icon(
-                              onPressed: _scan,
-                              icon: const Icon(Icons.qr_code_scanner),
-                              label: const Text('扫描二维码'),
-                            ),
-                            TextButton(
-                              onPressed: _addManually,
-                              child: const Text('手动输入地址'),
-                            ),
-                          ],
-                        ),
-                      )
-                    : Stack(
-                        children: [
-                          WebViewWidget(
-                            key: ValueKey(_active),
-                            controller: _web!,
-                          ),
-                          if (_pageLoading && _pageError == null)
-                            Positioned.fill(
-                              child: ColoredBox(
-                                color: const Color(0xFF111111),
-                                child: Center(
-                                  child: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      SizedBox(
-                                        width: 44,
-                                        height: 44,
-                                        child: CircularProgressIndicator(
-                                          value: _pageProgress > 0
-                                              ? _pageProgress / 100
-                                              : null,
-                                        ),
-                                      ),
-                                      const SizedBox(height: 16),
-                                      Text('正在连接 ${_active?.host ?? ''}'),
-                                      if (_pageProgress > 0) ...[
-                                        const SizedBox(height: 6),
-                                        Text('$_pageProgress%'),
-                                      ],
-                                      const SizedBox(height: 12),
-                                      TextButton(
-                                        onPressed: () =>
-                                            unawaited(_showAddresses()),
-                                        child: const Text('切换服务器'),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ),
-                          if (_pageError != null)
-                            Center(
-                              child: Card(
-                                child: Padding(
-                                  padding: const EdgeInsets.all(20),
-                                  child: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      const Text('无法连接 CloudCLI'),
-                                      const SizedBox(height: 8),
-                                      Text(_pageError!),
-                                      const SizedBox(height: 8),
-                                      Wrap(
-                                        spacing: 8,
-                                        children: [
-                                          TextButton(
-                                            onPressed: () {
-                                              setState(() {
-                                                _pageError = null;
-                                                _pageLoading = true;
-                                                _pageProgress = 0;
-                                              });
-                                              _startPageWatchdog(
-                                                _addressGeneration,
-                                              );
-                                              unawaited(_web!.reload());
-                                            },
-                                            child: const Text('重试'),
-                                          ),
-                                          TextButton(
-                                            onPressed: () =>
-                                                unawaited(_showAddresses()),
-                                            child: const Text('切换服务器'),
-                                          ),
-                                        ],
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
-              ),
-            ),
-          ],
+          ),
         ),
       ),
     ),
   );
-}
 
-enum _PanelAction { switchServer, scan, addManually, settings }
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    final detailStyle = textTheme.bodyMedium?.copyWith(
+      color: const Color(0xFF536176),
+    );
+    final Widget body;
+    if (_loading) {
+      body = const Center(child: CircularProgressIndicator());
+    } else if (_active == null || _web == null) {
+      body = _shellCard([
+        const Center(
+          child: CircleAvatar(
+            radius: 36,
+            backgroundColor: Color(0xFFEDF4FE),
+            child: Icon(Icons.computer_rounded, size: 34, color: _shellBlue),
+          ),
+        ),
+        const SizedBox(height: 24),
+        Text(
+          '连接你的 CloudCLI 服务',
+          textAlign: TextAlign.center,
+          style: textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700),
+        ),
+        const SizedBox(height: 10),
+        Text(
+          '扫描电脑端二维码，或输入本地、Tailscale 服务地址。',
+          textAlign: TextAlign.center,
+          style: detailStyle,
+        ),
+        const SizedBox(height: 28),
+        FilledButton.icon(
+          onPressed: _scan,
+          icon: const Icon(Icons.qr_code_scanner),
+          label: const Text('扫描二维码'),
+        ),
+        const SizedBox(height: 8),
+        TextButton(onPressed: _addManually, child: const Text('手动输入地址')),
+      ]);
+    } else {
+      body = Stack(
+        children: [
+          WebViewWidget(key: ValueKey(_active), controller: _web!),
+          if (_pageLoading && _pageError == null)
+            Positioned.fill(
+              child: ColoredBox(
+                color: _defaultStatusBarColor,
+                child: _shellCard([
+                  Center(
+                    child: SizedBox(
+                      width: 40,
+                      height: 40,
+                      child: CircularProgressIndicator(
+                        value: _pageProgress > 0 ? _pageProgress / 100 : null,
+                        strokeWidth: 3,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 24),
+                  Text(
+                    '正在连接 CloudCLI',
+                    textAlign: TextAlign.center,
+                    style: textTheme.titleLarge,
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    _active?.host ?? '',
+                    textAlign: TextAlign.center,
+                    style: detailStyle,
+                  ),
+                  if (_pageProgress > 0) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      '$_pageProgress%',
+                      textAlign: TextAlign.center,
+                      style: detailStyle,
+                    ),
+                  ],
+                  const SizedBox(height: 16),
+                  TextButton(
+                    onPressed: () => unawaited(_showAddresses()),
+                    child: const Text('切换服务器'),
+                  ),
+                ]),
+              ),
+            ),
+          if (_pageError != null)
+            Positioned.fill(
+              child: ColoredBox(
+                color: _defaultStatusBarColor,
+                child: _shellCard([
+                  const Icon(
+                    Icons.wifi_off_rounded,
+                    size: 36,
+                    color: Color(0xFF536176),
+                  ),
+                  const SizedBox(height: 20),
+                  Text(
+                    '无法连接 CloudCLI',
+                    textAlign: TextAlign.center,
+                    style: textTheme.titleLarge,
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    _pageError!,
+                    textAlign: TextAlign.center,
+                    style: detailStyle,
+                  ),
+                  const SizedBox(height: 24),
+                  FilledButton.icon(
+                    onPressed: () {
+                      setState(() {
+                        _pageError = null;
+                        _pageLoading = true;
+                        _pageProgress = 0;
+                      });
+                      _startPageWatchdog(_addressGeneration);
+                      unawaited(_web!.reload());
+                    },
+                    icon: const Icon(Icons.refresh_rounded),
+                    label: const Text('重试'),
+                  ),
+                  const SizedBox(height: 8),
+                  TextButton(
+                    onPressed: () => unawaited(_showAddresses()),
+                    child: const Text('切换服务器'),
+                  ),
+                ]),
+              ),
+            ),
+        ],
+      );
+    }
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: _overlayStyle,
+      child: PopScope(
+        canPop: false,
+        onPopInvokedWithResult: (didPop, _) async {
+          if (didPop) return;
+          await _handleBack();
+        },
+        child: Scaffold(
+          backgroundColor: _visibleChromeColor,
+          body: Stack(
+            children: [
+              Column(
+                children: [
+                  Container(
+                    height: MediaQuery.paddingOf(context).top,
+                    color: _visibleChromeColor,
+                  ),
+                  Expanded(child: SafeArea(top: false, child: body)),
+                ],
+              ),
+              if (_panelWeb != null)
+                Positioned.fill(
+                  child: SafeArea(
+                    child: WebViewWidget(
+                      key: ValueKey(_panelWeb),
+                      controller: _panelWeb!,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

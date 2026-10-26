@@ -1,0 +1,17 @@
+{
+  "taskId": "3274e76a-e77a-4eeb-acec-d4f78670c60f",
+  "logs": [
+    {
+      "path": "/api/tasks/auto",
+      "status": 201
+    },
+    {
+      "path": "/api/tasks/work-items/7671dfc5-5722-4066-be86-2b696905ca6e/stop",
+      "status": 200
+    },
+    {
+      "path": "/api/tasks/work-items/7671dfc5-5722-4066-be86-2b696905ca6e/switch",
+      "status": 200
+    }
+  ]
+}

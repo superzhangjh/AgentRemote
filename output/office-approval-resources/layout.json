@@ -1,0 +1,290 @@
+[
+  {
+    "name": "approval-question",
+    "file": "approval-question-360x740.png",
+    "viewport": {
+      "w": 360,
+      "h": 740
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 360,
+      "height": 740,
+      "bottom": 740
+    },
+    "body": {
+      "x": 0,
+      "y": 185,
+      "width": 360,
+      "height": 498,
+      "bottom": 683
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 683,
+        "width": 360,
+        "height": 57,
+        "bottom": 740
+      }
+    ],
+    "dialogs": 1,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "approval-read-resources",
+    "file": "approval-read-resources-360x740.png",
+    "viewport": {
+      "w": 360,
+      "h": 740
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 360,
+      "height": 740,
+      "bottom": 740
+    },
+    "body": {
+      "x": 0,
+      "y": 185,
+      "width": 360,
+      "height": 498,
+      "bottom": 683
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 683,
+        "width": 360,
+        "height": 57,
+        "bottom": 740
+      }
+    ],
+    "dialogs": 1,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "approval-question",
+    "file": "approval-question-390x844.png",
+    "viewport": {
+      "w": 390,
+      "h": 844
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 844,
+      "bottom": 844
+    },
+    "body": {
+      "x": 0,
+      "y": 185,
+      "width": 390,
+      "height": 602,
+      "bottom": 787
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 787,
+        "width": 390,
+        "height": 57,
+        "bottom": 844
+      }
+    ],
+    "dialogs": 1,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "approval-read-resources",
+    "file": "approval-read-resources-390x844.png",
+    "viewport": {
+      "w": 390,
+      "h": 844
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 844,
+      "bottom": 844
+    },
+    "body": {
+      "x": 0,
+      "y": 185,
+      "width": 390,
+      "height": 602,
+      "bottom": 787
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 787,
+        "width": 390,
+        "height": 57,
+        "bottom": 844
+      }
+    ],
+    "dialogs": 1,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "approval-question",
+    "file": "approval-question-430x932.png",
+    "viewport": {
+      "w": 430,
+      "h": 932
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 430,
+      "height": 932,
+      "bottom": 932
+    },
+    "body": {
+      "x": 0,
+      "y": 185,
+      "width": 430,
+      "height": 690,
+      "bottom": 875
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 875,
+        "width": 430,
+        "height": 57,
+        "bottom": 932
+      }
+    ],
+    "dialogs": 1,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "approval-read-resources",
+    "file": "approval-read-resources-430x932.png",
+    "viewport": {
+      "w": 430,
+      "h": 932
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 430,
+      "height": 932,
+      "bottom": 932
+    },
+    "body": {
+      "x": 0,
+      "y": 185,
+      "width": 430,
+      "height": 690,
+      "bottom": 875
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 875,
+        "width": 430,
+        "height": 57,
+        "bottom": 932
+      }
+    ],
+    "dialogs": 1,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "approval-question",
+    "file": "approval-question-390x480.png",
+    "viewport": {
+      "w": 390,
+      "h": 480
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 480,
+      "bottom": 480
+    },
+    "body": {
+      "x": 0,
+      "y": 185,
+      "width": 390,
+      "height": 238,
+      "bottom": 423
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 423,
+        "width": 390,
+        "height": 57,
+        "bottom": 480
+      }
+    ],
+    "dialogs": 1,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "approval-read-resources",
+    "file": "approval-read-resources-390x480.png",
+    "viewport": {
+      "w": 390,
+      "h": 480
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 480,
+      "bottom": 480
+    },
+    "body": {
+      "x": 0,
+      "y": 185,
+      "width": 390,
+      "height": 238,
+      "bottom": 423
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 423,
+        "width": 390,
+        "height": 57,
+        "bottom": 480
+      }
+    ],
+    "dialogs": 1,
+    "errors": [],
+    "failures": []
+  }
+]

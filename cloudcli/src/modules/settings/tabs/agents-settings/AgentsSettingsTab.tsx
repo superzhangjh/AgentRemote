@@ -36,11 +36,16 @@ export default function AgentsSettingsTab({
   const visibleCategories = useMemo<AgentCategory[]>(() => (
     selectedAgent === 'opencode'
       ? ['account', 'permissions', 'mcp']
-      : ['account', 'permissions', 'mcp', 'skills']
+      // Gemini CLI's headless mode cannot answer confirmation prompts, so the
+      // per-turn permission mode lives in the composer instead of a settings
+      // panel that would imply interactive approvals.
+      : selectedAgent === 'gemini' || selectedAgent === 'antigravity'
+        ? ['account', 'mcp', 'skills']
+        : ['account', 'permissions', 'mcp', 'skills']
   ), [selectedAgent]);
 
   const visibleAgents = useMemo<AgentProvider[]>(() => {
-    return ['claude', 'cursor', 'codex', 'opencode'];
+    return ['claude', 'cursor', 'codex', 'gemini', 'antigravity', 'opencode'];
   }, []);
 
   const agentContextById = useMemo<AgentContextByProvider>(() => ({
@@ -56,6 +61,14 @@ export default function AgentsSettingsTab({
       authStatus: providerAuthStatus.codex,
       onLogin: () => onProviderLogin('codex'),
     },
+    gemini: {
+      authStatus: providerAuthStatus.gemini,
+      onLogin: () => onProviderLogin('gemini'),
+    },
+    antigravity: {
+      authStatus: providerAuthStatus.antigravity,
+      onLogin: () => onProviderLogin('antigravity'),
+    },
     opencode: {
       authStatus: providerAuthStatus.opencode,
       onLogin: () => onProviderLogin('opencode'),
@@ -65,6 +78,8 @@ export default function AgentsSettingsTab({
     providerAuthStatus.claude,
     providerAuthStatus.codex,
     providerAuthStatus.cursor,
+    providerAuthStatus.gemini,
+    providerAuthStatus.antigravity,
     providerAuthStatus.opencode,
   ]);
 

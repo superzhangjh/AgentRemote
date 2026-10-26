@@ -3,6 +3,18 @@ import FlutterMacOS
 
 @main
 class AppDelegate: FlutterAppDelegate {
+  override func applicationDidFinishLaunching(_ notification: Notification) {
+    if let bundleID = Bundle.main.bundleIdentifier,
+       let existing = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+         .filter({ $0.processIdentifier != ProcessInfo.processInfo.processIdentifier })
+         .min(by: { $0.processIdentifier < $1.processIdentifier }) {
+      existing.activate(options: [.activateAllWindows])
+      NSApp.terminate(nil)
+      return
+    }
+    super.applicationDidFinishLaunching(notification)
+  }
+
   override func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
     return false
   }

@@ -5,6 +5,8 @@ import { X } from 'lucide-react';
 
 import { api } from '@/shared/api';
 import type { ChatImage } from '@/shared/types';
+import { registerNativeBackHandler } from '@/shared/utils';
+import { useImageZoom } from '@/shared/hooks/useImageZoom';
 
 type ChatMessageImagesProps = {
   images: ChatImage[];
@@ -41,6 +43,7 @@ function useChatImageSrc(image: ChatImage, projectId?: string | null): { src: st
     const controller = new AbortController();
 
     const candidateRequests: Array<() => Promise<Response>> = [
+      () => api.assets.localImage(imagePath, { signal: controller.signal }),
       () => api.assets.image(filename, { signal: controller.signal }),
       ...(projectId
         ? [() => api.readFileBlob(projectId, imagePath, { signal: controller.signal })]
@@ -84,13 +87,15 @@ function useChatImageSrc(image: ChatImage, projectId?: string | null): { src: st
 
 /**
  * Fullscreen image overlay in the claude.ai style: dark backdrop, centered
- * image, closes on backdrop click, close button, or Escape.
+ * image, closes on backdrop click, close button, or Escape. The image supports
+ * pinch, double-tap/double-click, drag-to-pan and wheel zoom.
  *
- * Used by chat's ChatMessageImages and ComposerAttachment to expand a
- * thumbnail to full size.
+ * Used by chat's ChatMessageImages, MarkdownImage and ComposerAttachment to
+ * expand a thumbnail to full size.
  */
 export function ImageLightbox({ src, alt, onClose }: { src: string; alt: string; onClose: () => void }) {
   const { t } = useTranslation();
+  const { containerRef, imageRef, transform, handlers, isZoomed, consumeGesture } = useImageZoom();
   useEffect(() => {
     const handleKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.key === 'Escape') {
@@ -99,13 +104,25 @@ export function ImageLightbox({ src, alt, onClose }: { src: string; alt: string;
       }
     };
     document.addEventListener('keydown', handleKeyDown, true);
-    return () => document.removeEventListener('keydown', handleKeyDown, true);
+    const unregisterBack = registerNativeBackHandler(() => { onClose(); return true; }, 100);
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown, true);
+      unregisterBack();
+    };
   }, [onClose]);
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 backdrop-blur-sm"
-      onClick={onClose}
+      ref={containerRef}
+      {...handlers}
+      className="fixed inset-0 z-[100] flex touch-none items-center justify-center overflow-hidden bg-black/80 backdrop-blur-sm"
+      onClick={(event) => {
+        // A pan or pinch ends with a click; ignore it instead of closing.
+        if (consumeGesture()) return;
+        // Only a tap on the backdrop (not the image or close button) closes.
+        if (event.target !== event.currentTarget) return;
+        onClose();
+      }}
       role="dialog"
       aria-modal="true"
       aria-label={alt}
@@ -113,16 +130,20 @@ export function ImageLightbox({ src, alt, onClose }: { src: string; alt: string;
       <button
         type="button"
         onClick={onClose}
+        // Keep the close button out of the pan gesture so its click still lands.
+        onPointerDown={(event) => event.stopPropagation()}
         aria-label={t('chat:misc.closeImagePreview')}
         className="absolute right-4 top-4 rounded-full bg-white/10 p-2 text-white transition-colors hover:bg-white/20"
       >
         <X className="h-5 w-5" />
       </button>
       <img
+        ref={imageRef}
         src={src}
         alt={alt}
-        onClick={(event) => event.stopPropagation()}
-        className="max-h-[90vh] max-w-[92vw] rounded-lg object-contain shadow-2xl"
+        draggable={false}
+        style={{ transform: `translate3d(${transform.x}px, ${transform.y}px, 0) scale(${transform.scale})` }}
+        className={`max-h-[90vh] max-w-[92vw] select-none rounded-lg object-contain shadow-2xl ${isZoomed ? 'cursor-grab' : 'cursor-zoom-in'}`}
       />
     </div>,
     document.body,
@@ -171,7 +192,8 @@ function ChatMessageImage({ image, projectId }: { image: ChatImage; projectId?: 
  * rounded square cards shown above the message bubble. Each thumbnail
  * expands to a fullscreen lightbox on click.
  *
- * Rendered by chat's MessageComponent for the images attached to a user turn.
+ * Rendered by chat's MessageComponent and agent-office's OfficeMessageAttachments
+ * for the images attached to a user turn.
  */
 export default function ChatMessageImages({ images, projectId }: ChatMessageImagesProps) {
   if (!images || images.length === 0) {

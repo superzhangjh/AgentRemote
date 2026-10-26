@@ -38,6 +38,9 @@ type ActiveCodexSession = {
   status: 'running' | 'aborted' | 'completed';
   abortController: AbortController;
   startedAt: string;
+  settled: Promise<void>;
+  resolveSettled: () => void;
+  threadId: string | null;
 };
 
 const activeCodexSessions = new Map<string, ActiveCodexSession>();
@@ -94,6 +97,7 @@ function normalizeAppServerStatus(status: unknown): string | undefined {
 function appServerItemToSdkItem(item: AnyRecord): AnyRecord {
   const mappedType: Record<string, string> = {
     agentMessage: 'agent_message',
+    AgentMessage: 'agent_message',
     reasoning: 'reasoning',
     commandExecution: 'command_execution',
     fileChange: 'file_change',
@@ -103,6 +107,12 @@ function appServerItemToSdkItem(item: AnyRecord): AnyRecord {
   };
   const type = mappedType[item.type] || item.type;
   const mapped: AnyRecord = { ...item, type, id: item.id };
+
+  if (type === 'agent_message' && typeof item.text !== 'string') {
+    mapped.text = Array.isArray(item.content)
+      ? item.content.map((part: AnyRecord) => typeof part?.text === 'string' ? part.text : '').join('\n')
+      : typeof item.content === 'string' ? item.content : '';
+  }
 
   if (type === 'reasoning') {
     mapped.text = typeof item.summary === 'string'
@@ -376,6 +386,9 @@ function transformCodexEvent(event: AnyRecord): AnyRecord {
             type: 'item',
             itemType: 'agent_message',
             itemId: item.id,
+            phase: item.phase,
+            questions: item.questions,
+            delivery: item.delivery,
             message: {
               role: 'assistant',
               content: item.text
@@ -506,10 +519,12 @@ function transformCodexEvent(event: AnyRecord): AnyRecord {
  * @returns {object} - { sandboxMode, approvalPolicy }
  */
 function mapPermissionModeToCodexOptions(permissionMode: string): {
-  sandboxMode: 'workspace-write' | 'danger-full-access';
+  sandboxMode: 'read-only' | 'workspace-write' | 'danger-full-access';
   approvalPolicy: 'on-request' | 'never';
 } {
   switch (permissionMode) {
+    case 'plan':
+      return { sandboxMode: 'read-only', approvalPolicy: 'on-request' };
     case 'acceptEdits':
       return {
         sandboxMode: 'workspace-write',
@@ -602,10 +617,15 @@ async function queryCodex(
   let terminalFailure: Error | null = null;
   let errorSurfaced = false;
   const abortController = new AbortController();
+  let resolveSettled!: () => void;
+  const settled = new Promise<void>((resolve) => { resolveSettled = resolve; });
   const activeRun: ActiveCodexSession = {
     status: 'running',
     abortController,
     startedAt: new Date().toISOString(),
+    settled,
+    resolveSettled,
+    threadId: providerSessionId,
   };
   // Session-map key: the app session id when the caller supplied one, else
   // the provider-native thread id once captured.
@@ -618,6 +638,7 @@ async function queryCodex(
   registerSession(sessionKey());
 
   const rememberThread = (thread: { id: string; path?: string }) => {
+    activeRun.threadId = thread.id;
     capturedSessionId = thread.id;
     registerSession(sessionKey());
     ws.setSessionId?.(thread.id);
@@ -639,6 +660,15 @@ async function queryCodex(
   };
 
   const processEvent = (event: AnyRecord) => {
+    if (
+      event.type === 'item.completed'
+      && event.item?.type === 'agent_message'
+      && typeof event.item.phase === 'string'
+      && event.item.phase !== 'final_answer'
+    ) {
+      return;
+    }
+
     if (
       (event.type === 'item.started' || event.type === 'item.updated')
       && !PROGRESSIVE_CODEX_ITEM_TYPES.has(event.item?.type)
@@ -683,6 +713,7 @@ async function queryCodex(
 
   const commandOutputs = new Map<string, string>();
   const commandNames = new Map<string, string>();
+  const agentMessagePhases = new Map<string, string>();
   const onNotification = (message: AnyRecord) => {
     const params = message.params && typeof message.params === 'object' ? message.params as AnyRecord : {};
     if (abortController.signal.aborted) {
@@ -690,6 +721,11 @@ async function queryCodex(
     }
 
     if (message.method === 'item/agentMessage/delta' && typeof params.delta === 'string') {
+      const itemId = typeof params.itemId === 'string' ? params.itemId : '';
+      const phase = itemId ? agentMessagePhases.get(itemId) : undefined;
+      if (phase && phase !== 'final_answer') {
+        return;
+      }
       sendMessage(ws, createNormalizedMessage({
         kind: 'stream_delta',
         content: params.delta,
@@ -749,6 +785,12 @@ async function queryCodex(
         commandOutputs.set(itemId, String(params.item.aggregatedOutput || ''));
       }
     }
+    if (message.method === 'item/started' && params.item?.type === 'agentMessage') {
+      const itemId = typeof params.item.id === 'string' ? params.item.id : '';
+      if (itemId && typeof params.item.phase === 'string') {
+        agentMessagePhases.set(itemId, params.item.phase);
+      }
+    }
 
     const event = appServerNotificationToSdkEvent(message);
     if (event) {
@@ -758,6 +800,7 @@ async function queryCodex(
     if (message.method === 'item/completed' && typeof params.item?.id === 'string') {
       commandOutputs.delete(params.item.id);
       commandNames.delete(params.item.id);
+      agentMessagePhases.delete(params.item.id);
     }
   };
 
@@ -849,6 +892,7 @@ async function queryCodex(
     }
 
   } finally {
+    activeRun.resolveSettled();
     cancelCodexApprovals(sessionKey() || '');
     // Update session status
     if (sessionKey()) {
@@ -865,7 +909,7 @@ async function queryCodex(
  * @param {string} sessionId - Session ID to abort
  * @returns {boolean} - Whether abort was successful
  */
-function abortCodexSession(sessionId: string) {
+async function abortCodexSession(sessionId: string): Promise<boolean> {
   const session = activeCodexSessions.get(sessionId);
 
   if (!session) {
@@ -880,13 +924,24 @@ function abortCodexSession(sessionId: string) {
     console.warn(`[Codex] Failed to abort session ${sessionId}:`, error);
   }
 
-  return true;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      session.settled.then(() => true),
+      new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(false), 8_000); }),
+    ]);
+  } finally { if (timer) clearTimeout(timer); }
 }
 
 /** Used by the providers module's CodexProvider to run, abort, and approve turns. */
 export const codexRuntime = {
   run: queryCodex,
   abort: abortCodexSession,
+  async steer(sessionId: string, content: string): Promise<boolean> {
+    const session = activeCodexSessions.get(sessionId);
+    if (session?.status !== 'running' || !session.threadId) return false;
+    return codexAppServer.steerTurn(session.threadId, content);
+  },
   permissions: {
     resolve: resolveCodexApproval,
     listPending: listPendingCodexApprovals,

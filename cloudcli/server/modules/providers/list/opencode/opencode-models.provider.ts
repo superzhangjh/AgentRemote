@@ -6,6 +6,7 @@ import {
 } from '@/modules/providers/list/opencode/opencode-server.js';
 import type { IProviderModels } from '@/shared/interfaces.js';
 import type {
+  OpenCodeServerConfig,
   ProviderCurrentActiveModel,
   ProviderModelOption,
   ProviderModelsDefinition,
@@ -13,6 +14,7 @@ import type {
 import {
   buildDefaultProviderCurrentActiveModel,
   readObjectRecord,
+  readOpenCodeModelValue,
   readOptionalString,
 } from '@/shared/utils.js';
 
@@ -221,6 +223,14 @@ export const OPENCODE_PREDEFINED_MODELS: ProviderModelsDefinition = {
       },
     },
     {
+      value: 'opencode-go/deepseek-v4.1-flash',
+      label: 'DeepSeek V4.1 Flash',
+      description: 'OpenCode Go',
+      effort: {
+        values: [{ value: 'low' }, { value: 'high' }, { value: 'max' }],
+      },
+    },
+    {
       value: 'opencode-go/deepseek-v4-flash-vision-exp',
       label: 'DeepSeek V4 Flash Vision Exp',
       description: 'OpenCode Go',
@@ -317,17 +327,44 @@ const readOpenCodeEffortValues = (
 };
 
 /**
- * Reads the provider/model catalog from a running OpenCode server.
+ * Reads the provider/model catalog from one running OpenCode server.
  *
  * The SDK's `config.providers` is the source the OpenCode client itself renders
  * from, so the models and their reasoning `variants` match the client exactly -
  * unlike the curated catalog, which only covers a subset. Returns null when the
  * server is unreachable or reports no models, so the caller keeps its fallback.
  */
-const readOpenCodeServerModelOptions = async (instanceId?: string): Promise<ProviderModelOption[] | null> => {
+const readOpenCodeServerModelOptionsFrom = async (
+  config: OpenCodeServerConfig | undefined,
+): Promise<ProviderModelOption[] | null> => {
   let payload: Record<string, unknown>;
   try {
-    const client = createOpenCodeServerClient(instanceId ? findOpenCodeServerConfig(instanceId) : undefined);
+    if (config?.id?.startsWith('service:')) {
+      const response = await fetch(new URL('/api/model', config.url), {
+        headers: config.headers,
+        signal: AbortSignal.timeout(OPENCODE_SERVER_REQUEST_TIMEOUT_MS),
+      });
+      if (!response.ok) return null;
+      const catalog = readObjectRecord(await response.json());
+      const models = Array.isArray(catalog?.data) ? catalog.data : [];
+      const options = models.flatMap((value) => {
+        const model = readObjectRecord(value);
+        const providerId = readOptionalString(model?.providerID);
+        const modelId = readOptionalString(model?.id);
+        if (!model || !providerId || !modelId || model.enabled === false) return [];
+        const variants = Array.isArray(model.variants) ? model.variants : [];
+        const values = variants.flatMap((variant) => {
+          const id = readOptionalString(readObjectRecord(variant)?.id);
+          return id ? [{ value: id }] : [];
+        });
+        const contextWindow = Number(readObjectRecord(model.limit)?.context);
+        return [{ value: `${providerId}/${modelId}`, label: readOptionalString(model.name) ?? modelId,
+          ...(Number.isFinite(contextWindow) && contextWindow > 0 ? { contextWindow } : {}),
+          description: providerId, ...(values.length ? { effort: { values } } : {}) }];
+      });
+      return options.length ? options : null;
+    }
+    const client = createOpenCodeServerClient(config);
     const result = await client.config.providers({}, {
       throwOnError: true,
       signal: AbortSignal.timeout(OPENCODE_SERVER_REQUEST_TIMEOUT_MS),
@@ -356,10 +393,12 @@ const readOpenCodeServerModelOptions = async (instanceId?: string): Promise<Prov
       }
 
       const effortValues = readOpenCodeEffortValues(model.variants);
+      const contextWindow = Number(readObjectRecord(model.limit)?.context);
       options.push({
         value: `${providerId}/${modelId}`,
         label: readOptionalString(model.name) ?? modelId,
         description: providerLabel,
+        ...(Number.isFinite(contextWindow) && contextWindow > 0 ? { contextWindow } : {}),
         ...(effortValues.length > 0 ? { effort: { values: effortValues } } : {}),
       });
     }
@@ -368,49 +407,18 @@ const readOpenCodeServerModelOptions = async (instanceId?: string): Promise<Prov
   return options.length > 0 ? options : null;
 };
 
-const parseOpenCodeSessionModelValue = (rawModel: unknown): string | null => {
-  if (typeof rawModel === 'string') {
-    const trimmed = rawModel.trim();
-    if (!trimmed) {
-      return null;
-    }
-
-    try {
-      return parseOpenCodeSessionModelValue(JSON.parse(trimmed));
-    } catch {
-      return trimmed;
-    }
-  }
-
-  const record = readObjectRecord(rawModel);
-  if (!record) {
-    return null;
-  }
-
-  const providerId = readOptionalString(record.providerID);
-  const modelId = readOptionalString(record.modelID) ?? readOptionalString(record.id);
-  if (providerId && modelId) {
-    return `${providerId}/${modelId}`;
-  }
-
-  return readOptionalString(record.id)
-    ?? readOptionalString(record.model)
-    ?? readOptionalString(record.name)
-    ?? readOptionalString(record.value)
-    ?? null;
-};
-
 /** Provider registry model adapter for OpenCode predefined models and session metadata. */
 export class OpenCodeProviderModels implements IProviderModels {
   async getSupportedModels(instanceId?: string): Promise<ProviderModelsDefinition> {
-    if (instanceId && !findOpenCodeServerConfig(instanceId)) {
+    const config = instanceId ? findOpenCodeServerConfig(instanceId) : undefined;
+    if (instanceId && !config) {
       throw new Error('Selected OpenCode instance is unavailable.');
     }
     // The running server is the OpenCode client's own source of truth: its
     // catalog already covers every provider this install can route to, and its
     // reasoning `variants` match what the client shows. The curated catalog is
     // only a fallback for when the server cannot be reached.
-    const serverOptions = await readOpenCodeServerModelOptions(instanceId);
+    const serverOptions = await readOpenCodeServerModelOptionsFrom(config);
     if (serverOptions) {
       return {
         OPTIONS: serverOptions,
@@ -421,6 +429,21 @@ export class OpenCodeProviderModels implements IProviderModels {
     }
 
     return OPENCODE_PREDEFINED_MODELS;
+  }
+
+  /**
+   * Model refs the server itself reports, or null when its catalog cannot be
+   * read. Runtime model validation uses this instead of `getSupportedModels`
+   * because that falls back to the curated list, which only covers a subset of
+   * a live install and would reject a valid model as unavailable.
+   */
+  async getServerModelValues(instanceId?: string): Promise<Set<string> | null> {
+    const config = instanceId ? findOpenCodeServerConfig(instanceId) : undefined;
+    if (instanceId && !config) {
+      return null;
+    }
+    const options = await readOpenCodeServerModelOptionsFrom(config);
+    return options ? new Set(options.map((option) => option.value)) : null;
   }
 
   async getCurrentActiveModel(sessionId?: string): Promise<ProviderCurrentActiveModel> {
@@ -439,7 +462,7 @@ export class OpenCodeProviderModels implements IProviderModels {
     // The owning server is the source of truth for a session's active model;
     // the curated default only covers sessions no server knows.
     const info = await readOpenCodeSessionInfo(providerSessionId, directory);
-    const model = parseOpenCodeSessionModelValue(readObjectRecord(info)?.model);
+    const model = readOpenCodeModelValue(readObjectRecord(info)?.model);
     if (model) {
       return { model };
     }

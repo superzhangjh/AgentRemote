@@ -11,21 +11,23 @@ import 'file_relay.dart';
 const _serviceLabel = 'dev.agentremote.cloudcli';
 const _openCodeServiceLabel = 'dev.agentremote.opencode';
 const _watchdogServiceLabel = 'dev.agentremote.watchdog';
+const _codexUpdaterLabel = 'dev.agentremote.codex-updater';
+const _codexUpdateIntervalSeconds = 24 * 60 * 60;
 
 /// Seconds between watchdog health checks, also written into the LaunchAgent
 /// and shown in the console so the two never drift apart.
-const _watchdogIntervalSeconds = 60;
+const _watchdogIntervalSeconds = 300;
 
 class DesktopConsoleApp extends StatelessWidget {
   const DesktopConsoleApp({super.key});
 
   @override
   Widget build(BuildContext context) => MaterialApp(
-        title: 'Agent 控制台',
-        debugShowCheckedModeBanner: false,
-        theme: ThemeData(useMaterial3: true, brightness: Brightness.dark),
-        home: const _DesktopConsolePage(),
-      );
+    title: 'Agent 控制台',
+    debugShowCheckedModeBanner: false,
+    theme: ThemeData(useMaterial3: true, brightness: Brightness.dark),
+    home: const _DesktopConsolePage(),
+  );
 }
 
 class _DesktopConsolePage extends StatefulWidget {
@@ -65,6 +67,13 @@ class _DesktopConsolePageState extends State<_DesktopConsolePage> {
   bool watchdogEnabled = false;
   bool watchdogBusy = false;
   String watchdogStatus = '守护进程未开启';
+  bool codexBusy = false;
+  bool codexAutoUpdate = false;
+  String codexStatus = '正在读取 Codex CLI 版本…';
+  String? codexVersion;
+  String? codexLatestVersion;
+  String? codexPreviousVersion;
+  bool codexUpdateAvailable = false;
 
   String get _home => Platform.environment['HOME'] ?? '';
   String get _plistPath => '$_home/Library/LaunchAgents/$_serviceLabel.plist';
@@ -72,6 +81,8 @@ class _DesktopConsolePageState extends State<_DesktopConsolePage> {
       '$_home/Library/LaunchAgents/$_openCodeServiceLabel.plist';
   String get _watchdogPlistPath =>
       '$_home/Library/LaunchAgents/$_watchdogServiceLabel.plist';
+  String get _codexUpdaterPlistPath =>
+      '$_home/Library/LaunchAgents/$_codexUpdaterLabel.plist';
   String get _watchdogScriptPath =>
       '$_home/Library/Application Support/AgentRemote/service-watchdog.sh';
   String get _consoleConfigPath =>
@@ -82,6 +93,8 @@ class _DesktopConsolePageState extends State<_DesktopConsolePage> {
       '$_home/.agent-remote/opencode-server.json';
   String get _tailscalePath => '/usr/local/bin/tailscale';
   String get _cloudCliPath => _configuredCloudCliPath ?? '';
+  String get _codexManagerPath =>
+      '$_cloudCliPath/scripts/codex-cli-manager.mjs';
   late final String _nodePath = [
     '/opt/homebrew/bin/node',
     '/usr/local/bin/node',
@@ -136,9 +149,9 @@ class _DesktopConsolePageState extends State<_DesktopConsolePage> {
     }
 
     List<String> onPath(String command) => [
-          for (final directory in (Platform.environment['PATH'] ?? '').split(':'))
-            if (directory.isNotEmpty) '$directory/$command',
-        ];
+      for (final directory in (Platform.environment['PATH'] ?? '').split(':'))
+        if (directory.isNotEmpty) '$directory/$command',
+    ];
 
     final targets = <_DiskAccessTarget>[
       _DiskAccessTarget(label: '控制台', path: _consoleAppPath, isConsole: true),
@@ -161,16 +174,19 @@ class _DesktopConsolePageState extends State<_DesktopConsolePage> {
         '$_home/.local/bin/codex',
         ...onPath('codex'),
       ],
-      'OpenCode': [
-        _openCodePath,
-        ...onPath('opencode'),
-      ],
+      'OpenCode': [_openCodePath, ...onPath('opencode')],
       'Cursor': [
         '/opt/homebrew/bin/cursor-agent',
         '/usr/local/bin/cursor-agent',
         '$_home/.local/bin/cursor-agent',
         '$_home/.cursor/bin/cursor-agent',
         ...onPath('cursor-agent'),
+      ],
+      'Gemini': [
+        '/opt/homebrew/bin/gemini',
+        '/usr/local/bin/gemini',
+        '$_home/.local/bin/gemini',
+        ...onPath('gemini'),
       ],
     };
 
@@ -235,7 +251,8 @@ class _DesktopConsolePageState extends State<_DesktopConsolePage> {
   }
 
   Widget _buildDiskAccessRow(_DiskAccessTarget target) {
-    final installed = target.path.isNotEmpty &&
+    final installed =
+        target.path.isNotEmpty &&
         (File(target.path).existsSync() || Directory(target.path).existsSync());
     final authorized = target.isConsole ? _consoleHasFullDiskAccess : installed;
     final status = target.isConsole
@@ -434,6 +451,19 @@ class _DesktopConsolePageState extends State<_DesktopConsolePage> {
           status = running ? '目录已保存；请停止并重新启动后台服务以应用新路径' : 'CloudCLI 项目目录已保存';
         });
       }
+      if (codexAutoUpdate) {
+        try {
+          await _installCodexUpdaterAgent(path);
+        } catch (error) {
+          if (mounted) {
+            setState(() {
+              codexAutoUpdate = false;
+              codexStatus = '重新配置 Codex CLI 自动更新失败：$error';
+            });
+          }
+        }
+      }
+      unawaited(_refreshCodexVersion());
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context)
@@ -509,12 +539,12 @@ class _DesktopConsolePageState extends State<_DesktopConsolePage> {
   }
 
   String get _npmPath => [
-        '${File(_nodePath).parent.path}/npm',
-        '/opt/homebrew/bin/npm',
-        '/usr/local/bin/npm',
-        for (final directory in (Platform.environment['PATH'] ?? '').split(':'))
-          if (directory.isNotEmpty) '$directory/npm',
-      ].firstWhere((path) => File(path).existsSync(), orElse: () => '');
+    '${File(_nodePath).parent.path}/npm',
+    '/opt/homebrew/bin/npm',
+    '/usr/local/bin/npm',
+    for (final directory in (Platform.environment['PATH'] ?? '').split(':'))
+      if (directory.isNotEmpty) '$directory/npm',
+  ].firstWhere((path) => File(path).existsSync(), orElse: () => '');
 
   @override
   void initState() {
@@ -607,7 +637,7 @@ class _DesktopConsolePageState extends State<_DesktopConsolePage> {
       final response = await request.close();
       final body = response.statusCode == HttpStatus.ok
           ? jsonDecode(await utf8.decoder.bind(response).join())
-              as Map<String, dynamic>
+                as Map<String, dynamic>
           : null;
       if (!mounted || _pairToken != token) return;
       if (body?['status'] == 'claimed' ||
@@ -644,18 +674,21 @@ class _DesktopConsolePageState extends State<_DesktopConsolePage> {
       includeLoopback: false,
       includeLinkLocal: false,
     );
-    final ips = interfaces
-        .expand((entry) => entry.addresses)
-        .map((entry) => entry.address)
-        .toSet()
-        .toList()
-      ..sort((a, b) => _addressRank(a).compareTo(_addressRank(b)));
+    final ips =
+        interfaces
+            .expand((entry) => entry.addresses)
+            .map((entry) => entry.address)
+            .toSet()
+            .toList()
+          ..sort((a, b) => _addressRank(a).compareTo(_addressRank(b)));
     final serviceRunning = await _isLoaded();
     final existingServer = !serviceRunning && await _hasLiveCloudCliServer();
     final openCodeLoaded = await _isOpenCodeLoaded();
     final watchdogLoaded = await _isWatchdogLoaded();
+    final codexUpdaterLoaded = await _isCodexUpdaterLoaded();
     final openCodeDescriptorPort = await _readOpenCodePort();
-    final openCodeHealthy = openCodeDescriptorPort != null &&
+    final openCodeHealthy =
+        openCodeDescriptorPort != null &&
         await _probeOpenCodeServer(openCodeDescriptorPort);
     if (!mounted) return;
     if (watchdogLoaded) {
@@ -681,16 +714,18 @@ class _DesktopConsolePageState extends State<_DesktopConsolePage> {
           ? 'OpenCode CLI 服务正在运行，使用默认 OpenCode 账号'
           : 'OpenCode SDK 服务未启动';
       watchdogEnabled = watchdogLoaded;
+      codexAutoUpdate = codexUpdaterLoaded;
       watchdogStatus = watchdogLoaded
-          ? '守护进程正在运行：每 $_watchdogIntervalSeconds 秒检查一次 '
-              'CloudCLI 与 OpenCode 服务，未运行会自动重新启动'
+          ? '守护进程正在运行：每 ${_watchdogIntervalSeconds ~/ 60} 分钟检查一次；'
+                'CloudCLI / OpenCode 连续 2 次失败后自动重启'
           : '守护进程未开启';
       status = serviceRunning
           ? 'CloudCLI 后台服务正在运行'
           : existingServer
-              ? '检测到 CloudCLI 已由其他方式启动'
-              : 'CloudCLI 后台服务未启动';
+          ? '检测到 CloudCLI 已由其他方式启动'
+          : 'CloudCLI 后台服务未启动';
     });
+    unawaited(_refreshCodexVersion());
   }
 
   int _addressRank(String address) {
@@ -722,35 +757,19 @@ class _DesktopConsolePageState extends State<_DesktopConsolePage> {
   String? get _lanAddress =>
       addresses.where((ip) => !ip.startsWith('100.')).firstOrNull;
 
-  Future<bool> _usesTailscaleHttpPort() async {
-    if (!File(_tailscalePath).existsSync()) return false;
+  /// Drops any Tailscale Serve mapping on port 3001 so the service can bind
+  /// 0.0.0.0:3001 itself.
+  ///
+  /// While Serve owns 3001, tailscaled holds the tailnet listener on that port
+  /// and a 0.0.0.0 bind would collide, so the service could never come up. With
+  /// the mapping gone the phone reaches the service by its Tailscale 100.x
+  /// address directly and no longer depends on MagicDNS. Idempotent and
+  /// best-effort: a missing Tailscale CLI is not an error.
+  Future<void> _disableTailscaleServeHttpPort() async {
+    if (!File(_tailscalePath).existsSync()) return;
     try {
-      final result = await Process.run(_tailscalePath, [
-        'serve',
-        'status',
-        '--json',
-      ]);
-      if (result.exitCode != 0) return false;
-      final status =
-          jsonDecode(result.stdout as String) as Map<String, dynamic>;
-      final tcp = status['TCP'];
-      return tcp is Map && tcp.containsKey('3001');
-    } catch (_) {
-      return false;
-    }
-  }
-
-  Future<void> _pointTailscaleServeToLan(String lanAddress) async {
-    if (!await _usesTailscaleHttpPort()) return;
-    final result = await Process.run(_tailscalePath, [
-      'serve',
-      '--bg',
-      '--http=3001',
-      'http://$lanAddress:3001',
-    ]);
-    if (result.exitCode != 0) {
-      throw StateError('无法更新 Tailscale Serve 的 3001 端口：${result.stderr}');
-    }
+      await Process.run(_tailscalePath, ['serve', '--http=3001', 'off']);
+    } catch (_) {}
   }
 
   String _xml(String value) => value
@@ -774,7 +793,9 @@ class _DesktopConsolePageState extends State<_DesktopConsolePage> {
     const names = ['http_proxy', 'https_proxy', 'all_proxy', 'no_proxy'];
     final values = <String, String>{};
     for (final name in names) {
-      final value = Platform.environment[name] ?? Platform.environment[name.toUpperCase()];
+      final value =
+          Platform.environment[name] ??
+          Platform.environment[name.toUpperCase()];
       if (value == null || value.isEmpty) continue;
       values[name] = value;
       values[name.toUpperCase()] = value;
@@ -782,7 +803,10 @@ class _DesktopConsolePageState extends State<_DesktopConsolePage> {
     values.putIfAbsent('no_proxy', () => 'localhost,127.0.0.1,::1');
     values.putIfAbsent('NO_PROXY', () => 'localhost,127.0.0.1,::1');
     return values.entries
-        .map((entry) => '    <key>${_xml(entry.key)}</key><string>${_xml(entry.value)}</string>')
+        .map(
+          (entry) =>
+              '    <key>${_xml(entry.key)}</key><string>${_xml(entry.value)}</string>',
+        )
         .join('\n');
   }
 
@@ -812,9 +836,22 @@ class _DesktopConsolePageState extends State<_DesktopConsolePage> {
     }
   }
 
+  Future<bool> _isCodexUpdaterLoaded() async {
+    try {
+      final domain = await _userDomain();
+      final result = await Process.run('/bin/launchctl', [
+        'print',
+        '$domain/$_codexUpdaterLabel',
+      ]);
+      return result.exitCode == 0;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// Shell script the watchdog LaunchAgent runs on every interval. It probes
-  /// both managed services and restarts the ones whose LaunchAgent is loaded
-  /// but no longer answers, so a crashed or hung server recovers on its own.
+  /// both managed services and avoids restarting CloudCLI while its process or
+  /// a Codex app-server is alive, so a health-check failure cannot kill a turn.
   String get _watchdogScript => r'''#!/bin/sh
 # 由 Agent 控制台生成，请通过控制台的守护进程开关管理；手动修改会被覆盖。
 PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin
@@ -824,12 +861,82 @@ OPENCODE_LABEL="dev.agentremote.opencode"
 LAUNCH_AGENTS="$HOME/Library/LaunchAgents"
 LOG_DIR="$HOME/Library/Logs/AgentRemote"
 LOG_FILE="$LOG_DIR/watchdog.log"
+CLOUDCLI_FAILURES="$LOG_DIR/watchdog-cloudcli-failures"
+OPENCODE_FAILURES="$LOG_DIR/watchdog-opencode-failures"
+
+# 连续失败多少个检查周期才强制重启。每 5 分钟检查一次，2 次约 10 分钟：
+# 单次检查内部已经用 3 次探测排除了瞬时抖动；连续两个周期都不健康说明
+# 事件循环确实卡死，再等下去只会让手机端一直失联。CloudCLI 仍会先检查
+# Codex 回合，避免打断正在收尾的工作。
+CLOUDCLI_FAILURE_LIMIT=2
+OPENCODE_FAILURE_LIMIT=2
 
 mkdir -p "$LOG_DIR" 2>/dev/null
 log() { echo "$(date '+%Y-%m-%d %H:%M:%S') $*" >>"$LOG_FILE" 2>/dev/null; }
 
+# 输出 HTTP 状态码；连接失败时 curl 自己会输出 000。
+http_status() {
+  /usr/bin/curl -sS --noproxy '*' --max-time 5 -o /dev/null -w '%{http_code}' "$1" 2>/dev/null || true
+}
+
+# CloudCLI 的 /health 是公开接口，必须返回 200。
 healthy() {
-  /usr/bin/curl -fsS --noproxy '*' --max-time 5 "$1" -o /dev/null 2>/dev/null
+  [ "$(http_status "$1")" = "200" ]
+}
+
+# 受密码保护的 OpenCode 会返回 401/403，这同样说明 HTTP 层已经起来了。
+# 只有连不上（000）或 5xx 才算不健康，避免以后设置 OPENCODE_SERVER_PASSWORD
+# 之后每个周期都误重启一个正常的服务。
+reachable() {
+  case "$(http_status "$1")" in
+    2??|3??|401|403) return 0 ;;
+  esac
+  return 1
+}
+
+read_failures() {
+  value=""
+  [ -f "$1" ] && value=$(/bin/cat "$1" 2>/dev/null)
+  case "$value" in
+    ''|*[!0-9]*) echo 0 ;;
+    *) echo "$value" ;;
+  esac
+}
+
+write_failures() {
+  echo "$2" >"$1" 2>/dev/null
+}
+
+clear_failures() {
+  /bin/rm -f "$1" 2>/dev/null
+}
+
+cloudcli_process_is_alive() {
+  marker="$HOME/.cloudcli/local-server.json"
+  server_pid=$(/usr/bin/sed -n 's/.*"pid"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' "$marker" | /usr/bin/head -n 1)
+  app_root=$(/usr/bin/sed -n 's/.*"appRoot"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$marker" | /usr/bin/head -n 1)
+  [ -n "$server_pid" ] && [ -n "$app_root" ] || return 1
+
+  command=$(/bin/ps -p "$server_pid" -o command= 2>/dev/null) || return 1
+  case "$command" in
+    *"$app_root/dist-server/server/modules/cli/cli.js"*) return 0 ;;
+  esac
+  return 1
+}
+
+has_active_codex_turn() {
+  marker="$HOME/.cloudcli/local-server.json"
+  server_pid=$(/usr/bin/sed -n 's/.*"pid"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' "$marker" | /usr/bin/head -n 1)
+  app_root=$(/usr/bin/sed -n 's/.*"appRoot"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$marker" | /usr/bin/head -n 1)
+  [ -n "$server_pid" ] && [ -n "$app_root" ] || return 1
+
+  for child in $(/usr/bin/pgrep -P "$server_pid" 2>/dev/null); do
+    command=$(/bin/ps -p "$child" -o command= 2>/dev/null)
+    case "$command" in
+      *"$app_root/node_modules/@openai/codex/bin/codex.js app-server"*) return 0 ;;
+    esac
+  done
+  return 1
 }
 
 restart() {
@@ -852,9 +959,33 @@ if [ -f "$LAUNCH_AGENTS/$CLOUDCLI_LABEL.plist" ]; then
     parsed=$(/usr/bin/sed -n 's/.*"url"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$marker" | /usr/bin/head -n 1)
     [ -n "$parsed" ] && url="$parsed"
   fi
-  if ! healthy "$url/health"; then
-    log "CloudCLI 健康检查失败（$url/health），尝试重新启动"
-    restart "$CLOUDCLI_LABEL"
+  cloudcli_healthy=0
+  for attempt in 1 2 3; do
+    if healthy "$url/health"; then
+      cloudcli_healthy=1
+      break
+    fi
+    [ "$attempt" -lt 3 ] && sleep 2
+  done
+
+  if [ "$cloudcli_healthy" -eq 1 ]; then
+    clear_failures "$CLOUDCLI_FAILURES"
+  else
+    failures=$(( $(read_failures "$CLOUDCLI_FAILURES") + 1 ))
+    write_failures "$CLOUDCLI_FAILURES" "$failures"
+    if ! cloudcli_process_is_alive; then
+      # 进程已经退出，LaunchAgent 的 KeepAlive 会立即拉起，不需要 watchdog 杀。
+      log "CloudCLI 健康检查失败（$url/health），进程已退出；交由 LaunchAgent KeepAlive 自动恢复"
+    elif [ "$failures" -lt "$CLOUDCLI_FAILURE_LIMIT" ]; then
+      log "CloudCLI 健康检查失败第 ${failures}/${CLOUDCLI_FAILURE_LIMIT} 次（$url/health）；进程仍在，继续观察"
+    elif has_active_codex_turn; then
+      # /health 连续不可用但 Codex 回合还在跑：先不动，下一轮继续判断。
+      log "CloudCLI 连续 ${failures} 次健康检查失败，但 Codex 回合仍在运行；暂缓强制重启"
+    else
+      log "CloudCLI 连续 ${failures} 次健康检查失败（$url/health），强制重启"
+      clear_failures "$CLOUDCLI_FAILURES"
+      restart "$CLOUDCLI_LABEL"
+    fi
   fi
 fi
 
@@ -865,18 +996,28 @@ if [ -f "$LAUNCH_AGENTS/$OPENCODE_LABEL.plist" ]; then
   if [ -f "$descriptor" ]; then
     port=$(/usr/bin/sed -n 's/.*"port"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' "$descriptor" | /usr/bin/head -n 1)
   fi
-  if [ -z "$port" ] || ! healthy "http://127.0.0.1:$port/config"; then
-    log "OpenCode 健康检查失败（端口 ${port:-未知}），尝试重新启动"
-    restart "$OPENCODE_LABEL"
+  if [ -n "$port" ] && reachable "http://127.0.0.1:$port/config"; then
+    clear_failures "$OPENCODE_FAILURES"
+  else
+    failures=$(( $(read_failures "$OPENCODE_FAILURES") + 1 ))
+    write_failures "$OPENCODE_FAILURES" "$failures"
+    if [ "$failures" -lt "$OPENCODE_FAILURE_LIMIT" ]; then
+      # 控制台正在重启 OpenCode 时描述文件仍是旧端口，先观察一轮再动手。
+      log "OpenCode 健康检查失败第 ${failures}/${OPENCODE_FAILURE_LIMIT} 次（端口 ${port:-未知}）；可能在启动中，继续观察"
+    else
+      log "OpenCode 连续 ${failures} 次健康检查失败（端口 ${port:-未知}），尝试重新启动"
+      clear_failures "$OPENCODE_FAILURES"
+      restart "$OPENCODE_LABEL"
+    fi
   fi
 fi
 ''';
 
   Future<int?> _readOpenCodePort() async {
     try {
-      final descriptor =
-          jsonDecode(await File(_openCodeDescriptorPath).readAsString())
-              as Map<String, dynamic>;
+      final descriptor = jsonDecode(
+        await File(_openCodeDescriptorPath).readAsString(),
+      ) as Map<String, dynamic>;
       final port = descriptor['port'];
       return port is int && port > 0 ? port : null;
     } catch (_) {
@@ -887,12 +1028,14 @@ fi
   Future<void> _writeOpenCodeDescriptor(int port) async {
     final file = File(_openCodeDescriptorPath);
     await file.parent.create(recursive: true);
-    await file.writeAsString(jsonEncode({
-      'url': 'http://127.0.0.1:$port',
-      'host': '0.0.0.0',
-      'port': port,
-      'updatedAt': DateTime.now().toUtc().toIso8601String(),
-    }));
+    await file.writeAsString(
+      jsonEncode({
+        'url': 'http://127.0.0.1:$port',
+        'host': '0.0.0.0',
+        'port': port,
+        'updatedAt': DateTime.now().toUtc().toIso8601String(),
+      }),
+    );
   }
 
   Future<void> _deleteOpenCodeDescriptor() async {
@@ -925,6 +1068,28 @@ fi
     return port;
   }
 
+  /// Waits briefly for a previously advertised port to be released.
+  ///
+  /// The OpenCode job was just booted out, so the port usually frees within a
+  /// few hundred milliseconds. Reusing it keeps `opencode-server.json` valid for
+  /// a CloudCLI process that started before this restart; a real collision
+  /// falls back to [_findFreePort].
+  Future<bool> _waitForPortRelease(int port, {int attempts = 10}) async {
+    for (var attempt = 0; attempt < attempts; attempt++) {
+      try {
+        final socket = await ServerSocket.bind(
+          InternetAddress.loopbackIPv4,
+          port,
+        );
+        await socket.close();
+        return true;
+      } on SocketException {
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+    }
+    return false;
+  }
+
   Future<void> _startOpenCode() async {
     if (openCodeBusy || openCodeRunning) return;
     setState(() {
@@ -939,6 +1104,10 @@ fi
         );
       }
       final domain = await _userDomain();
+      // Reuse the port CloudCLI last read from the descriptor whenever possible.
+      // A fresh random port on every OpenCode restart would invalidate the
+      // descriptor CloudCLI loads at boot and leave it retrying the old address.
+      final previousPort = await _readOpenCodePort();
       // A loaded agent may be crash-looping on a port that something else took
       // over since it started; drop it so this start can pick a fresh free port.
       if (await _isOpenCodeLoaded()) {
@@ -947,7 +1116,10 @@ fi
           '$domain/$_openCodeServiceLabel',
         ]);
       }
-      final port = await _findFreePort();
+      final port =
+          previousPort != null && await _waitForPortRelease(previousPort)
+          ? previousPort
+          : await _findFreePort();
       final launchAgents = Directory('$_home/Library/LaunchAgents');
       final logs = Directory('$_home/Library/Logs/AgentRemote');
       await launchAgents.create(recursive: true);
@@ -955,7 +1127,8 @@ fi
       final path =
           '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:${Platform.environment['PATH'] ?? ''}';
       final proxyEntries = _proxyEnvironmentEntries();
-      final plist = '''<?xml version="1.0" encoding="UTF-8"?>
+      final plist =
+          '''<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>Label</key><string>$_openCodeServiceLabel</string>
@@ -1056,6 +1229,20 @@ $proxyEntries
     }
   }
 
+  /// Drops the consecutive-failure counters so a freshly enabled watchdog
+  /// starts from a clean slate instead of inheriting an old outage streak.
+  Future<void> _clearWatchdogCounters() async {
+    for (final name in const [
+      'watchdog-cloudcli-failures',
+      'watchdog-opencode-failures',
+    ]) {
+      try {
+        final file = File('$_home/Library/Logs/AgentRemote/$name');
+        if (await file.exists()) await file.delete();
+      } catch (_) {}
+    }
+  }
+
   Future<void> _startWatchdog() async {
     if (watchdogBusy || watchdogEnabled) return;
     setState(() {
@@ -1067,10 +1254,12 @@ $proxyEntries
       final logs = Directory('$_home/Library/Logs/AgentRemote');
       await launchAgents.create(recursive: true);
       await logs.create(recursive: true);
+      await _clearWatchdogCounters();
       final script = File(_watchdogScriptPath);
       await script.parent.create(recursive: true);
       await script.writeAsString(_watchdogScript);
-      final plist = '''<?xml version="1.0" encoding="UTF-8"?>
+      final plist =
+          '''<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>Label</key><string>$_watchdogServiceLabel</string>
@@ -1104,8 +1293,9 @@ $proxyEntries
       if (mounted) {
         setState(() {
           watchdogEnabled = true;
-          watchdogStatus = '守护进程正在运行：每 $_watchdogIntervalSeconds 秒检查一次 '
-              'CloudCLI 与 OpenCode 服务，未运行会自动重新启动';
+          watchdogStatus =
+              '守护进程正在运行：每 ${_watchdogIntervalSeconds ~/ 60} 分钟检查一次；'
+              'CloudCLI / OpenCode 连续 2 次失败后自动重启';
         });
       }
     } catch (error) {
@@ -1127,6 +1317,7 @@ $proxyEntries
       if (result.exitCode != 0) throw StateError('${result.stderr}');
       final plist = File(_watchdogPlistPath);
       if (await plist.exists()) await plist.delete();
+      await _clearWatchdogCounters();
       if (mounted) {
         setState(() {
           watchdogEnabled = false;
@@ -1137,6 +1328,229 @@ $proxyEntries
       if (mounted) setState(() => watchdogStatus = '关闭失败：$error');
     } finally {
       if (mounted) setState(() => watchdogBusy = false);
+    }
+  }
+
+  Future<Map<String, dynamic>> _runCodexManager(String action) async {
+    if (_cloudCliPath.isEmpty || !File(_codexManagerPath).existsSync()) {
+      throw StateError('请先选择包含 Codex CLI 管理脚本的 CloudCLI 项目目录。');
+    }
+    if (!File(_nodePath).existsSync() || _npmPath.isEmpty) {
+      throw StateError('未找到 Node.js 或 npm。');
+    }
+    final result = await Process.run(
+      _nodePath,
+      [_codexManagerPath, action],
+      workingDirectory: _cloudCliPath,
+      environment: {
+        'AGENTREMOTE_NPM': _npmPath,
+        'PATH':
+            '${File(_nodePath).parent.path}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:${Platform.environment['PATH'] ?? ''}',
+      },
+    );
+    if (result.exitCode != 0) {
+      throw StateError((result.stderr as String).trim());
+    }
+    final data = jsonDecode((result.stdout as String).trim());
+    if (data is! Map<String, dynamic>) {
+      throw StateError('Codex CLI 管理脚本返回了无效结果。');
+    }
+    return data;
+  }
+
+  void _applyCodexVersion(Map<String, dynamic> data) {
+    codexVersion = data['activeVersion'] as String?;
+    codexPreviousVersion = data['previousVersion'] as String?;
+    codexLatestVersion = data['latestVersion'] as String? ?? codexLatestVersion;
+    codexUpdateAvailable = data['updateAvailable'] == true;
+  }
+
+  Future<void> _refreshCodexVersion() async {
+    try {
+      final data = await _runCodexManager('status');
+      if (!mounted) return;
+      setState(() {
+        _applyCodexVersion(data);
+        codexStatus = 'Codex CLI 已就绪';
+      });
+    } catch (error) {
+      if (mounted) setState(() => codexStatus = '读取版本失败：$error');
+    }
+  }
+
+  Future<void> _checkCodexVersion() async {
+    if (codexBusy) return;
+    setState(() {
+      codexBusy = true;
+      codexStatus = '正在检查 Codex CLI 更新…';
+    });
+    try {
+      final data = await _runCodexManager('check');
+      if (!mounted) return;
+      setState(() {
+        _applyCodexVersion(data);
+        codexStatus = codexUpdateAvailable ? '发现新版本' : '当前已是最新版本';
+      });
+    } catch (error) {
+      if (mounted) setState(() => codexStatus = '检查更新失败：$error');
+    } finally {
+      if (mounted) setState(() => codexBusy = false);
+    }
+  }
+
+  Future<String> _cloudCliProbeHost() async {
+    try {
+      final marker = jsonDecode(
+        await File('$_home/.cloudcli/local-server.json').readAsString(),
+      ) as Map<String, dynamic>;
+      final url = marker['url'];
+      if (url is String) return Uri.parse(url).host;
+    } catch (_) {}
+    return _lanAddress ?? '127.0.0.1';
+  }
+
+  Future<void> _updateCodexVersion() async {
+    if (codexBusy) return;
+    setState(() {
+      codexBusy = true;
+      codexStatus = '正在安装并验证 Codex CLI…';
+    });
+    var changed = false;
+    try {
+      final probeHost = await _cloudCliProbeHost();
+      if (running) await _waitForCloudCliHealth(probeHost);
+      final data = await _runCodexManager('update');
+      changed = data['changed'] == true;
+      if (running) await _waitForCloudCliHealth(probeHost);
+      if (!mounted) return;
+      setState(() {
+        _applyCodexVersion(data);
+        codexStatus = changed
+            ? 'Codex CLI 已更新；CloudCLI 后台服务保持运行'
+            : 'Codex CLI 已是最新版本';
+      });
+    } catch (error) {
+      if (changed) {
+        try {
+          await _runCodexManager('rollback');
+        } catch (_) {}
+      }
+      if (mounted) setState(() => codexStatus = '更新失败：$error');
+    } finally {
+      if (mounted) setState(() => codexBusy = false);
+    }
+  }
+
+  Future<void> _rollbackCodexVersion() async {
+    if (codexBusy) return;
+    setState(() {
+      codexBusy = true;
+      codexStatus = '正在回退 Codex CLI…';
+    });
+    try {
+      final data = await _runCodexManager('rollback');
+      if (running) await _waitForCloudCliHealth(await _cloudCliProbeHost());
+      if (!mounted) return;
+      setState(() {
+        _applyCodexVersion(data);
+        codexLatestVersion = null;
+        codexStatus = '已回退到上一版本；CloudCLI 后台服务保持运行';
+      });
+    } catch (error) {
+      if (mounted) setState(() => codexStatus = '回退失败：$error');
+    } finally {
+      if (mounted) setState(() => codexBusy = false);
+    }
+  }
+
+  Future<void> _installCodexUpdaterAgent(String servicePath) async {
+    final manager = File('$servicePath/scripts/codex-cli-manager.mjs');
+    if (!manager.existsSync()) throw StateError('未找到 Codex CLI 管理脚本。');
+    if (_npmPath.isEmpty || !File(_nodePath).existsSync()) {
+      throw StateError('未找到 Node.js 或 npm。');
+    }
+    final launchAgents = Directory('$_home/Library/LaunchAgents');
+    final logs = Directory('$_home/Library/Logs/AgentRemote');
+    await launchAgents.create(recursive: true);
+    await logs.create(recursive: true);
+    final domain = await _userDomain();
+    if (await _isCodexUpdaterLoaded()) {
+      final stop = await Process.run('/bin/launchctl', [
+        'bootout',
+        '$domain/$_codexUpdaterLabel',
+      ]);
+      if (stop.exitCode != 0) throw StateError('${stop.stderr}');
+    }
+    final nodeDir = File(_nodePath).parent.path;
+    final pathValue =
+        '$nodeDir:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:${Platform.environment['PATH'] ?? ''}';
+    final plist =
+        '''<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>$_codexUpdaterLabel</string>
+  <key>ProgramArguments</key><array>
+    <string>${_xml(_nodePath)}</string>
+    <string>${_xml(manager.path)}</string>
+    <string>update</string>
+  </array>
+  <key>WorkingDirectory</key><string>${_xml(servicePath)}</string>
+  <key>EnvironmentVariables</key><dict>
+    <key>PATH</key><string>${_xml(pathValue)}</string>
+    <key>AGENTREMOTE_NPM</key><string>${_xml(_npmPath)}</string>
+${_proxyEnvironmentEntries()}
+  </dict>
+  <key>RunAtLoad</key><true/>
+  <key>StartInterval</key><integer>$_codexUpdateIntervalSeconds</integer>
+  <key>StandardOutPath</key><string>${_xml('${logs.path}/codex-updater.log')}</string>
+  <key>StandardErrorPath</key><string>${_xml('${logs.path}/codex-updater-error.log')}</string>
+</dict></plist>
+''';
+    await File(_codexUpdaterPlistPath).writeAsString(plist);
+    var loaded = false;
+    String error = '';
+    for (var attempt = 0; attempt < 5; attempt++) {
+      final start = await Process.run('/bin/launchctl', [
+        'bootstrap',
+        domain,
+        _codexUpdaterPlistPath,
+      ]);
+      loaded = start.exitCode == 0 || await _isCodexUpdaterLoaded();
+      if (loaded) break;
+      error = '${start.stderr}';
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+    }
+    if (!loaded) throw StateError(error);
+  }
+
+  Future<void> _setCodexAutoUpdate(bool enabled) async {
+    if (codexBusy) return;
+    setState(() => codexBusy = true);
+    try {
+      if (enabled) {
+        await _installCodexUpdaterAgent(_cloudCliPath);
+      } else {
+        final domain = await _userDomain();
+        if (await _isCodexUpdaterLoaded()) {
+          final stop = await Process.run('/bin/launchctl', [
+            'bootout',
+            '$domain/$_codexUpdaterLabel',
+          ]);
+          if (stop.exitCode != 0) throw StateError('${stop.stderr}');
+        }
+        final plist = File(_codexUpdaterPlistPath);
+        if (await plist.exists()) await plist.delete();
+      }
+      if (mounted) {
+        setState(() {
+          codexAutoUpdate = enabled;
+          codexStatus = enabled ? '已开启每日自动更新；CloudCLI 后台服务不会重启' : '已关闭自动更新';
+        });
+      }
+    } catch (error) {
+      if (mounted) setState(() => codexStatus = '设置自动更新失败：$error');
+    } finally {
+      if (mounted) setState(() => codexBusy = false);
     }
   }
 
@@ -1200,6 +1614,164 @@ $proxyEntries
     if (mounted) setState(() => relayStatus = '链接已复制。');
   }
 
+  /// Installs dependencies when needed, rebuilds `dist-server`, and returns the
+  /// compiled CLI entry. Shared by the first start and the rebuild-and-restart
+  /// button so both follow the same checks and error messages.
+  Future<File> _buildCloudCli(String servicePath, String npmPath) async {
+    final lockFile = File('$servicePath/package-lock.json');
+    if (!lockFile.existsSync()) {
+      throw StateError('所选 CloudCLI 目录缺少 package-lock.json，无法自动安装依赖。');
+    }
+    final nodeModules = Directory('$servicePath/node_modules');
+    final hasInstalledDependencies =
+        nodeModules.existsSync() &&
+        File('${nodeModules.path}/.package-lock.json').existsSync() &&
+        [
+          'vite',
+          'tsc',
+          'tsc-alias',
+        ].every((tool) => File('${nodeModules.path}/.bin/$tool').existsSync());
+    final environment = {
+      'PATH':
+          '${File(_nodePath).parent.path}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:${Platform.environment['PATH'] ?? ''}',
+    };
+    if (!hasInstalledDependencies) {
+      if (mounted) setState(() => status = '正在安装 CloudCLI 依赖…');
+      final install = await Process.run(
+        npmPath,
+        ['ci', '--no-audit', '--no-fund'],
+        workingDirectory: servicePath,
+        environment: environment,
+      );
+      if (install.exitCode != 0) {
+        final details = '${install.stderr}\n${install.stdout}'.trim();
+        throw StateError(
+          'CloudCLI 依赖安装失败。请检查网络和 package-lock.json。'
+          '${details.isEmpty ? '' : '\n\n$details'}',
+        );
+      }
+    }
+    if (mounted) setState(() => status = '正在构建 CloudCLI…');
+    final build = await Process.run(
+      npmPath,
+      ['run', 'build'],
+      workingDirectory: servicePath,
+      environment: environment,
+    );
+    final cli = File(_cloudCliEntry(servicePath));
+    if (build.exitCode != 0 || !cli.existsSync()) {
+      final details = '${build.stderr}\n${build.stdout}'.trim();
+      throw StateError(
+        'CloudCLI 构建失败。'
+        '${details.isEmpty ? '' : '\n\n$details'}',
+      );
+    }
+    return cli;
+  }
+
+  /// Polls the health endpoint until the freshly started service answers, so
+  /// the console never reports success before CloudCLI is actually reachable.
+  Future<void> _waitForCloudCliHealth(String probeHost) async {
+    final client = _directHttpClient(const Duration(seconds: 2));
+    try {
+      var ready = false;
+      for (var attempt = 0; attempt < 30; attempt++) {
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+        try {
+          final request = await client.getUrl(
+            Uri.parse('http://$probeHost:3001/health'),
+          );
+          final response = await request.close();
+          final body = response.statusCode == HttpStatus.ok
+              ? jsonDecode(await utf8.decoder.bind(response).join())
+                    as Map<String, dynamic>
+              : null;
+          if (body?['status'] == 'ok') {
+            ready = true;
+            break;
+          }
+        } catch (_) {}
+      }
+      if (!ready) {
+        throw StateError(
+          '服务未能在 15 秒内启动。请查看 ~/Library/Logs/AgentRemote/cloudcli-error.log',
+        );
+      }
+    } finally {
+      client.close();
+    }
+  }
+
+  /// Rebuilds `dist-server` from the selected source and restarts the managed
+  /// LaunchAgent so the running service picks up the new build. Kept available
+  /// while the service runs, when [start] would otherwise refuse to run.
+  Future<void> _rebuildAndRestart() async {
+    if (busy || !running || !_launchAgentManaged) return;
+    final servicePath = _cloudCliPath;
+    if (servicePath.isEmpty || !_isCloudCliDirectory(Directory(servicePath))) {
+      setState(() => status = '请先选择有效的 CloudCLI 项目目录。');
+      return;
+    }
+    final npmPath = _npmPath;
+    if (npmPath.isEmpty) {
+      setState(() => status = '未找到 npm。请先安装 Node.js 22 或 24。');
+      return;
+    }
+    if (!File(_nodePath).existsSync()) {
+      setState(() => status = '未找到 Node.js。请先安装 Node.js 22 或 24。');
+      return;
+    }
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('重新构建并重启？'),
+        content: const Text(
+          '将运行 npm run build 并重启后台服务。正在进行的会话和审批会中断，'
+          '请确认手机端没有正在执行的任务。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('重新构建并重启'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() {
+      busy = true;
+      status = '正在重新构建 CloudCLI…';
+    });
+    try {
+      await _buildCloudCli(servicePath, npmPath);
+      if (mounted) setState(() => status = '正在重启 CloudCLI 后台服务…');
+      final domain = await _userDomain();
+      final result = await Process.run('/bin/launchctl', [
+        'kickstart',
+        '-k',
+        '$domain/$_serviceLabel',
+      ]);
+      if (result.exitCode != 0 && !await _isLoaded()) {
+        throw StateError('${result.stderr}');
+      }
+      await _waitForCloudCliHealth('127.0.0.1');
+      if (mounted) {
+        setState(() {
+          running = true;
+          status = 'CloudCLI 已重新构建并重启；关闭此窗口后仍会继续运行';
+        });
+      }
+    } catch (error) {
+      if (mounted) setState(() => status = '重新构建并重启失败：$error');
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
   Future<void> _start() async {
     if (busy || running) return;
     setState(() {
@@ -1242,65 +1814,20 @@ $proxyEntries
       if (npmPath.isEmpty) {
         throw StateError('未找到 npm。请先安装 Node.js 22 或 24，再启动后台服务。');
       }
-      final lockFile = File('$servicePath/package-lock.json');
-      if (!lockFile.existsSync()) {
-        throw StateError('所选 CloudCLI 目录缺少 package-lock.json，无法自动安装依赖。');
-      }
-      final nodeModules = Directory('$servicePath/node_modules');
-      final hasInstalledDependencies = nodeModules.existsSync() &&
-          File('${nodeModules.path}/.package-lock.json').existsSync() &&
-          ['vite', 'tsc', 'tsc-alias'].every(
-            (tool) => File('${nodeModules.path}/.bin/$tool').existsSync(),
-          );
-      if (!hasInstalledDependencies) {
-        if (mounted) setState(() => status = '正在安装 CloudCLI 依赖…');
-        final install = await Process.run(
-          npmPath,
-          ['ci', '--no-audit', '--no-fund'],
-          workingDirectory: servicePath,
-          environment: {
-            'PATH':
-                '${File(_nodePath).parent.path}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:${Platform.environment['PATH'] ?? ''}',
-          },
-        );
-        if (install.exitCode != 0) {
-          final details = '${install.stderr}\n${install.stdout}'.trim();
-          throw StateError(
-            'CloudCLI 依赖安装失败。请检查网络和 package-lock.json。'
-            '${details.isEmpty ? '' : '\n\n$details'}',
-          );
-        }
-      }
-      if (mounted) setState(() => status = '正在构建 CloudCLI…');
-      final build = await Process.run(
-        npmPath,
-        ['run', 'build'],
-        workingDirectory: servicePath,
-        environment: {
-          'PATH':
-              '${File(_nodePath).parent.path}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:${Platform.environment['PATH'] ?? ''}',
-        },
-      );
-      final cli = File(_cloudCliEntry(servicePath));
-      if (build.exitCode != 0 || !cli.existsSync()) {
-        final details = '${build.stderr}\n${build.stdout}'.trim();
-        throw StateError(
-          'CloudCLI 构建失败。'
-          '${details.isEmpty ? '' : '\n\n$details'}',
-        );
-      }
+      final cli = await _buildCloudCli(servicePath, npmPath);
       final launchAgents = Directory('$_home/Library/LaunchAgents');
       final logs = Directory('$_home/Library/Logs/AgentRemote');
       await launchAgents.create(recursive: true);
       await logs.create(recursive: true);
-      final lanAddress = _lanAddress;
-      final usesTailscaleServe = await _usesTailscaleHttpPort();
-      if (usesTailscaleServe && lanAddress != null) {
-        await _pointTailscaleServeToLan(lanAddress);
-      }
+      // Bind on all interfaces so the phone reaches the service by its
+      // Tailscale 100.x address without depending on MagicDNS. Drop any
+      // Tailscale Serve mapping on 3001 first, otherwise tailscaled still
+      // holds the tailnet listener on that port and the bind collides.
+      await _disableTailscaleServeHttpPort();
       final path =
           '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:${Platform.environment['PATH'] ?? ''}';
-      final plist = '''<?xml version="1.0" encoding="UTF-8"?>
+      final plist =
+          '''<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>Label</key><string>$_serviceLabel</string>
@@ -1311,7 +1838,7 @@ $proxyEntries
   </array>
   <key>WorkingDirectory</key><string>${_xml(servicePath)}</string>
   <key>EnvironmentVariables</key><dict>
-    <key>HOST</key><string>${usesTailscaleServe ? lanAddress ?? '127.0.0.1' : '0.0.0.0'}</string>
+    <key>HOST</key><string>0.0.0.0</string>
     <key>PATH</key><string>${_xml(path)}</string>
   </dict>
   <key>RunAtLoad</key><true/>
@@ -1329,36 +1856,7 @@ $proxyEntries
       if (result.exitCode != 0 && !await _isLoaded()) {
         throw StateError('${result.stderr}');
       }
-      final client = _directHttpClient(const Duration(seconds: 2));
-      try {
-        final probeHost =
-            usesTailscaleServe ? lanAddress ?? '127.0.0.1' : '127.0.0.1';
-        var ready = false;
-        for (var attempt = 0; attempt < 30; attempt++) {
-          await Future<void>.delayed(const Duration(milliseconds: 500));
-          try {
-            final request = await client.getUrl(
-              Uri.parse('http://$probeHost:3001/health'),
-            );
-            final response = await request.close();
-            final body = response.statusCode == HttpStatus.ok
-                ? jsonDecode(await utf8.decoder.bind(response).join())
-                    as Map<String, dynamic>
-                : null;
-            if (body?['status'] == 'ok') {
-              ready = true;
-              break;
-            }
-          } catch (_) {}
-        }
-        if (!ready) {
-          throw StateError(
-            '服务未能在 15 秒内启动。请查看 ~/Library/Logs/AgentRemote/cloudcli-error.log',
-          );
-        }
-      } finally {
-        client.close();
-      }
+      await _waitForCloudCliHealth('127.0.0.1');
       if (mounted) {
         setState(() {
           running = true;
@@ -1436,53 +1934,49 @@ $proxyEntries
   /// width so the console still looks like a settings window when the desktop
   /// window is very wide.
   Widget _tabScroll(List<Widget> children) => Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 720),
-          child: ListView(
-            padding: const EdgeInsets.all(24),
-            children: children,
-          ),
-        ),
-      );
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 720),
+      child: ListView(padding: const EdgeInsets.all(24), children: children),
+    ),
+  );
 
   /// Section card shared by every tab so the console reads as one UI.
   Widget _card({
     required String title,
     IconData? icon,
     required List<Widget> children,
-  }) =>
-      Card(
-        margin: EdgeInsets.zero,
-        child: Padding(
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+  }) => Card(
+    margin: EdgeInsets.zero,
+    child: Padding(
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
             children: [
-              Row(
-                children: [
-                  if (icon != null) ...[
-                    Icon(
-                      icon,
-                      size: 18,
-                      color: Theme.of(context).colorScheme.primary,
-                    ),
-                    const SizedBox(width: 8),
-                  ],
-                  Text(
-                    title,
-                    style: const TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ],
+              if (icon != null) ...[
+                Icon(
+                  icon,
+                  size: 18,
+                  color: Theme.of(context).colorScheme.primary,
+                ),
+                const SizedBox(width: 8),
+              ],
+              Text(
+                title,
+                style: const TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                ),
               ),
-              const SizedBox(height: 12),
-              ...children,
             ],
           ),
-        ),
-      );
+          const SizedBox(height: 12),
+          ...children,
+        ],
+      ),
+    ),
+  );
 
   Widget _buildServicesTab() {
     return _tabScroll([
@@ -1505,7 +1999,8 @@ $proxyEntries
             ),
           ),
           const Text(
-            '缺少依赖时会自动运行 npm ci，然后运行 npm run build；更新依赖后请重新运行 npm ci。',
+            '缺少依赖时会自动运行 npm ci，然后运行 npm run build；更新依赖后请重新运行 npm ci。'
+            '修改 CloudCLI 源码后，点“重新构建并重启”即可让运行中的服务应用新构建。',
           ),
           const SizedBox(height: 12),
           SelectableText(status),
@@ -1517,15 +2012,74 @@ $proxyEntries
           ),
           if (running && _launchAgentManaged) ...[
             const SizedBox(height: 8),
-            OutlinedButton.icon(
-              onPressed: busy ? null : _stop,
-              icon: const Icon(Icons.stop),
-              label: const Text('停止并取消开机启动'),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                OutlinedButton.icon(
+                  onPressed: busy ? null : _rebuildAndRestart,
+                  icon: const Icon(Icons.build_outlined),
+                  label: Text(busy ? '处理中…' : '重新构建并重启'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: busy ? null : _stop,
+                  icon: const Icon(Icons.stop),
+                  label: const Text('停止并取消开机启动'),
+                ),
+              ],
             ),
           ] else if (running) ...[
             const SizedBox(height: 8),
             const Text('CloudCLI 由终端或其他服务管理器启动，请在那里停止。'),
           ],
+        ],
+      ),
+      const SizedBox(height: 16),
+      _card(
+        title: 'Codex CLI 版本',
+        icon: Icons.system_update_alt,
+        children: [
+          Text('当前版本：${codexVersion ?? '未知'}'),
+          if (codexLatestVersion != null) Text('npm 最新版本：$codexLatestVersion'),
+          if (codexPreviousVersion != null) Text('可回退版本：$codexPreviousVersion'),
+          const SizedBox(height: 8),
+          const Text(
+            '新版本先安装到独立目录并验证，再切换给新会话使用。'
+            '更新不会重启 CloudCLI 后台服务。',
+          ),
+          const SizedBox(height: 12),
+          SelectableText(codexStatus),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              OutlinedButton.icon(
+                onPressed: codexBusy ? null : _checkCodexVersion,
+                icon: const Icon(Icons.refresh),
+                label: const Text('检查更新'),
+              ),
+              FilledButton.icon(
+                onPressed: codexBusy ? null : _updateCodexVersion,
+                icon: const Icon(Icons.download_outlined),
+                label: Text(codexBusy ? '处理中…' : '更新 CLI'),
+              ),
+              if (codexPreviousVersion != null)
+                OutlinedButton.icon(
+                  onPressed: codexBusy ? null : _rollbackCodexVersion,
+                  icon: const Icon(Icons.undo),
+                  label: const Text('回退'),
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          SwitchListTile.adaptive(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('自动更新'),
+            subtitle: const Text('每天检查一次，控制台关闭后仍会运行'),
+            value: codexAutoUpdate,
+            onChanged: codexBusy ? null : _setCodexAutoUpdate,
+          ),
         ],
       ),
       const SizedBox(height: 16),
@@ -1633,8 +2187,8 @@ $proxyEntries
               onPressed: pairingBusy
                   ? null
                   : _pairToken == null
-                      ? _startPairing
-                      : _closePairing,
+                  ? _startPairing
+                  : _closePairing,
               icon: Icon(_pairToken == null ? Icons.qr_code : Icons.close),
               label: Text(_pairToken == null ? '显示一次性二维码' : '关闭二维码'),
             ),
@@ -1682,10 +2236,7 @@ $proxyEntries
             decoration: const InputDecoration(labelText: '中转服务'),
             items: [
               for (final provider in RelayProvider.values)
-                DropdownMenuItem(
-                  value: provider,
-                  child: Text(provider.label),
-                ),
+                DropdownMenuItem(value: provider, child: Text(provider.label)),
             ],
             onChanged: relayBusy
                 ? null
@@ -1722,9 +2273,7 @@ $proxyEntries
               value: relayProgress > 0 ? relayProgress : null,
             ),
             const SizedBox(height: 4),
-            Text(
-              '${(relayProgress * 100).clamp(0, 100).toStringAsFixed(0)}%',
-            ),
+            Text('${(relayProgress * 100).clamp(0, 100).toStringAsFixed(0)}%'),
           ],
           const SizedBox(height: 12),
           SelectableText(relayStatus),

@@ -2,12 +2,19 @@ import path from 'node:path';
 
 import type { WebSocket } from 'ws';
 
-import { sessionsDb } from '@/modules/database/index.js';
-import { providerModelsService, sessionsService } from '@/modules/providers/index.js';
+import { sessionsDb, tasksDb } from '@/modules/database/index.js';
+import {
+  credentialProfilesService,
+  providerCapabilitiesService,
+  providerModelsService,
+  sessionsService,
+} from '@/modules/providers/index.js';
 import { chatRunRegistry } from '@/modules/websocket/services/chat-run-registry.service.js';
 import { isExternalSessionBusy, listExternalBusySessions } from '@/modules/websocket/services/external-session-activity.service.js';
 import { connectedClients, WS_OPEN_STATE } from '@/modules/websocket/services/websocket-state.service.js';
 import {
+  appendFilesInputTag,
+  appendImagesInputTag,
   getGlobalImageAssetsDir,
   isImageAttachmentDescriptor,
   normalizeAttachmentDescriptors,
@@ -19,6 +26,7 @@ import type {
   LLMProvider,
   ProviderPermissionDecision,
   ProviderRuntimeWriter,
+  RealtimeClientConnection,
 } from '@/shared/types.js';
 import { parseIncomingJsonObject } from '@/shared/utils.js';
 
@@ -74,6 +82,8 @@ export type ProviderRuntimeGateway = {
     writer: ProviderRuntimeWriter,
   ): Promise<unknown>;
   abort(provider: LLMProvider, sessionId: string): Promise<boolean>;
+  /** Optional native guidance for an existing turn, without interrupting its writer. */
+  steer?(provider: LLMProvider, sessionId: string, content: string): Promise<boolean>;
   resolveToolApproval(requestId: string, payload: ProviderPermissionDecision): void;
   getPendingApprovalsForSession(sessionId: string): unknown[];
 };
@@ -214,9 +224,16 @@ async function dispatchRun(
   data: AnyRecord,
   dependencies: ChatWebSocketDependencies,
   extraRuntimeOptions: AnyRecord = {},
+  /**
+   * Whether a restart may re-dispatch this turn. False for an edit-send, whose
+   * rewind cannot be replayed; true for ordinary sends and timer-driven turns.
+   */
+  resumable = true,
   beforeRun?: (run: NonNullable<ReturnType<typeof chatRunRegistry.startRun>>) => void | Promise<void>,
 ): Promise<{ started: boolean; error: string | null }> {
   const provider = session.provider as LLMProvider;
+  const clientOptions = (data.options ?? {}) as AnyRecord;
+  const command = typeof data.content === 'string' ? data.content : '';
 
   const run = chatRunRegistry.startRun({
     appSessionId: sessionId,
@@ -224,6 +241,7 @@ async function dispatchRun(
     providerSessionId: session.provider_session_id,
     connection: ws,
     userId,
+    resume: resumable ? { content: command, options: clientOptions } : undefined,
   });
 
   if (!run) {
@@ -238,9 +256,6 @@ async function dispatchRun(
     return { started: false, error: 'A run is already in progress for this session.' };
   }
 
-  const clientOptions = (data.options ?? {}) as AnyRecord;
-  const command = typeof data.content === 'string' ? data.content : '';
-
   // Record what this turn runs with so reopening the session later restores the
   // same model and reasoning effort, and so the resume path has a
   // session-scoped model answer to use.
@@ -249,6 +264,17 @@ async function dispatchRun(
   }
   if (typeof clientOptions.effort === 'string' && clientOptions.effort.trim()) {
     providerModelsService.setSessionEffort(provider, sessionId, clientOptions.effort);
+  }
+  if (session.task_id) {
+    // A session can resume with different tuning. Persist per turn so older
+    // messages never acquire the role's subsequently edited configuration.
+    tasksDb.recordEvent({ taskId: session.task_id, executionId: sessionId, type: 'execution_started', payload: {
+      provider,
+      startedAt: new Date().toISOString(),
+      model: typeof clientOptions.model === 'string' ? clientOptions.model : session.model,
+      effort: typeof clientOptions.effort === 'string' ? clientOptions.effort : session.effort,
+      fastMode: clientOptions.fastMode === true,
+    } });
   }
 
   const attachmentCandidates = [
@@ -260,6 +286,19 @@ async function dispatchRun(
   const uniqueAttachments = verifiedAttachments.filter(
     (descriptor, index, all) => all.findIndex((candidate) => candidate.path === descriptor.path) === index,
   );
+  const images = uniqueAttachments.filter(isImageAttachmentDescriptor);
+  const files = uniqueAttachments.filter((descriptor) => !isImageAttachmentDescriptor(descriptor));
+  // Path-mode providers cannot take attachment bytes. Append the stored paths
+  // to the command before dispatch so even a runtime with no attachment support
+  // passes the files to its CLI, and clear that option to avoid a duplicate
+  // reference block. Runs that can take bytes keep their descriptors.
+  const capabilities = providerCapabilitiesService.getProviderCapabilities(provider);
+  const imageDelivery = capabilities.imageDelivery;
+  const fileDelivery = capabilities.fileDelivery;
+  let runtimeCommand = imageDelivery === 'path' ? appendImagesInputTag(command, images) : command;
+  if (fileDelivery === 'path') {
+    runtimeCommand = appendFilesInputTag(runtimeCommand, files);
+  }
 
   // The provider runtimes receive the stable app session id. When their
   // CLI/SDK needs the provider-native id for resume, they resolve it from the
@@ -273,8 +312,14 @@ async function dispatchRun(
     // Attachments are re-validated server-side: only direct children of the
     // global upload store may reach provider runtimes or their file tools.
     attachments: uniqueAttachments,
-    images: uniqueAttachments.filter(isImageAttachmentDescriptor),
-    files: uniqueAttachments.filter((descriptor) => !isImageAttachmentDescriptor(descriptor)),
+    // Runtimes that take native bytes still receive the image descriptors; a
+    // path-mode provider gets them at the front of the command instead.
+    images: imageDelivery === 'path' ? [] : images,
+    files: fileDelivery === 'path' ? [] : files,
+    // The provider's default delivery modes. Runtimes may override images for
+    // one turn when their current server or model cannot accept image bytes.
+    imageDelivery,
+    fileDelivery,
     sessionId,
     openCodeServerId: session.open_code_server_id ?? undefined,
     cwd: clientOptions.cwd ?? session.project_path ?? undefined,
@@ -288,7 +333,7 @@ async function dispatchRun(
     // be taken back. Inside the try so a rewind that throws still releases the
     // run instead of leaving the session processing forever.
     await beforeRun?.(run);
-    await dependencies.runtime.run(provider, command, runtimeOptions, run.writer);
+    await dependencies.runtime.run(provider, runtimeCommand, runtimeOptions, run.writer);
   } catch (error) {
     failure = error instanceof Error ? error.message : String(error);
     console.error(`[Chat] Provider runtime "${provider}" failed`, { sessionId, error: failure });
@@ -301,6 +346,17 @@ async function dispatchRun(
     chatRunRegistry.completeRunIfCurrent(run, { exitCode: 1 });
   }
 
+  // Runtimes also report failures through normalized events without throwing.
+  // Detached callers (office planning, workers, validation) must see that outcome
+  // before attempting to parse an empty or stale assistant reply.
+  const events = [...run.events].reverse();
+  const completion = events.find((event) => event.kind === 'complete');
+  if (!failure && completion?.success === false) {
+    failure = completion.aborted
+      ? '执行已中断。'
+      : events.find((event) => event.kind === 'error' && event.content?.trim())?.content
+        ?? 'Agent 执行失败，未正常完成。';
+  }
   return { started: true, error: failure };
 }
 
@@ -374,6 +430,9 @@ async function handleChatEditSend(
     rewinds
       ? {}
       : { resumeAnchorId: resumeThroughId ?? undefined, resumeFromScratch: resumeThroughId === null },
+    // An edit rewinds before it runs, and replaying that rewind after a
+    // restart is not idempotent; leave it out of restart recovery.
+    false,
     async (run) => {
       // Emitted through the run's writer so it is sequenced and replayed like
       // any other event — a second tab watching this session has to truncate
@@ -413,6 +472,11 @@ async function handleChatEditSend(
  * Handles `chat.abort`: cancels the run for one app session and emits the
  * terminal `complete` on its behalf (runtimes skip their own complete for
  * aborted runs, and the registry drops any duplicate).
+ *
+ * The run may not be in the CloudCLI registry — another client can own it, or a
+ * restart can drop the in-memory record — so an untracked session still asks
+ * the provider to interrupt its server-side execution before reporting that
+ * nothing is active.
  */
 async function handleChatAbort(
   ws: WebSocket,
@@ -426,17 +490,30 @@ async function handleChatAbort(
   }
 
   const run = chatRunRegistry.getRun(sessionId);
-  if (!run || run.status !== 'running') {
-    sendProtocolError(ws, 'NO_ACTIVE_RUN', `Session "${sessionId}" has no active run.`, sessionId);
+  if (run && run.status === 'running') {
+    console.info('[Chat] Stop requested', { provider: run.provider, sessionId });
+    const success = await dependencies.runtime.abort(run.provider, sessionId);
+    chatRunRegistry.completeRun(sessionId, {
+      exitCode: success ? 0 : 1,
+      aborted: true,
+    });
     return;
   }
 
-  const success = await dependencies.runtime.abort(run.provider, sessionId);
+  // No CloudCLI-owned run is tracked, but the provider session can still be
+  // executing. Ask the provider to interrupt it rather than reporting nothing
+  // to stop.
+  const session = sessionsDb.getSessionById(sessionId);
+  if (session) {
+    console.info('[Chat] Stop requested for an untracked run', { provider: session.provider, sessionId });
+    const success = await dependencies.runtime.abort(session.provider as LLMProvider, sessionId);
+    if (success) {
+      chatRunRegistry.completeRun(sessionId, { exitCode: 0, aborted: true });
+      return;
+    }
+  }
 
-  chatRunRegistry.completeRun(sessionId, {
-    exitCode: success ? 0 : 1,
-    aborted: true,
-  });
+  sendProtocolError(ws, 'NO_ACTIVE_RUN', `Session "${sessionId}" has no active run.`, sessionId);
 }
 
 /**
@@ -449,6 +526,7 @@ async function handleChatAbort(
  */
 async function handleChatSubscribe(
   ws: WebSocket,
+  userId: string | number | null,
   data: AnyRecord,
   dependencies: ChatWebSocketDependencies
 ): Promise<void> {
@@ -463,6 +541,11 @@ async function handleChatSubscribe(
       ? ((target as AnyRecord).sessionId as string).trim()
       : '';
     if (!sessionId) {
+      continue;
+    }
+
+    if (!credentialProfilesService.canAccessSession(userId, sessionId)) {
+      sendProtocolError(ws, 'SESSION_ACCESS_DENIED', '无权访问此 API 配置的会话。', sessionId);
       continue;
     }
 
@@ -487,6 +570,12 @@ async function handleChatSubscribe(
     const statusText = isCloudCliProcessing ? run?.notificationDetail
       : isNativeCodexProcessing ? '外部运行中'
         : externalActivity?.statusText ?? (pendingPermissions.length > 0 ? '等待审批' : null);
+
+    // Record the watcher for every subscribed session, not only a currently
+    // running one: a scheduled or queued turn can start later with no
+    // originating socket, and it must stream to this client without waiting for
+    // a reconnect.
+    chatRunRegistry.subscribeSession(sessionId, ws);
 
     // Future live events for this run should land on the socket that asked —
     // this is what makes mid-stream page refreshes work for all providers.
@@ -522,9 +611,21 @@ async function handleChatSubscribe(
  * Handles `chat.permission-response`: forwards a tool-approval decision to the
  * pending approval resolver shared by Claude, Codex and the OpenCode bridge.
  */
-function handlePermissionResponse(data: AnyRecord, dependencies: ChatWebSocketDependencies): void {
+function handlePermissionResponse(ws: WebSocket, userId: string | number | null, data: AnyRecord, dependencies: ChatWebSocketDependencies): void {
   if (typeof data.requestId !== 'string' || data.requestId.length === 0) {
     return;
+  }
+
+  // Legacy approval frames carry only a request id. Resolve its private
+  // session before accepting a decision so a guessed id cannot cross users.
+  for (const session of sessionsDb.getAllSessions()) {
+    if (!session.open_code_server_id?.startsWith('credential:')) continue;
+    const matches = dependencies.runtime.getPendingApprovalsForSession(session.session_id).some((pending) =>
+      pending && typeof pending === 'object' && (pending as AnyRecord).requestId === data.requestId);
+    if (matches && !credentialProfilesService.canAccessSession(userId, session.session_id)) {
+      sendProtocolError(ws, 'SESSION_ACCESS_DENIED', '无权审批此 API 配置的会话。', session.session_id);
+      return;
+    }
   }
 
   dependencies.runtime.resolveToolApproval(data.requestId, {
@@ -574,6 +675,13 @@ export async function runDetachedChatTurn(
      * land mid-run, so the timer outranks whatever is running.
      */
     interruptActiveRun?: boolean;
+    /**
+     * Whether a restart may re-dispatch this turn. Worker turns set this to
+     * false: replaying them blindly could re-apply file changes the first
+     * attempt already made, so the work-item recovery marks them interrupted
+     * and leaves the retry to the user/boss.
+     */
+    resumable?: boolean;
   },
   dependencies: ChatWebSocketDependencies,
 ): Promise<{ started: boolean; error: string | null }> {
@@ -592,6 +700,10 @@ export async function runDetachedChatTurn(
     if (!input.interruptActiveRun) {
       return { started: false, error: 'A run was already in progress for this session.' };
     }
+    console.info('[Chat] Scheduled message stopping active run', {
+      provider: activeRun.provider,
+      sessionId: input.sessionId,
+    });
     // Same shape as `chat.abort`: cancel the provider run and emit the
     // terminal `complete` on its behalf, so every watching client sees the
     // interrupted run end before this turn's stream begins. The interrupted
@@ -611,6 +723,8 @@ export async function runDetachedChatTurn(
     session,
     { sessionId: input.sessionId, content: input.content, options: input.options ?? {} },
     dependencies,
+    {},
+    input.resumable ?? true,
   );
 }
 
@@ -623,6 +737,7 @@ export function handleChatConnection(
   connectedClients.add(ws);
 
   const userId = readRequestUserId(request);
+  (ws as RealtimeClientConnection).userId = userId;
 
   ws.on('message', async (rawMessage) => {
     try {
@@ -633,6 +748,11 @@ export function handleChatConnection(
 
       const data = parsed as AnyRecord;
       const messageType = typeof data.type === 'string' ? data.type : '';
+
+      if (typeof data.sessionId === 'string' && !credentialProfilesService.canAccessSession(userId, data.sessionId)) {
+        sendProtocolError(ws, 'SESSION_ACCESS_DENIED', '无权访问此 API 配置的会话。', data.sessionId);
+        return;
+      }
 
       switch (messageType) {
         case 'ping':
@@ -653,10 +773,10 @@ export function handleChatConnection(
           await handleChatAbort(ws, data, dependencies);
           return;
         case 'chat.subscribe':
-          await handleChatSubscribe(ws, data, dependencies);
+          await handleChatSubscribe(ws, userId, data, dependencies);
           return;
         case 'chat.permission-response':
-          handlePermissionResponse(data, dependencies);
+          handlePermissionResponse(ws, userId, data, dependencies);
           return;
         default:
           sendProtocolError(ws, 'UNKNOWN_MESSAGE_TYPE', `Unknown message type "${messageType}".`);
@@ -672,5 +792,6 @@ export function handleChatConnection(
   ws.on('close', () => {
     console.log('[INFO] Chat client disconnected');
     connectedClients.delete(ws);
+    chatRunRegistry.unsubscribeConnection(ws);
   });
 }

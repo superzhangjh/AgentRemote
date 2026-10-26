@@ -1,0 +1,137 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { parseAntigravityStep, readAntigravityStepIndex } from '@/modules/providers/list/antigravity/antigravity-steps.js';
+
+/** Builds a step with the metadata fields Antigravity always writes. */
+function step(index: number, type: string, payload: Record<string, unknown>, status = 'CORTEX_STEP_STATUS_DONE') {
+  return {
+    type,
+    status,
+    metadata: {
+      createdAt: '2026-01-01T00:00:00.000Z',
+      completedAt: '2026-01-01T00:00:01.000Z',
+      sourceTrajectoryStepInfo: { stepIndex: index, cascadeId: 'conv-1' },
+    },
+    ...payload,
+  };
+}
+
+test('reads user prompts and splits attachment path blocks', () => {
+  const parsed = parseAntigravityStep(step(0, 'CORTEX_STEP_TYPE_USER_INPUT', {
+    userInput: {
+      items: [{
+        text: 'Fix the bug\n\n<images_input>\n1. /tmp/shot.png (original name: shot.png)\n</images_input>',
+      }],
+    },
+  }), 0);
+
+  assert.ok(parsed);
+  assert.equal(parsed.index, 0);
+  assert.equal(parsed.userText, 'Fix the bug');
+  assert.deepEqual(parsed.userImages, [{ path: '/tmp/shot.png', name: 'shot.png' }]);
+});
+
+test('keeps assistant prose and thinking from planner rows', () => {
+  const parsed = parseAntigravityStep(step(3, 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', {
+    plannerResponse: { thinking: 'Consider the tests first.', response: 'I will update the parser.' },
+  }), 3);
+
+  assert.ok(parsed);
+  assert.equal(parsed.thinking, 'Consider the tests first.');
+  assert.equal(parsed.assistantText, 'I will update the parser.');
+});
+
+test('turns a shell step into a Bash tool call with its output', () => {
+  const parsed = parseAntigravityStep(step(4, 'CORTEX_STEP_TYPE_RUN_COMMAND', {
+    runCommand: {
+      commandLine: 'npm test',
+      cwd: '/tmp/project',
+      exitCode: 2,
+      combinedOutput: { full: 'Command exited with code 2.' },
+    },
+  }), 4);
+
+  assert.ok(parsed?.tool);
+  assert.equal(parsed.tool.name, 'Bash');
+  assert.equal(parsed.tool.terminal, true);
+  assert.equal(parsed.tool.isError, true);
+  assert.deepEqual(parsed.tool.input, { command: 'npm test', cwd: '/tmp/project' });
+  assert.match(parsed.tool.result ?? '', /code 2/);
+});
+
+test('reconstructs an edit from a unified diff', () => {
+  const parsed = parseAntigravityStep(step(5, 'CORTEX_STEP_TYPE_CODE_ACTION', {
+    codeAction: {
+      actionSpec: {
+        command: {
+          isEdit: true,
+          file: { absoluteUri: 'file:///tmp/project/src/a.ts' },
+        },
+      },
+      actionResult: {
+        edit: {
+          diff: {
+            unifiedDiff: {
+              lines: [
+                { type: 'UNIFIED_DIFF_LINE_TYPE_UNCHANGED', text: 'const a = 1;' },
+                { type: 'UNIFIED_DIFF_LINE_TYPE_REMOVED', text: 'const b = 2;' },
+                { type: 'UNIFIED_DIFF_LINE_TYPE_ADDED', text: 'const b = 3;' },
+              ],
+            },
+          },
+        },
+      },
+      diffStats: { additions: 1, deletions: 1 },
+    },
+  }), 5);
+
+  assert.ok(parsed?.tool);
+  assert.equal(parsed.tool.name, 'Edit');
+  assert.deepEqual(parsed.tool.input, {
+    file_path: '/tmp/project/src/a.ts',
+    old_string: 'const b = 2;',
+    new_string: 'const b = 3;',
+    diffStat: { additions: 1, deletions: 1 },
+  });
+  assert.equal(parsed.tool.result, '+1 -1');
+});
+
+test('only maps system messages sent on behalf of the user', () => {
+  const userMessage = parseAntigravityStep(step(6, 'CORTEX_STEP_TYPE_SYSTEM_MESSAGE', {
+    systemMessage: {
+      message: '[Message] timestamp=2026-01-01T00:00:00Z sender=system priority=MESSAGE_PRIORITY_HIGH content=Continue please',
+    },
+  }), 6);
+  assert.equal(userMessage?.userText, 'Continue please');
+
+  const taskNotice = parseAntigravityStep(step(7, 'CORTEX_STEP_TYPE_SYSTEM_MESSAGE', {
+    systemMessage: {
+      message: '[Message] timestamp=2026-01-01T00:00:00Z sender=conv/task-1 priority=MESSAGE_PRIORITY_HIGH content=Task finished',
+    },
+  }), 7);
+  assert.equal(taskNotice?.userText, undefined);
+});
+
+test('maps a generic tool call and its PascalCase arguments', () => {
+  const genericStep = step(8, 'CORTEX_STEP_TYPE_GENERIC', {
+    generic: {
+      args: { Path: '/tmp/project/a.ts' },
+      result: { result: 'file contents' },
+    },
+  });
+  Object.assign(genericStep.metadata, {
+    toolCall: { id: 'call-1', name: 'read_file', argumentsJson: '{}' },
+  });
+  const parsed = parseAntigravityStep(genericStep, 8);
+
+  assert.ok(parsed?.tool);
+  assert.equal(parsed.tool.name, 'Read');
+  assert.deepEqual(parsed.tool.input, { Path: '/tmp/project/a.ts', file_path: '/tmp/project/a.ts' });
+  assert.equal(parsed.tool.result, 'file contents');
+});
+
+test('falls back to the array position when a step has no index', () => {
+  const raw = { type: 'CORTEX_STEP_TYPE_USER_INPUT', metadata: {}, userInput: { userResponse: 'hi' } };
+  assert.equal(readAntigravityStepIndex(raw, 12), 12);
+});

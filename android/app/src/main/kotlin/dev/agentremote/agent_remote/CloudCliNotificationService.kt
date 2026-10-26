@@ -12,7 +12,6 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
-import android.os.PowerManager
 import org.json.JSONObject
 import okhttp3.Call
 import okhttp3.Callback
@@ -48,6 +47,13 @@ class CloudCliNotificationService : Service() {
 
         /** Session whose posted notifications should be cancelled. */
         const val EXTRA_SESSION_ID = "session_id"
+
+        // The persistent connection entry and the per-message entries live in
+        // separate groups so a completion never collapses into the always-on
+        // row. On its own an explicit group also keeps the foreground service
+        // notification out of the agent-message bundle.
+        private const val CONNECTION_GROUP = "dev.agentremote.connection"
+        private const val EVENT_GROUP = "dev.agentremote.events"
     }
 
     private data class NotificationChannelSpec(
@@ -57,12 +63,21 @@ class CloudCliNotificationService : Service() {
         val description: String
     )
 
-    private data class TaskProgress(val provider: String, val title: String, val detail: String, val steps: Int) {
+    private data class TaskProgress(
+        val provider: String,
+        val title: String,
+        val detail: String,
+        val steps: Int,
+        /** True while the run waits on the user (an answer or approval), not working. */
+        val waiting: Boolean
+    ) {
         val providerName: String
             get() = when (provider.lowercase()) {
                 "claude" -> "Claude"
                 "cursor" -> "Cursor"
                 "codex" -> "Codex"
+                "gemini" -> "Gemini"
+                "antigravity" -> "Antigravity"
                 "opencode" -> "OpenCode"
                 else -> provider.ifBlank { "Agent" }
             }
@@ -70,13 +85,16 @@ class CloudCliNotificationService : Service() {
 
     private val handler = Handler(Looper.getMainLooper())
     private val client = OkHttpClient.Builder()
-        .pingInterval(25, TimeUnit.SECONDS)
+        // A ping every 25s kept the radio busy around the clock. TCP-level NAT
+        // idle timers are minutes long and the server has no idle timeout, so
+        // a slower heartbeat still keeps the socket registered while cutting
+        // the number of background wakeups.
+        .pingInterval(60, TimeUnit.SECONDS)
         .connectTimeout(10, TimeUnit.SECONDS)
         .build()
     private val manager by lazy { getSystemService(NOTIFICATION_SERVICE) as NotificationManager }
     private val store by lazy { SecureStore(this) }
     private var socket: WebSocket? = null
-    private var wakeLock: PowerManager.WakeLock? = null
     private var attempts = 0
     private var connectionStatus = "正在连接 CloudCLI"
     private val runningTasks = linkedMapOf<String, TaskProgress>()
@@ -155,11 +173,12 @@ class CloudCliNotificationService : Service() {
             startForeground(1, notification)
         }
         foreground = true
-        if (wakeLock?.isHeld != true) {
-            val power = getSystemService(POWER_SERVICE) as PowerManager
-            wakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "$packageName:cloudcli")
-                .apply { setReferenceCounted(false); acquire() }
-        }
+        // No wake lock here on purpose. A foreground service plus an open
+        // WebSocket already wakes the CPU when a message arrives, so the
+        // process does not need to keep the CPU running 24/7. Holding a
+        // PARTIAL_WAKE_LOCK for the whole lifetime of the service prevented
+        // the device from ever entering suspend and was the main cause of
+        // background battery drain.
         connect()
         return START_STICKY
     }
@@ -175,19 +194,29 @@ class CloudCliNotificationService : Service() {
         val agents = runningTasks.values.map { it.providerName }.distinct()
         val title = when (runningTasks.size) {
             0 -> "CloudCLI 远程"
-            1 -> "${latest!!.providerName} 正在处理"
-            else -> "${agents.joinToString("、")} 正在处理 ${runningTasks.size} 项任务"
+            1 -> {
+                val only = latest!!
+                // A prompt parked on the user is not work in progress; name the
+                // phase so the shade says what is needed instead of "处理中".
+                if (only.waiting) "${only.providerName} ${only.detail}" else "${only.providerName} 正在处理"
+            }
+            else -> {
+                val prefix = agents.joinToString("、")
+                if (runningTasks.values.any { it.waiting }) "$prefix 等待回复 ${runningTasks.size} 项"
+                else "$prefix 正在处理 ${runningTasks.size} 项任务"
+            }
         }
         // Always name the conversation being processed, not just the phase, so
         // the shade entry answers "which task?" at a glance.
         val content = if (latest == null) message else "${latest.title} · ${latest.detail}"
         builder
-            .setSmallIcon(android.R.drawable.stat_notify_more)
+            .setSmallIcon(R.drawable.ic_stat_connection)
             .setContentTitle(title)
             .setContentText(content)
             .setContentIntent(open)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
+            .setGroup(CONNECTION_GROUP)
             .setCategory(Notification.CATEGORY_STATUS)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
         if (Build.VERSION.SDK_INT < 26) builder.setPriority(Notification.PRIORITY_LOW)
@@ -216,7 +245,8 @@ class CloudCliNotificationService : Service() {
             payload.optString("provider"),
             payload.optString("title").ifBlank { "Agent 任务" },
             payload.optString("detail").ifBlank { "正在处理任务" },
-            payload.optInt("steps").coerceAtLeast(0)
+            payload.optInt("steps").coerceAtLeast(0),
+            payload.optBoolean("waiting")
         )
     }
 
@@ -376,12 +406,13 @@ class CloudCliNotificationService : Service() {
         )
             else Notification.Builder(this)
         val notification = builder
-            .setSmallIcon(android.R.drawable.stat_notify_more)
+            .setSmallIcon(R.drawable.ic_stat_agentremote)
             .setContentTitle(payload.optString("title", "CloudCLI"))
             .setContentText(payload.optString("body", "有新的 Agent 消息"))
             .setContentIntent(open)
             .setAutoCancel(true)
             .setOnlyAlertOnce(!urgent)
+            .setGroup(EVENT_GROUP)
             .setCategory(if (urgent) Notification.CATEGORY_MESSAGE else Notification.CATEGORY_STATUS)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setPriority(if (urgent) Notification.PRIORITY_HIGH else Notification.PRIORITY_LOW)
@@ -422,7 +453,17 @@ class CloudCliNotificationService : Service() {
         handler.removeCallbacksAndMessages(null)
         socket?.close(1000, "Service stopped")
         socket = null
-        if (wakeLock?.isHeld == true) wakeLock?.release()
+        // Dropping the foreground service normally clears its notification,
+        // but some ROMs leave a "stopped" copy behind when the task is swiped
+        // away. Remove it explicitly so nothing lingers once the connection is
+        // gone. (id 1 is the persistent connection notification.)
+        if (Build.VERSION.SDK_INT >= 24) {
+            stopForeground(Service.STOP_FOREGROUND_REMOVE)
+        } else {
+            @Suppress("DEPRECATION")
+            stopForeground(true)
+        }
+        manager.cancel(1)
         client.dispatcher.executorService.shutdown()
         super.onDestroy()
     }

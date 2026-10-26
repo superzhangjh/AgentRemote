@@ -1,5 +1,5 @@
 import { memo, useState } from 'react';
-import { Check, Edit2, GitBranch, Loader2, MoreHorizontal, Trash2, X } from 'lucide-react';
+import { Check, Edit2, GitBranch, Loader2, MoreHorizontal, Shuffle, Trash2, TriangleAlert, X } from 'lucide-react';
 import type { TFunction } from 'i18next';
 
 import { Dialog, DialogContent, DialogTitle } from '@/shared/ui';
@@ -31,6 +31,8 @@ type SidebarSessionItemProps = {
   onDeleteSession: (sessionId: string, sessionTitle: string) => void;
   /** Branches this session into an independent one; absent when its provider cannot. */
   onForkSession?: (session: SessionWithProvider) => void;
+  /** Opens the picker that continues this session in a different agent. */
+  onHandoffSession?: (session: SessionWithProvider) => void;
   t: TFunction;
 };
 
@@ -62,6 +64,7 @@ function SidebarSessionItem({
   onSessionSelect,
   onDeleteSession,
   onForkSession,
+  onHandoffSession,
   t,
 }: SidebarSessionItemProps) {
   const isCompact = useCompactSidebar();
@@ -108,12 +111,16 @@ function SidebarSessionItem({
     setMobileOptionsOpen(false);
   };
 
+  // A row whose provider transcript is gone still lists, so the user can see
+  // that it finished; the marker says opening it will show nothing.
+  const transcriptMissingLabel = t('tooltips.missingTranscriptIndicator', { defaultValue: 'Conversation history is missing' });
   const rowTitle = [
     sessionView.sessionName,
     providerLabel,
     sessionView.messageCount > 0
       ? t('sessions.messageCount', { count: sessionView.messageCount, defaultValue: '{{count}} messages' })
       : '',
+    session.transcriptMissing ? transcriptMissingLabel : '',
     compactSessionAge ? t('projects.lastActiveLabel', { age: compactSessionAge, defaultValue: '{{age}} ago' }) : '',
   ].filter(Boolean).join(' · ');
 
@@ -166,6 +173,14 @@ function SidebarSessionItem({
 
         <span className="min-w-0 flex-1 truncate">{sessionView.sessionName}</span>
 
+        {session.transcriptMissing && (
+          <TriangleAlert
+            role="img"
+            aria-label={transcriptMissingLabel}
+            className="h-3.5 w-3.5 shrink-0 text-amber-500"
+          />
+        )}
+
         {isCompact ? (
           <>
             <button
@@ -207,6 +222,7 @@ function SidebarSessionItem({
           onSaveEditingSession={onSaveEditingSession}
           onDeleteSession={onDeleteSession}
           onFork={onForkSession ? () => onForkSession(session) : undefined}
+          onHandoff={onHandoffSession ? () => onHandoffSession(session) : undefined}
           t={t}
         />
       )}
@@ -225,6 +241,13 @@ function SidebarSessionItem({
               {providerLabel}
               {sessionView.messageCount > 0 ? ` · ${sessionView.messageCount}` : ''}
             </p>
+
+            {session.transcriptMissing && (
+              <p className="mb-4 flex items-center gap-1.5 rounded-md bg-amber-500/10 px-2 py-1.5 text-xs text-amber-600 dark:text-amber-400">
+                <TriangleAlert className="h-3.5 w-3.5 shrink-0" />
+                {transcriptMissingLabel}
+              </p>
+            )}
 
             {isEditing ? (
               <div className="mb-3 space-y-2">
@@ -316,6 +339,22 @@ function SidebarSessionItem({
                     <GitBranch className="h-5 w-5 flex-shrink-0" />
                     <span className="text-sm font-medium">
                       {t('sessions.forkSession', { defaultValue: 'Fork session' })}
+                    </span>
+                  </button>
+                )}
+
+                {onHandoffSession && !isProcessing && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileOptionsOpen(false);
+                      onHandoffSession(session);
+                    }}
+                    className="flex min-h-12 w-full items-center gap-3 rounded-xl border border-border bg-muted/35 px-4 py-3 text-left text-foreground transition-colors active:bg-muted"
+                  >
+                    <Shuffle className="h-5 w-5 flex-shrink-0" />
+                    <span className="text-sm font-medium">
+                      {t('sessions.continueWithAgent', { defaultValue: '用其他 agent 继续' })}
                     </span>
                   </button>
                 )}

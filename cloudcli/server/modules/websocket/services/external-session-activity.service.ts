@@ -1,3 +1,4 @@
+import { credentialProfilesDb } from '@/modules/database/index.js';
 import { connectedClients, WS_OPEN_STATE } from '@/modules/websocket/services/websocket-state.service.js';
 import type { LLMProvider } from '@/shared/types.js';
 
@@ -34,7 +35,8 @@ export function broadcastSessionActivity(
   });
 
   connectedClients.forEach((client) => {
-    if (client.readyState === WS_OPEN_STATE) {
+    if (client.readyState === WS_OPEN_STATE
+      && credentialProfilesDb.canAccessSession(client.userId ?? null, sessionId)) {
       client.send(payload);
     }
   });

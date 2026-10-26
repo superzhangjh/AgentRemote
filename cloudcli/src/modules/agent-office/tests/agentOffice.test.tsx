@@ -1,0 +1,1086 @@
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
+import { beforeEach, expect, test, vi } from 'vitest';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import type { ReactNode } from 'react';
+
+import type * as ChatModule from '@/modules/chat';
+import { AgentOfficeRoute } from '@/modules/agent-office';
+import { useAgentOffice } from '@/modules/agent-office/hooks/useAgentOffice';
+import { api } from '@/shared/api';
+import { hydrateChatDrafts, readDraftText, resetChatDrafts } from '@/shared/chatDrafts';
+import type { CredentialProfile, TaskHistoryMessage, TaskRoleTemplate, TaskView, WorkItemView } from '@/shared/types';
+
+vi.mock('@/modules/chat', async (importOriginal) => ({ ...await importOriginal<typeof ChatModule>(), Markdown: ({ children }: { children: ReactNode }) => <div>{children}</div> }));
+vi.mock('@/modules/settings', () => ({ Settings: () => <div>服务设置</div> }));
+// The office listens for live token usage on the shared chat socket.
+const wsState = vi.hoisted(() => ({ listeners: new Set<(event: { kind?: string; sessionId?: string }) => void>() }));
+vi.mock('@/shared/context/WebSocketContext', () => ({
+  useWebSocket: () => ({
+    subscribe: (listener: (event: { kind?: string; sessionId?: string }) => void) => {
+      wsState.listeners.add(listener);
+      return () => { wsState.listeners.delete(listener); };
+    },
+    sendMessage: () => {}, isConnected: true, reconnect: () => {}, ws: null,
+  }),
+}));
+
+const projects = [{ projectId: 'project-a', displayName: '应用', fullPath: '/repo/a' }, { projectId: 'project-b', displayName: '应用', fullPath: '/repo/b' }, { projectId: 'project-c', displayName: '新应用', fullPath: '/repo/c' }];
+const bossRole: TaskRoleTemplate = { roleId: 'role-boss', projectId: null, presetId: 'boss', animalId: 'lion', name: 'Boss', responsibility: '负责分工与整合', kind: 'boss', provider: 'codex', model: 'real-codex-model', effort: 'high', fastMode: true, openCodeServerId: null, createdAt: '2026-10-10T00:00:00Z', updatedAt: '2026-10-10T00:00:00Z' };
+const worker: WorkItemView = { workItemId: 'work-a', taskId: 'task-a', title: '后端工程师', goal: '实现接口', acceptance: '接口测试通过', scope: 'server/**', dependencies: [], resultFormat: null, canModifyRepo: true, status: 'running', assigneeSessionId: 'worker-a', provider: 'codex', model: 'real-codex-model', worktreePath: '/repo/a-worker', branch: 'codex/worker-a', delivery: null, runAttempts: 1, isRunning: true, createdAt: '2026-10-10T00:00:00Z', updatedAt: '2026-10-10T00:00:00Z' };
+const task: TaskView = { taskId: 'task-a', title: '登录模块', goal: '实现登录', projectId: 'project-a', projectName: '应用', projectPath: '/repo/a', provider: 'codex', status: 'active', bossStatus: 'idle', primarySessionId: 'boss-a', createdAt: '2026-10-10T00:00:00Z', updatedAt: '2026-10-10T00:00:00Z', executions: [{ sessionId: 'boss-old', provider: 'opencode', title: 'Boss', model: null, effort: null, role: 'main', isPrimary: false, createdAt: null, updatedAt: null }, { sessionId: 'boss-a', provider: 'codex', title: 'Boss', model: 'real-codex-model', effort: null, role: 'main', isPrimary: true, createdAt: null, updatedAt: null }, { sessionId: 'worker-a', provider: 'codex', title: '员工', model: 'real-codex-model', effort: null, role: 'worker', isPrimary: false, createdAt: null, updatedAt: null }], timeline: [], workItems: [worker], cost: { taskId: 'task-a', tokensUsed: 42, anyUsageUnknown: false }, latestHandoff: null };
+const secondTask: TaskView = { ...task, taskId: 'task-b', title: '支付模块', projectId: 'project-b', projectPath: '/repo/b', primarySessionId: 'boss-b', executions: [{ ...task.executions[1], sessionId: 'boss-b' }], workItems: [] };
+const history: TaskHistoryMessage[] = [{ id: 'old-message', sessionId: 'boss-old', executionId: 'boss-old', provider: 'opencode', roleInTask: 'main', kind: 'text', role: 'assistant', content: '旧 Agent 已完成接口说明', timestamp: '2026-10-10T00:00:00Z' }, { id: 'new-message', sessionId: 'boss-a', executionId: 'boss-a', provider: 'codex', roleInTask: 'main', kind: 'text', role: 'assistant', content: '新 Agent 继续同一任务', timestamp: '2026-10-10T00:01:00Z' }];
+const ok = (data: unknown) => Promise.resolve(new Response(JSON.stringify({ success: true, data }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+
+beforeEach(() => {
+  resetChatDrafts();
+  localStorage.clear();
+  vi.spyOn(api.user, 'saveDraft').mockResolvedValue(new Response('{}'));
+  vi.spyOn(api.user, 'deleteDraft').mockResolvedValue(new Response('{}'));
+  vi.spyOn(api, 'projects').mockImplementation(() => Promise.resolve(new Response(JSON.stringify(projects))));
+  vi.spyOn(api.tasks, 'list').mockImplementation(() => ok([task, secondTask]));
+  vi.spyOn(api.tasks, 'detail').mockImplementation((taskId) => ok(taskId === 'task-b' ? secondTask : task));
+  vi.spyOn(api.tasks, 'history').mockImplementation((taskId) => ok({ messages: taskId === 'task-b' ? [{ ...history[1], id: 'payment-message', sessionId: 'boss-b', executionId: 'boss-b', content: '支付项目独立的对话记录' }] : history, errors: [] }));
+  vi.spyOn(api.tasks, 'approvals').mockImplementation(() => ok({ approvals: [], externalExecutions: [] }));
+  vi.spyOn(api.tasks, 'previewSwitch').mockImplementation(() => ok({ summary: '真实交接内容', revision: 7, sourceSessionId: 'boss-a', targetProvider: 'opencode', workItemId: null, requiresStop: false }));
+  vi.spyOn(api.tasks, 'roles').mockImplementation(() => ok([bossRole]));
+  vi.spyOn(api.tasks, 'defaultAgent').mockImplementation(() => ok({ provider: 'codex', model: 'real-codex-model', effort: null, fastMode: false, openCodeServerId: null }));
+  vi.spyOn(api.tasks, 'rolePresets').mockImplementation(() => ok({ roles: [{ id: 'boss', name: 'Boss', responsibility: '负责分工与整合', kind: 'boss', animalId: 'lion' }], animals: [{ id: 'lion', name: '狮子' }] }));
+  vi.spyOn(api.tasks, 'workItem').mockImplementation(() => ok({ workItem: worker, runs: [] }));
+  vi.spyOn(api.tasks, 'workItemChanges').mockImplementation(() => ok({ files: [], diff: '' }));
+  vi.spyOn(api.providers, 'models').mockImplementation((provider) => ok({ models: { DEFAULT: `real-${provider}-model`, OPTIONS: [{ value: `real-${provider}-model`, label: `服务提供的 ${provider} 模型` }] } }));
+  vi.spyOn(api.providers, 'openCodeServers').mockImplementation(() => ok([{ id: 'server-a', name: '真实实例 A' }]));
+  vi.spyOn(api.providers, 'credentialProfiles').mockImplementation(() => ok([]));
+  vi.spyOn(api.providers, 'accountQuota').mockImplementation(() => ok({ codex: { available: false, limits: [] }, opencode: { goAccounts: [] } }));
+  vi.spyOn(api.tasks, 'cost').mockImplementation(() => ok({ taskId: 'task-a', tokensUsed: 42, anyUsageUnknown: false }));
+});
+
+function CurrentPath() { const location = useLocation(); return <><output data-testid="path">{location.pathname}</output><output data-testid="query">{location.search}</output></>; }
+function open(path = '/office/task-a') {
+  return render(<MemoryRouter initialEntries={[path]}><CurrentPath /><Routes><Route path="/office" element={<AgentOfficeRoute />} /><Route path="/office/:taskId" element={<AgentOfficeRoute />} /></Routes></MemoryRouter>);
+}
+
+function openMore() { fireEvent.click(screen.getByLabelText('更多操作')); }
+
+async function longPressReply(content: HTMLElement) {
+  fireEvent.pointerDown(content.closest('.office-chat-bubble')!, { button: 0 });
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 550)); });
+  fireEvent.pointerUp(content.closest('.office-chat-bubble')!);
+}
+
+test('the chat list keeps tasks from different projects separate and workers stay inside their task', async () => {
+  open('/office');
+  await screen.findByRole('heading', { name: '协作办公室' });
+  expect(screen.queryByRole('button', { name: '进入项目：应用，/repo/a' })).toBeNull();
+  openMore();
+  expect(screen.getByRole('link', { name: '旧 Agent 对话' }).getAttribute('href')).toBe('/');
+  const rows = screen.getAllByRole('link', { name: /打开任务对话：/ });
+  expect(rows.map((row) => row.getAttribute('href'))).toEqual(['/office/task-a', '/office/task-b']);
+  fireEvent.click(rows[0]);
+  await screen.findByRole('heading', { name: '登录模块' });
+  expect(screen.getByTestId('path').textContent).toBe('/office/task-a');
+  expect(await screen.findByText('新 Agent 继续同一任务')).toBeTruthy();
+  expect(screen.queryByText('支付项目独立的对话记录')).toBeNull();
+  fireEvent.click(screen.getByRole('link', { name: '返回对话列表' }));
+  await screen.findByRole('heading', { name: '协作办公室' });
+  expect(screen.getAllByRole('link', { name: /打开任务对话：登录模块/ })).toHaveLength(1);
+  fireEvent.click(screen.getByRole('link', { name: /打开任务对话：支付模块/ }));
+  await screen.findByRole('heading', { name: '支付模块' });
+  expect(await screen.findByText('支付项目独立的对话记录')).toBeTruthy();
+  expect(screen.queryByText('旧 Agent 已完成接口说明')).toBeNull();
+});
+
+test('the chat list creates a task through the new-task form for automatic role allocation', async () => {
+  const createdTask: TaskView = { ...task, taskId: 'created-task', projectId: 'project-c', projectName: '新应用', projectPath: '/repo/c', workItems: [], selectedRoles: [bossRole] };
+  const create = vi.spyOn(api.tasks, 'createAuto').mockImplementation(() => ok(createdTask));
+  vi.mocked(api.tasks.detail).mockImplementation((taskId) => ok(taskId === 'created-task' ? createdTask : task));
+  open('/office?project=project-c');
+  openMore();
+  fireEvent.click(within(screen.getByLabelText('更多操作').closest('details')!).getByRole('button', { name: '新建任务' }));
+  const dialog = await screen.findByRole('dialog');
+  fireEvent.change(within(dialog).getByLabelText('具体目标'), { target: { value: '完成支付接口并验证' } });
+  await waitFor(() => expect((within(dialog).getByRole('button', { name: '自动分配并开始' }) as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(within(dialog).getByRole('button', { name: '自动分配并开始' }));
+  await waitFor(() => expect(create).toHaveBeenCalledWith({ projectId: 'project-c', goal: '完成支付接口并验证' }));
+  await waitFor(() => expect(screen.getByTestId('path').textContent).toBe('/office/created-task'));
+});
+
+test('a project search with no matches keeps the chat list and never opens a conversation', async () => {
+  open('/office?project=project-a');
+  await screen.findByRole('link', { name: /打开任务对话：登录模块/ });
+  const search = screen.getByLabelText('搜索任务对话');
+  fireEvent.change(search, { target: { value: '不存在的任务' } });
+  expect(screen.getByRole('heading', { name: '没有匹配的任务' })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: '发送' })).toBeNull();
+  fireEvent.change(search, { target: { value: '' } });
+  expect(screen.getByRole('link', { name: /打开任务对话：登录模块/ })).toBeTruthy();
+  expect(screen.queryByRole('heading', { name: '没有匹配的任务' })).toBeNull();
+});
+
+test('creating a project filters the chat list and leaves task creation to the new-task form', async () => {
+  const newProject = { projectId: 'project-new', displayName: '移动测试', fullPath: '/repo/mobile-test' };
+  const createProject = vi.spyOn(api, 'createProject').mockImplementation(() => {
+    vi.mocked(api.projects).mockImplementation(() => Promise.resolve(new Response(JSON.stringify([...projects, newProject]))));
+    return Promise.resolve(new Response(JSON.stringify({ success: true, project: newProject }), { status: 200 }));
+  });
+  const createTask = vi.spyOn(api.tasks, 'createAuto').mockImplementation(() => ok(task));
+  open('/office');
+  openMore();
+  fireEvent.click(within(screen.getByLabelText('更多操作').closest('details')!).getByRole('button', { name: '新建项目' }));
+  const dialog = await screen.findByRole('dialog');
+  fireEvent.change(within(dialog).getByLabelText('Mac 上的项目目录'), { target: { value: ' /repo/mobile-test ' } });
+  fireEvent.change(within(dialog).getByLabelText('项目名称'), { target: { value: ' 移动测试 ' } });
+  fireEvent.click(within(dialog).getByRole('button', { name: /opencode/i }));
+  fireEvent.click(within(dialog).getByRole('button', { name: '创建并进入对话' }));
+  await waitFor(() => expect(createProject).toHaveBeenCalledWith({ path: '/repo/mobile-test', customName: '移动测试', provider: 'opencode' }));
+  await screen.findByText('暂无任务对话');
+  expect(screen.getByTestId('path').textContent).toBe('/office');
+  expect(screen.getByTestId('query').textContent).toBe('?project=project-new');
+  expect(createTask).not.toHaveBeenCalled();
+  expect(screen.queryByText('旧 Agent 已完成接口说明')).toBeNull();
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(screen.getAllByRole('button', { name: '新建任务' }).length).toBeGreaterThan(0);
+});
+
+test('failed project creation shows a web error and retains the project draft', async () => {
+  vi.spyOn(api, 'createProject').mockImplementation(() => Promise.resolve(new Response(JSON.stringify({ success: false, error: { message: '项目目录不可访问' } }), { status: 400 })));
+  open('/office');
+  fireEvent.click(await screen.findByRole('button', { name: '新建项目' }));
+  const dialog = await screen.findByRole('dialog');
+  fireEvent.change(within(dialog).getByLabelText('Mac 上的项目目录'), { target: { value: '/repo/missing' } });
+  fireEvent.change(within(dialog).getByLabelText('项目名称'), { target: { value: '待修复项目' } });
+  fireEvent.click(within(dialog).getByRole('button', { name: '创建并进入对话' }));
+  expect(await within(dialog).findByRole('alert')).toHaveProperty('textContent', '项目目录不可访问');
+  expect((within(dialog).getByLabelText('Mac 上的项目目录') as HTMLInputElement).value).toBe('/repo/missing');
+  expect((within(dialog).getByLabelText('项目名称') as HTMLInputElement).value).toBe('待修复项目');
+  expect(screen.getByTestId('query').textContent).toBe('');
+});
+
+test('role details replace Agent switching while unified history keeps the original provider', async () => {
+  open('/office/task-a?view=conversation');
+  await screen.findByText('旧 Agent 已完成接口说明');
+  expect(within(screen.getByText('旧 Agent 已完成接口说明').closest('article')!).getByText('OpenCode')).toBeTruthy();
+  expect(screen.getByText('新 Agent 继续同一任务')).toBeTruthy();
+  openMore();
+  expect(screen.queryByRole('button', { name: '切换 Boss' })).toBeNull();
+  expect(screen.queryByRole('button', { name: '切换 Agent' })).toBeNull();
+  expect(screen.queryByRole('button', { name: '重新分配：后端工程师' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '查看角色：后端工程师' }));
+  expect(await screen.findByRole('dialog', { name: /角色工作台/ })).toBeTruthy();
+  expect(screen.getByTestId('path').textContent).toBe('/office/task-a');
+});
+
+test('editing an unassigned work item keeps acceptance, file scope, read-only and provider', async () => {
+  const pending = { ...worker, status: 'pending' as const, isRunning: false, assigneeSessionId: null, runAttempts: 0 };
+  vi.mocked(api.tasks.detail).mockImplementation(() => ok({ ...task, workItems: [pending] }));
+  const updateItem = vi.spyOn(api.tasks, 'updateWorkItem').mockImplementation(() => ok({}));
+  open();
+  fireEvent.click(await screen.findByRole('button', { name: '查看角色：后端工程师' }));
+  fireEvent.click(await screen.findByRole('button', { name: '高级' }));
+  fireEvent.click(await screen.findByRole('button', { name: '编辑职责与依赖' }));
+  fireEvent.change(await screen.findByLabelText('具体目标'), { target: { value: '检查接口' } });
+  fireEvent.change(screen.getByLabelText('验收条件'), { target: { value: '给出测试结果' } });
+  fireEvent.change(screen.getByLabelText('文件 / 模块责任范围'), { target: { value: 'tests/**' } });
+  fireEvent.click(screen.getByLabelText('仅阅读与检查，不修改仓库'));
+  await waitFor(() => expect(screen.getByLabelText('模型').textContent).toContain('服务提供的 codex 模型'));
+  fireEvent.click(screen.getByRole('button', { name: '保存工作单' }));
+  await waitFor(() => expect(updateItem).toHaveBeenCalledWith('work-a', expect.objectContaining({ goal: '检查接口', acceptance: '给出测试结果', scope: 'tests/**', dependencies: [], canModifyRepo: false, provider: 'codex', model: 'real-codex-model' })));
+});
+
+test('stopping one worker addresses only that worker without manual dispatch', async () => {
+  const pending = { ...worker, workItemId: 'work-b', title: '前端工程师', status: 'pending' as const, isRunning: false, assigneeSessionId: null };
+  vi.mocked(api.tasks.detail).mockImplementation(() => ok({ ...task, workItems: [worker, pending] }));
+  const dispatch = vi.spyOn(api.tasks, 'dispatchTask').mockImplementation(() => ok({ started: ['work-b'] }));
+  const stopWorker = vi.spyOn(api.tasks, 'stopWorkItem').mockImplementation(() => ok({}));
+  const stopTeam = vi.spyOn(api.tasks, 'stop').mockImplementation(() => ok({}));
+  open();
+  fireEvent.click(await screen.findByRole('button', { name: '查看角色：后端工程师' }));
+  fireEvent.click(await screen.findByRole('button', { name: '停止员工' }));
+  await waitFor(() => expect(stopWorker).toHaveBeenCalledWith('work-a'));
+  expect(stopTeam).not.toHaveBeenCalled();
+  expect(dispatch).not.toHaveBeenCalled();
+});
+
+test('inline question drafts survive role detail visits and target their originating run', async () => {
+  const approval = { requestId: 'request-a', executionId: 'worker-a', workItemId: 'work-a', provider: 'codex', toolName: 'AskUserQuestion', input: { questions: [{ question: '使用哪种数据库？', options: [{ label: 'SQLite' }] }] }, receivedAt: '2026-10-10T00:00:00Z', runId: 'run-a' };
+  vi.mocked(api.tasks.approvals).mockImplementation(() => ok({ approvals: [approval], externalExecutions: [] }));
+  const approve = vi.spyOn(api.tasks, 'resolveApproval').mockImplementation(() => ok({ sent: true }));
+  open();
+  await screen.findByRole('button', { name: '发送回答' });
+  fireEvent.change(screen.getByLabelText('使用哪种数据库？'), { target: { value: 'SQLite' } });
+  fireEvent.click(screen.getByRole('button', { name: '查看角色：后端工程师' }));
+  expect(within(screen.getByRole('dialog')).queryByRole('button', { name: '发送回答' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '在对话中处理审批 · 1' }));
+  expect((screen.getByLabelText('使用哪种数据库？') as HTMLInputElement).value).toBe('SQLite');
+  fireEvent.click(screen.getByRole('button', { name: '发送回答' }));
+  await waitFor(() => expect(approve).toHaveBeenCalledWith('task-a', 'request-a', expect.objectContaining({ executionId: 'worker-a', runId: 'run-a', allow: true, updatedInput: expect.objectContaining({ answers: { '使用哪种数据库？': 'SQLite' } }) })));
+});
+
+test('a failed refresh keeps loaded history and disables new actions until recovery', async () => {
+  const { result } = renderHook(() => useAgentOffice('task-a', false));
+  await waitFor(() => expect(result.current.history.messages).toHaveLength(2));
+  vi.mocked(api.tasks.detail).mockRejectedValueOnce(new Error('服务离线'));
+  await result.current.refresh();
+  await waitFor(() => expect(result.current.connectionError).toBe('服务离线'));
+  expect(result.current.history.messages).toHaveLength(2);
+  const request = vi.fn(() => ok({}));
+  expect(await result.current.act(request)).toBe(false);
+  expect(request).not.toHaveBeenCalled();
+  await result.current.refresh();
+  await waitFor(() => expect(result.current.connectionError).toBeNull());
+});
+
+test('partial provider history failure preserves prior messages without duplicating another execution', async () => {
+  const { result } = renderHook(() => useAgentOffice('task-a', false));
+  await waitFor(() => expect(result.current.history.messages).toHaveLength(2));
+  vi.mocked(api.tasks.history).mockImplementation(() => ok({ messages: [history[1]], errors: [{ executionId: 'boss-old', message: '无法读取旧服务' }] }));
+  await result.current.refresh();
+  await waitFor(() => expect(result.current.history.errors).toHaveLength(1));
+  expect(result.current.history.messages.map((row) => row.id)).toEqual(['old-message', 'new-message']);
+});
+
+test('failed message send retains the users draft and reports the actual error', async () => {
+  vi.spyOn(api.tasks, 'message').mockImplementation(() => Promise.resolve(new Response(JSON.stringify({ success: false, error: { code: 'TASK_BUSY', message: 'Boss 正在执行，请稍后发送' } }), { status: 409 })));
+  open();
+  const input = await screen.findByLabelText('消息内容');
+  fireEvent.change(input, { target: { value: '补充目标不能丢失' } });
+  fireEvent.click(screen.getByRole('button', { name: '排队发送' }));
+  await screen.findByText('Boss 正在执行，请稍后发送');
+  expect((input as HTMLTextAreaElement).value).toBe('补充目标不能丢失');
+});
+
+test('employee composer feedback uses tracked rework rather than starting an untracked worker turn', async () => {
+  const delivered = { ...worker, status: 'delivered' as const, isRunning: false };
+  vi.mocked(api.tasks.detail).mockImplementation(() => ok({ ...task, workItems: [delivered] }));
+  const rework = vi.spyOn(api.tasks, 'reworkWorkItem').mockImplementation(() => ok({}));
+  const bossMessage = vi.spyOn(api.tasks, 'message').mockImplementation(() => ok({}));
+  open();
+  const input = await screen.findByLabelText('消息内容');
+  fireEvent.change(input, { target: { value: '@' } });
+  const option = await screen.findByRole('button', { name: '后端工程师' });
+  fireEvent.mouseDown(option);
+  expect((input as HTMLTextAreaElement).value).toBe('@后端工程师 ');
+  fireEvent.change(input, { target: { value: '@后端工程师 补充接口超时处理与测试' } });
+  fireEvent.click(screen.getByRole('button', { name: '返工' }));
+  await waitFor(() => expect(rework).toHaveBeenCalledWith('work-a', { feedback: '@后端工程师 补充接口超时处理与测试' }));
+  expect(bossMessage).not.toHaveBeenCalled();
+});
+
+test('one @ message reaches every mentioned agent at once', async () => {
+  const delivered = { ...worker, status: 'delivered' as const, isRunning: false };
+  const second = { ...worker, workItemId: 'work-b', title: '前端工程师', assigneeSessionId: 'worker-b', status: 'delivered' as const, isRunning: false };
+  vi.mocked(api.tasks.detail).mockImplementation(() => ok({ ...task, workItems: [delivered, second] }));
+  const rework = vi.spyOn(api.tasks, 'reworkWorkItem').mockImplementation(() => ok({}));
+  const bossMessage = vi.spyOn(api.tasks, 'message').mockImplementation(() => ok({}));
+  open();
+  const input = await screen.findByLabelText('消息内容');
+  fireEvent.change(input, { target: { value: '@Boss @后端工程师 请同步接口改动' } });
+  fireEvent.click(screen.getByRole('button', { name: '发送' }));
+  await waitFor(() => expect(bossMessage).toHaveBeenCalledWith('task-a', { content: '@Boss @后端工程师 请同步接口改动', autoAssignRoles: true }));
+  await waitFor(() => expect(rework).toHaveBeenCalledWith('work-a', { feedback: '@Boss @后端工程师 请同步接口改动' }));
+  expect(rework).toHaveBeenCalledTimes(1);
+});
+
+test('project filters keep stable distinct conversation themes', async () => {
+  const first = open('/office?project=project-a');
+  await screen.findByRole('link', { name: /打开任务对话：登录模块/ });
+  const firstTheme = [...(first.container.querySelector('.office-app')!.classList)].find((name) => name.startsWith('office-theme-'));
+  expect(firstTheme).toBeTruthy();
+  fireEvent.click(screen.getByRole('link', { name: /打开任务对话：登录模块/ }));
+  await screen.findByRole('heading', { name: '登录模块' });
+  expect(document.querySelector('.office-app')?.classList.contains(firstTheme!)).toBe(true);
+  first.unmount();
+  const second = open('/office?project=project-b');
+  await screen.findByRole('link', { name: /打开任务对话：支付模块/ });
+  const secondTheme = [...(second.container.querySelector('.office-app')!.classList)].find((name) => name.startsWith('office-theme-'));
+  expect(secondTheme).toBeTruthy();
+  expect(secondTheme).not.toBe(firstTheme);
+  second.unmount();
+});
+
+test('solo task shows its role and omits team dispatch controls', async () => {
+  vi.mocked(api.tasks.detail).mockImplementation(() => ok({ ...task, selectedRoles: [{ ...bossRole, projectId: 'project-a', kind: 'solo', name: '牛马' }], workItems: [] }));
+  open('/office/task-a');
+  const input = await screen.findByLabelText('消息内容');
+  openMore();
+  expect(screen.queryByRole('button', { name: '切换 Agent' })).toBeNull();
+  expect(screen.getByRole('button', { name: '查看角色：牛马' })).toBeTruthy();
+  fireEvent.change(input, { target: { value: '@' } });
+  expect(await screen.findByRole('button', { name: '牛马' })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: '让 Boss 分工' })).toBeNull();
+  expect(screen.queryByRole('button', { name: '＋ 分配工作' })).toBeNull();
+  expect(screen.queryByRole('button', { name: '继续未完成工作' })).toBeNull();
+});
+
+test('new task dialog follows the mobile visible viewport while its draft stays editable', async () => {
+  const originalViewport = Object.getOwnPropertyDescriptor(window, 'visualViewport');
+  const viewport = Object.assign(new EventTarget(), { height: 590, offsetTop: 0 });
+  Object.defineProperty(window, 'visualViewport', { configurable: true, value: viewport });
+  const rendered = open('/office?project=project-b');
+  try {
+    await screen.findByRole('link', { name: /支付模块/ });
+    openMore();
+    fireEvent.click(within(screen.getByLabelText('更多操作').closest('details')!).getByRole('button', { name: '新建任务' }));
+    const goal = await screen.findByLabelText('具体目标');
+    fireEvent.change(goal, { target: { value: '键盘打开后继续填写' } });
+    fireEvent.focus(goal);
+    viewport.height = 310;
+    viewport.offsetTop = 22;
+    viewport.dispatchEvent(new Event('resize'));
+    expect(document.documentElement.style.getPropertyValue('--office-visual-height')).toBe('310px');
+    expect(document.documentElement.style.getPropertyValue('--office-visual-top')).toBe('22px');
+    expect((goal as HTMLTextAreaElement).value).toBe('键盘打开后继续填写');
+    expect(screen.getByRole('button', { name: '自动分配并开始' })).toBeTruthy();
+  } finally {
+    rendered.unmount();
+    if (originalViewport) Object.defineProperty(window, 'visualViewport', originalViewport);
+    else Reflect.deleteProperty(window, 'visualViewport');
+  }
+});
+
+test('automatic allocation reports planning and offers task-local recovery on failure', async () => {
+  vi.mocked(api.tasks.detail).mockImplementation(() => ok({ ...task, isRunning: false, bossStatus: 'idle', workItems: [], autoConfiguration: { status: 'failed', mode: null, error: '自动分析失败，请重试' } }));
+  const retry = vi.spyOn(api.tasks, 'retryAuto').mockImplementation(() => ok({ ...task, autoConfiguration: { status: 'planning', mode: null, error: null } }));
+  const dispatch = vi.spyOn(api.tasks, 'dispatchTask').mockImplementation(() => ok({}));
+  open('/office/task-a');
+  await screen.findByText(/上次自动分工失败（当前没有任务执行）：自动分析失败，请重试/);
+  // The conversation no longer shows recovery controls and the UI never retries or dispatches by itself.
+  expect(screen.queryByRole('button', { name: '继续自动安排' })).toBeNull();
+  expect(screen.queryByRole('button', { name: '配置所需角色' })).toBeNull();
+  expect(retry).not.toHaveBeenCalled();
+  expect(dispatch).not.toHaveBeenCalled();
+  expect(screen.getByRole('button', { name: '重发' })).toBeTruthy();
+});
+
+test('idle tasks identify a stored planner busy error as a previous failed attempt', async () => {
+  vi.mocked(api.tasks.detail).mockImplementation(() => ok({ ...task, isRunning: false, bossStatus: 'idle', workItems: [], autoConfiguration: { status: 'failed', mode: null, error: '项目已有agent正在执行，请等待或停止后重试' } }));
+  open('/office/task-a');
+  await screen.findByText(/上次自动分工失败（当前没有任务执行）：项目已有agent正在执行，请等待或停止后重试/);
+  expect(screen.queryByRole('button', { name: '继续自动安排' })).toBeNull();
+});
+
+test('pending approvals are answered directly in the conversation', async () => {
+  vi.mocked(api.tasks.approvals).mockImplementation(() => ok({ approvals: [{ requestId: 'fixed-approval', executionId: 'worker-a', workItemId: 'work-a', provider: 'codex', toolName: 'shell', input: { command: 'npm test' }, receivedAt: '2026-10-10T00:00:00Z', runId: 'run-a' }], externalExecutions: [] }));
+  open('/office/task-a?view=conversation');
+  const pending = await screen.findByRole('article', { name: '对话审批' });
+  expect(pending.closest('.office-chat-room')).not.toBeNull();
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(screen.getByRole('button', { name: '批准' })).toBeTruthy();
+});
+
+test('the new-task form reports failure and preserves its goal for retry', async () => {
+  vi.mocked(api.tasks.roles).mockImplementation(() => ok([]));
+  const create = vi.spyOn(api.tasks, 'createAuto').mockImplementation(() => Promise.resolve(new Response(JSON.stringify({ success: false, error: { message: '默认 Agent 暂时不可用' } }), { status: 409 })));
+  open('/office?project=project-c');
+  openMore();
+  fireEvent.click(within(screen.getByLabelText('更多操作').closest('details')!).getByRole('button', { name: '新建任务' }));
+  const goal = await screen.findByLabelText('具体目标');
+  fireEvent.change(goal, { target: { value: '实现列表并验证' } });
+  await waitFor(() => expect((screen.getByRole('button', { name: '自动分配并开始' }) as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(screen.getByRole('button', { name: '自动分配并开始' }));
+  await screen.findByText('默认 Agent 暂时不可用');
+  expect(create).toHaveBeenCalledWith({ projectId: 'project-c', goal: '实现列表并验证' });
+  expect((screen.getByLabelText('具体目标') as HTMLTextAreaElement).value).toBe('实现列表并验证');
+});
+
+test('room bubbles preserve historical role avatars and memos while user messages stay on the user side', async () => {
+  vi.mocked(api.tasks.detail).mockImplementation(() => ok({ ...task, selectedRoles: [{ ...bossRole, note: '当前协调备注' }] }));
+  vi.mocked(api.tasks.history).mockImplementation(() => ok({ messages: [
+    { ...history[0], authorName: '历史工程师', authorRoleId: 'old-role', authorAnimalId: 'fox', authorNote: '只负责接口', content: '接口已交付' },
+    { ...history[1], id: 'user-message', role: 'user', content: '请继续验证' },
+  ], errors: [] }));
+  open('/office/task-a?view=conversation');
+  const original = (await screen.findByText('接口已交付')).closest('article')!;
+  expect(original.className).toBe('office-chat-row ');
+  expect(within(original).getByText('只负责接口')).toBeTruthy();
+  expect(within(original).queryByText('历史工程师')).toBeNull();
+  expect(within(original).queryByText('当前协调备注')).toBeNull();
+  expect(original.querySelector('.office-animal-avatar')).not.toBeNull();
+  const user = screen.getByText('请继续验证').closest('article')!;
+  expect(user.className).toBe('office-chat-row user');
+  expect(within(user).getByText('我')).toBeTruthy();
+  expect(user.querySelector('.office-agent-icon')).toBeNull();
+  expect(user.querySelector('.office-role-note')).toBeNull();
+});
+
+test('conversation author rows omit the memo entirely when no note exists', async () => {
+  open('/office/task-a?view=conversation');
+  const bubble = await screen.findByText('旧 Agent 已完成接口说明');
+  expect(screen.queryByText('暂无备注')).toBeNull();
+  const article = bubble.closest('article')!;
+  expect(article.querySelector('.office-chat-author .office-role-note')).toBeNull();
+});
+
+test('actual API brands stay consistent in role strips, event cards and original history', async () => {
+  const profile: CredentialProfile = { credentialId: 'glm-route', name: 'GLM 测试', kind: 'glm', plan: null, baseUrl: 'https://example.test', models: ['glm-5'], defaultModel: 'glm-5', maskedKey: '***', configured: true, createdAt: '', updatedAt: '', verification: { status: 'unknown', message: null, checkedAt: null } };
+  const lead = { ...bossRole, provider: 'opencode' as const, credentialId: 'glm-route' };
+  const engineer = { ...lead, roleId: 'role-engineer', name: '工程师', kind: 'worker' as const, animalId: 'fox', note: '接口检查' };
+  const assigned = { ...worker, roleId: engineer.roleId, title: engineer.name, provider: 'opencode' as const, credentialId: 'glm-route' };
+  const brandedTask: TaskView = { ...task, provider: 'opencode', bossStatus: 'running', selectedRoles: [lead, engineer], workItems: [assigned], timeline: [{ eventId: 3, type: 'work_item_started', executionId: 'worker-a', workItemId: 'work-a', createdAt: '2026-10-10T00:01:30Z', payload: {} }], executions: [{ ...task.executions[1], provider: 'opencode', credentialId: 'glm-route' }, { ...task.executions[2], provider: 'opencode', credentialId: 'glm-route' }] };
+  vi.mocked(api.tasks.detail).mockImplementation(() => ok(brandedTask));
+  vi.mocked(api.providers.credentialProfiles).mockImplementation(() => ok([profile]));
+  vi.spyOn(api.providers, 'credentialProfileQuota').mockImplementation(() => ok({ status: 'unavailable', windows: [] }));
+  vi.mocked(api.tasks.history).mockImplementation(() => ok({ messages: [{ ...history[0], credentialKind: 'deepseek', authorName: '旧负责人' }], errors: [] }));
+  open('/office/task-a?view=conversation');
+  const role = await screen.findByRole('button', { name: '查看角色：接口检查' });
+  await waitFor(() => expect(role.querySelector('.office-agent-icon')?.getAttribute('data-agent')).toBe('glm'));
+  expect(role.querySelector('.office-avatar-agent .office-agent-icon')?.getAttribute('data-agent')).toBe('glm');
+  expect(role.querySelector('strong .office-agent-icon')).toBeNull();
+  expect(role.closest('.office-team-row')!.querySelector('.office-agent-icon')?.getAttribute('data-agent')).toBe('glm');
+  expect(role.closest('.office-team-row')!.querySelector('.office-avatar-agent .office-agent-icon')?.getAttribute('data-agent')).toBe('glm');
+  expect(role.closest('.office-team-row')!.querySelector('.office-chat-author .office-agent-icon')).toBeNull();
+  const historical = screen.getByText('旧 Agent 已完成接口说明').closest('article')!;
+  expect(within(historical).getByText('DeepSeek')).toBeTruthy();
+  expect(historical.querySelector('.office-agent-icon')?.getAttribute('data-agent')).toBe('deepseek');
+  // The group chat renders the milestone as an event card whose subject avatar carries the same brand.
+  fireEvent.click(screen.getByRole('button', { name: /^动态/ }));
+  const subject = (await screen.findByText('员工开工')).closest('.office-event-card')!.querySelector('.office-event-subject');
+  expect(subject?.querySelector('.office-agent-icon')?.getAttribute('data-agent')).toBe('glm');
+  expect(subject?.textContent).toContain(engineer.note);
+});
+
+test('ordinary assistant JSON stays visible as message content', async () => {
+  vi.mocked(api.tasks.history).mockImplementation(() => ok({ messages: [
+    { ...history[1], id: 'json-message', content: '{"internal":"prompt","nested":{"a":1}}' },
+  ], errors: [] }));
+  open('/office/task-a?view=conversation');
+  const content = await screen.findByText('{"internal":"prompt","nested":{"a":1}}');
+  expect(content.closest('details')).toBeNull();
+});
+
+test('a task without any usable Agent waits in state instead of opening manual role configuration', async () => {
+  vi.mocked(api.tasks.roles).mockImplementation(() => ok([]));
+  vi.mocked(api.tasks.detail).mockImplementation(() => ok({ ...task, autoConfiguration: { status: 'needs_configuration', mode: null, error: '暂无可规划的 Agent', requiredRoleIds: [] } }));
+  const retry = vi.spyOn(api.tasks, 'retryAuto').mockImplementation(() => ok(task));
+  open('/office/task-a');
+  await screen.findByText(/没有可用的默认或规划 Agent/);
+  expect(screen.queryByRole('button', { name: '配置所需角色' })).toBeNull();
+  expect(screen.queryByRole('button', { name: '继续自动安排' })).toBeNull();
+  expect(retry).not.toHaveBeenCalled();
+  // The conversation stays usable: the composer accepts a fresh message even during this wait.
+  const composer = screen.getByLabelText('消息内容') as HTMLTextAreaElement;
+  expect(composer.disabled).toBe(false);
+  expect(screen.queryByRole('button', { name: '停止当前角色' }) ?? screen.getByRole('button', { name: '排队发送' })).toBeTruthy();
+});
+
+test('the task page is a single conversation with all tools in More', async () => {
+  open();
+  await screen.findByText('新 Agent 继续同一任务');
+  // An employee is running, so the composer offers stop/queued controls instead of plain sending.
+  expect(screen.getByRole('button', { name: '停止当前角色' })).toBeTruthy();
+  expect(within(screen.getByLabelText('任务聊天室')).getAllByRole('article')).toHaveLength(2);
+  expect(screen.queryByRole('navigation', { name: '任务视图' })).toBeNull();
+  expect(screen.queryByRole('navigation', { name: '主导航' })).toBeNull();
+  expect(document.querySelector('.office-topbar')).toBeNull();
+  openMore();
+  const menu = screen.getByLabelText('更多操作').closest('details')!;
+  for (const label of ['员工工作志', '编辑 / 删除任务', '转为 Skill', '停止团队', '归档任务', '设置与账户', '刷新实际状态']) {
+    expect(within(menu).getByRole('button', { name: label })).toBeTruthy();
+  }
+  expect(within(menu).getByRole('link', { name: '对话列表' }).getAttribute('href')).toBe('/office');
+  expect(within(menu).getByRole('link', { name: '旧 Agent 对话' }).getAttribute('href')).toBe('/');
+  expect(within(menu).queryByRole('button', { name: '执行记录' })).toBeNull();
+  expect(within(menu).queryByRole('button', { name: '全局角色管理' })).toBeNull();
+  fireEvent.click(within(menu).getByRole('button', { name: '员工工作志' }));
+  // The work-records drawer overlays the same conversation instead of navigating away.
+  await screen.findByText('交付自动归档 · 标签沉淀为技术手册');
+  expect(screen.getByLabelText('消息内容')).toBeTruthy();
+});
+
+test('the conversation list opens the shared settings dialog from More', async () => {
+  open('/office');
+  await screen.findByRole('heading', { name: '协作办公室' });
+  openMore();
+  fireEvent.click(screen.getByRole('button', { name: '设置与账户' }));
+  expect(await screen.findByText('服务设置')).toBeTruthy();
+  expect(screen.getAllByRole('link', { name: '旧 Agent 对话' }).some((link) => link.getAttribute('href') === '/')).toBe(true);
+});
+
+test('chat draft and uploaded attachments survive the employee panel and are sent exactly once', async () => {
+  const attachment = { path: '/tmp/uploads/spec.txt', name: 'spec.txt', mimeType: 'text/plain', size: 4 };
+  vi.spyOn(api.assets, 'uploadFiles').mockImplementation(() => Promise.resolve(new Response(JSON.stringify({ attachments: [attachment] }), { status: 200 })));
+  const message = vi.spyOn(api.tasks, 'message').mockImplementation(() => ok({}));
+  open();
+  const draft = await screen.findByLabelText('消息内容');
+  fireEvent.change(draft, { target: { value: '根据附件实现功能' } });
+  fireEvent.change(screen.getByLabelText('选择附件'), { target: { files: [new File(['spec'], 'spec.txt', { type: 'text/plain' })] } });
+  await screen.findByText('已上传');
+  fireEvent.click(screen.getByRole('button', { name: '查看角色：后端工程师' }));
+  await screen.findByRole('dialog', { name: /角色工作台/ });
+  // The composer draft and its attachments are owned by the chat, not the overlay.
+  expect(screen.getByLabelText('消息内容')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: '关闭员工详情' }));
+  expect((screen.getByLabelText('消息内容') as HTMLTextAreaElement).value).toBe('根据附件实现功能');
+  expect(screen.getByText('spec.txt')).toBeTruthy();
+  fireEvent.click(screen.getByRole('switch', { name: '自动分配角色' }));
+  fireEvent.click(screen.getByRole('button', { name: '发送' }));
+  await waitFor(() => expect(message).toHaveBeenCalledWith('task-a', { content: '根据附件实现功能', autoAssignRoles: false, attachments: [attachment] }));
+  await waitFor(() => expect((screen.getByLabelText('消息内容') as HTMLTextAreaElement).value).toBe(''));
+  expect(screen.queryByRole('list', { name: '待发送附件' })).toBeNull();
+  expect(api.assets.uploadFiles).toHaveBeenCalledOnce();
+});
+
+test('conversation preserves a readers history position and follows replies after returning to the latest message', async () => {
+  open();
+  await screen.findByText('新 Agent 继续同一任务');
+  const room = screen.getByLabelText('任务聊天室');
+  let height = 1000;
+  Object.defineProperty(room, 'scrollHeight', { configurable: true, get: () => height });
+  Object.defineProperty(room, 'clientHeight', { configurable: true, value: 200 });
+  room.scrollTop = 100;
+  fireEvent.scroll(room);
+  vi.mocked(api.tasks.history).mockImplementation(() => ok({ messages: [...history, { ...history[1], id: 'later-reply', timestamp: '2026-10-10T00:02:00Z', content: '新进度' }], errors: [] }));
+  openMore();
+  fireEvent.click(screen.getByRole('button', { name: '刷新实际状态' }));
+  await screen.findByText('新进度');
+  expect(room.scrollTop).toBe(100);
+  fireEvent.click(screen.getByRole('button', { name: '查看最新消息 ↓' }));
+  expect(room.scrollTop).toBe(1000);
+  height = 1200;
+  vi.mocked(api.tasks.history).mockImplementation(() => ok({ messages: [...history, { ...history[1], id: 'latest-reply', timestamp: '2026-10-10T00:03:00Z', content: '最终进度' }], errors: [] }));
+  openMore();
+  fireEvent.click(screen.getByRole('button', { name: '刷新实际状态' }));
+  await screen.findByText('最终进度');
+  expect(room.scrollTop).toBe(1200);
+});
+
+test('attachment-only history remains visible in the room without a text body', async () => {
+  vi.mocked(api.tasks.history).mockImplementation(() => ok({ messages: [{ ...history[1], id: 'file-only', role: 'user', content: '', files: [{ path: '/tmp/uploads/design.txt', name: 'design.txt', mimeType: 'text/plain', size: 50 }] }], errors: [] }));
+  open();
+  const file = await screen.findByText('design.txt');
+  expect(file.closest('.office-chat-row')?.classList.contains('user')).toBe(true);
+});
+
+test.each([['office'], ['changes'], ['conversation']])('legacy view links still open the same single conversation for %s', async (view) => {
+  open(`/office/task-a?view=${view}`);
+  await screen.findByRole('heading', { name: '登录模块' });
+  expect(screen.queryByRole('navigation', { name: '任务视图' })).toBeNull();
+  expect(await screen.findByText('旧 Agent 已完成接口说明')).toBeTruthy();
+  // An employee is running, so the composer offers stop/queued controls over the single conversation.
+  expect(screen.getByRole('button', { name: '停止当前角色' })).toBeTruthy();
+});
+
+test('running boss keeps status at the top and stops only the lead without dropping the draft', async () => {
+  let current = { ...task, bossStatus: 'running' as TaskView['bossStatus'], selectedRoles: [{ ...bossRole, note: '负责协调' }] };
+  vi.mocked(api.tasks.detail).mockImplementation(() => ok(current));
+  vi.mocked(api.tasks.history).mockImplementation(() => ok({ messages: [...history, { ...history[1], id: 'live-tool', kind: 'tool_use', toolName: 'shell', timestamp: '2026-10-10T00:02:00Z' }], errors: [] }));
+  const stop = vi.spyOn(api.tasks, 'stopBoss').mockImplementation(() => { current = { ...current, bossStatus: 'idle' }; return ok(current); });
+  const stopTeam = vi.spyOn(api.tasks, 'stop').mockImplementation(() => ok({}));
+  const message = vi.spyOn(api.tasks, 'message').mockImplementation(() => ok({}));
+  open();
+  // Running state lives in the team row and the live-executions block, not as a top paragraph.
+  const live = await screen.findByLabelText('执行中的 Agent');
+  expect(live.textContent).toContain('执行工具：shell');
+  const runningRow = screen.getByRole('button', { name: '查看角色：负责协调' });
+  expect(runningRow.closest('.office-team-workspace')).not.toBeNull();
+  expect(runningRow.querySelector('.office-team-row-name')?.textContent).toContain('执行中');
+  expect(document.querySelector('.office-chat-room .office-execution-activity')).toBeNull();
+  fireEvent.click(screen.getByRole('switch', { name: '自动分配角色' }));
+  const input = screen.getByLabelText('消息内容');
+  fireEvent.change(input, { target: { value: '下一条要求' } });
+  // A non-empty draft offers a queued send; the composer stop control needs an empty draft.
+  expect(screen.getByRole('button', { name: '排队发送' })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: '停止当前角色' })).toBeNull();
+  expect(message).not.toHaveBeenCalled();
+  // Stopping through the role workbench still stops only the lead and keeps the draft.
+  fireEvent.click(screen.getByRole('button', { name: '查看角色：负责协调' }));
+  fireEvent.click(await screen.findByRole('button', { name: '停止Boss' }));
+  await waitFor(() => expect(stop).toHaveBeenCalledWith('task-a', 'boss-a'));
+  fireEvent.click(screen.getByRole('button', { name: '关闭员工详情' }));
+  await screen.findByRole('button', { name: '发送' });
+  expect((input as HTMLTextAreaElement).value).toBe('下一条要求');
+  expect(screen.getByRole('button', { name: '查看角色：负责协调' }).querySelector('.office-team-row-name')?.textContent).toContain('空闲');
+  expect(screen.getByRole('button', { name: '查看角色：后端工程师' })).toBeTruthy();
+  expect(stopTeam).not.toHaveBeenCalled();
+});
+
+test('a worker can be stopped in the room without stopping the team', async () => {
+  let current = task;
+  vi.mocked(api.tasks.detail).mockImplementation(() => ok(current));
+  const stop = vi.spyOn(api.tasks, 'stopWorkItem').mockImplementation(() => { current = { ...task, workItems: [{ ...worker, status: 'cancelled', isRunning: false }] }; return ok({}); });
+  const teamStop = vi.spyOn(api.tasks, 'stop').mockImplementation(() => ok({}));
+  open();
+  fireEvent.click(await screen.findByRole('button', { name: '查看角色：后端工程师' }));
+  fireEvent.click(await screen.findByRole('button', { name: '停止员工' }));
+  await waitFor(() => expect(stop).toHaveBeenCalledWith('work-a'));
+  fireEvent.click(await screen.findByRole('button', { name: '关闭员工详情' }));
+  await screen.findByText('已停止此员工，其他员工继续执行');
+  expect(screen.getByRole('button', { name: '查看角色：后端工程师' })).toBeTruthy();
+  expect(teamStop).not.toHaveBeenCalled();
+});
+
+test('slow history does not freeze fresh running status or keep a stop action locked', async () => {
+  let finishHistory: (response: Response) => void = () => {};
+  vi.mocked(api.tasks.history).mockImplementation(() => new Promise((resolve) => { finishHistory = resolve; }));
+  vi.mocked(api.tasks.detail).mockImplementation(() => ok({ ...task, bossStatus: 'running' }));
+  const stop = vi.spyOn(api.tasks, 'stopBoss').mockImplementation(() => ok({}));
+  const { result } = renderHook(() => useAgentOffice('task-a', false));
+  await waitFor(() => expect(result.current.task?.bossStatus).toBe('running'));
+  expect(result.current.loading).toBe(false);
+  expect(result.current.historyLoading).toBe(true);
+  vi.mocked(api.tasks.detail).mockImplementation(() => ok({ ...task, bossStatus: 'idle' }));
+  expect(await result.current.act(() => api.tasks.stopBoss('task-a', 'boss-a'))).toBe(true);
+  expect(stop).toHaveBeenCalledOnce();
+  expect(result.current.busy).toBe(false);
+  expect(result.current.task?.bossStatus).toBe('idle');
+  finishHistory(new Response(JSON.stringify({ success: true, data: { messages: history, errors: [] } })));
+  await waitFor(() => expect(result.current.history.messages).toHaveLength(2));
+  expect(result.current.historyLoading).toBe(false);
+});
+
+test('chat follows streaming text and compact layouts only while the reader was at the end', async () => {
+  let rows = history;
+  vi.mocked(api.tasks.history).mockImplementation(() => ok({ messages: rows, errors: [] }));
+  open();
+  await screen.findByText('新 Agent 继续同一任务');
+  const area = screen.getByLabelText('任务聊天室');
+  let height = 300;
+  let contentHeight = 1000;
+  Object.defineProperties(area, { clientHeight: { configurable: true, get: () => height }, scrollHeight: { configurable: true, get: () => contentHeight } });
+  area.scrollTop = 1000;
+  fireEvent.scroll(area);
+  expect(area.scrollTop).toBe(1000);
+  height = 80;
+  fireEvent.scroll(area);
+  expect(area.scrollTop).toBe(1000);
+  contentHeight = 1600;
+  rows = [history[0], { ...history[1], content: '同一条回复的流式更新' }];
+  fireEvent(window, new Event('online'));
+  await screen.findByText('同一条回复的流式更新');
+  expect(area.scrollTop).toBe(1600);
+  area.scrollTop = 1500;
+  fireEvent.scroll(area);
+  expect(area.scrollTop).toBe(1500);
+  area.scrollTop = 200;
+  fireEvent.scroll(area);
+  contentHeight = 2200;
+  rows = [...rows, { ...history[1], id: 'next-reply', content: '新消息保持阅读位置' }];
+  fireEvent(window, new Event('online'));
+  await screen.findByText('新消息保持阅读位置');
+  expect(area.scrollTop).toBe(200);
+  expect(screen.getByRole('button', { name: '查看最新消息 ↓' })).toBeTruthy();
+  height = 50;
+  fireEvent(window, new Event('resize'));
+  expect(area.scrollTop).toBe(200);
+});
+
+test('the task heading reports active workers even when the idle coordinator can receive messages', async () => {
+  open();
+  await screen.findByRole('button', { name: '查看角色：后端工程师' });
+  expect(document.querySelector('.office-header-title small')?.textContent).toBe('应用 · 执行中');
+  fireEvent.click(screen.getByRole('switch', { name: '自动分配角色' }));
+  expect(screen.getByRole('button', { name: '发送' })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: '停止当前角色' })).toBeNull();
+});
+
+test('live token usage pushes refresh the task cost promptly', async () => {
+  const cost = vi.spyOn(api.tasks, 'cost').mockImplementation(() => ok({ taskId: 'task-a', tokensUsed: 123, anyUsageUnknown: false }));
+  const view = renderHook(() => useAgentOffice('task-a', false));
+  await waitFor(() => expect(view.result.current.task).not.toBeNull());
+  // Only this task's own sessions should trigger a refresh.
+  for (const listener of wsState.listeners) listener({ kind: 'token_usage', sessionId: 'some-other-session' });
+  for (const listener of wsState.listeners) listener({ kind: 'token_usage', sessionId: 'worker-a' });
+  await waitFor(() => expect(cost).toHaveBeenCalledWith('task-a'));
+  await waitFor(() => expect(view.result.current.task?.cost.tokensUsed).toBe(123));
+});
+
+test('accepted sends preserve newer typing and task drafts restore after returning to the room', async () => {
+  let finishSend: (response: Response) => void = () => {};
+  const message = vi.spyOn(api.tasks, 'message').mockImplementation(() => new Promise((resolve) => { finishSend = resolve; }));
+  const view = open();
+  const input = await screen.findByLabelText('消息内容');
+  fireEvent.click(screen.getByRole('switch', { name: '自动分配角色' }));
+  fireEvent.change(input, { target: { value: '这一条已提交' } });
+  fireEvent.click(screen.getByRole('button', { name: '发送' }));
+  await waitFor(() => expect(message).toHaveBeenCalledOnce());
+  expect((input as HTMLTextAreaElement).disabled).toBe(false);
+  fireEvent.change(input, { target: { value: '发送期间补充的新草稿' } });
+  finishSend(new Response(JSON.stringify({ success: true, data: {} })));
+  await waitFor(() => expect((screen.getByRole('button', { name: '发送' }) as HTMLButtonElement).disabled).toBe(false));
+  expect(readDraftText('office:task-a')).toBe('发送期间补充的新草稿');
+  view.unmount();
+  const other = open('/office/task-b');
+  expect((await screen.findByLabelText('消息内容') as HTMLTextAreaElement).value).toBe('');
+  other.unmount();
+  open();
+  expect((await screen.findByLabelText('消息内容') as HTMLTextAreaElement).value).toBe('发送期间补充的新草稿');
+});
+
+test('remote task drafts restore through the shared draft store across task revisits', async () => {
+  vi.spyOn(api.user, 'drafts').mockResolvedValue(new Response(JSON.stringify({ drafts: [{ scope: 'office:task-a', text: '手机保存的草稿' }] })));
+  await hydrateChatDrafts();
+  const taskView = open();
+  expect((await screen.findByLabelText('消息内容') as HTMLTextAreaElement).value).toBe('手机保存的草稿');
+  fireEvent.change(screen.getByLabelText('消息内容'), { target: { value: '离开聊天室前的最新草稿' } });
+  expect(readDraftText('office:task-a')).toBe('离开聊天室前的最新草稿');
+  taskView.unmount();
+  open();
+  expect((await screen.findByLabelText('消息内容') as HTMLTextAreaElement).value).toBe('离开聊天室前的最新草稿');
+});
+
+test('running lead messages queue automatically and the queued bubble guides on demand', async () => {
+  vi.mocked(api.tasks.detail).mockImplementation(() => ok({ ...task, bossStatus: 'running' }));
+  const message = vi.spyOn(api.tasks, 'message').mockImplementation(() => ok({ started: false, queued: true }));
+  open();
+  const input = await screen.findByLabelText('消息内容');
+  fireEvent.change(input, { target: { value: '请先完成关键接口' } });
+  fireEvent.click(screen.getByRole('switch', { name: '自动分配角色' }));
+  fireEvent.click(screen.getByRole('button', { name: '排队发送' }));
+  await waitFor(() => expect(message).toHaveBeenLastCalledWith('task-a', { content: '请先完成关键接口', autoAssignRoles: false, mode: 'queue' }));
+  await screen.findByText('消息已排队，当前工作结束后继续处理');
+  await waitFor(() => expect((input as HTMLTextAreaElement).value).toBe(''));
+  // The queued bubble offers immediate guidance, which cancels the queue entry and steers instead.
+  fireEvent.click(await screen.findByRole('button', { name: '引导' }));
+  await waitFor(() => expect(message).toHaveBeenLastCalledWith('task-a', { content: '请先完成关键接口', autoAssignRoles: false, mode: 'steer' }));
+});
+
+test('a running worker receives a queued targeted request and replies retain their original context', async () => {
+  vi.mocked(api.tasks.history).mockImplementation(() => ok({ messages: [{ ...history[1], executionId: 'worker-a', sessionId: 'worker-a', workItemId: 'work-a', authorName: '后端工程师', content: '接口已采用缓存' }], errors: [] }));
+  const rework = vi.spyOn(api.tasks, 'reworkWorkItem').mockImplementation(() => ok({ started: false, queued: true }));
+  open();
+  await longPressReply(await screen.findByText('接口已采用缓存'));
+  expect(screen.getByText('回复 后端工程师：接口已采用缓存')).toBeTruthy();
+  fireEvent.change(screen.getByLabelText('消息内容'), { target: { value: '这里改成按用户缓存' } });
+  fireEvent.click(screen.getByRole('button', { name: '排队发送' }));
+  await waitFor(() => expect(rework).toHaveBeenCalledWith('work-a', { feedback: '针对 后端工程师 的消息（new-message）：\n> 接口已采用缓存\n\n这里改成按用户缓存', mode: 'queue' }));
+  await waitFor(() => expect(screen.queryByRole('button', { name: '取消回复' })).toBeNull());
+});
+
+test('slow initial history shows its loading state after the task snapshot is ready', async () => {
+  let finish: (response: Response) => void = () => {};
+  vi.mocked(api.tasks.history).mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+  open();
+  await screen.findByRole('heading', { name: '登录模块' });
+  expect(screen.getByText('正在加载对话…')).toBeTruthy();
+  expect(screen.queryByText(/暂无对话/)).toBeNull();
+  finish(new Response(JSON.stringify({ success: true, data: { messages: [], errors: [] } })));
+  await screen.findByText('暂无对话。发一条普通消息，团队就会开始工作。');
+  expect(screen.queryByText('正在加载对话…')).toBeNull();
+});
+
+test('join records remain in the transcript while the employee row shows remaining quota above it', async () => {
+  const startedAt = new Date(Date.now() - 125000).toISOString();
+  vi.mocked(api.tasks.detail).mockImplementation(() => ok({ ...task, workItems: [{ ...worker, startedAt }] }));
+  vi.mocked(api.tasks.history).mockImplementation(() => ok({ messages: [
+    ...history,
+    { ...history[1], id: 'joined', executionId: 'worker-a', kind: 'status', text: 'employee_joined', content: '后端工程师加入了工作' },
+    { ...history[1], id: 'shell-call', executionId: 'worker-a', kind: 'tool_use', toolName: 'shell', toolInput: { command: 'npm test' } },
+  ], errors: [] }));
+  open();
+  await screen.findByRole('heading', { name: '登录模块' });
+  fireEvent.click(screen.getByRole('button', { name: /^动态/ }));
+  const join = await screen.findByText('后端工程师加入了工作');
+  expect(join.closest('.office-chat-room')).not.toBeNull();
+  const workerRow = screen.getByRole('button', { name: '查看角色：后端工程师' });
+  expect(workerRow.querySelector('.office-team-row-name')?.textContent).toMatch(/执行中/);
+  // Elapsed time is gone; the row reports the role's remaining quota instead.
+  expect(workerRow.querySelector('.office-team-row-name')?.textContent).not.toMatch(/[分秒]/);
+  expect(await within(workerRow).findByText(/额度|剩余/)).toBeTruthy();
+  expect(workerRow.closest('.office-team-workspace')).not.toBeNull();
+  const work = screen.getByLabelText('展开工作记录').closest('details')!;
+  expect(work.open).toBe(false);
+  expect(work.closest('.office-chat-room')).not.toBeNull();
+});
+
+test('solo conversations can turn automatic role allocation on or off', async () => {
+  vi.mocked(api.tasks.detail).mockImplementation(() => ok({ ...task, workItems: [], selectedRoles: [{ ...bossRole, kind: 'solo' }] }));
+  open();
+  const toggle = await screen.findByRole('switch', { name: '自动分配角色' });
+  expect((toggle as HTMLInputElement).checked).toBe(true);
+  fireEvent.click(toggle);
+  expect((toggle as HTMLInputElement).checked).toBe(false);
+});
+
+test('replying to an unassigned employee still sends to the work item and clears only an accepted draft', async () => {
+  vi.mocked(api.tasks.detail).mockImplementation(() => ok({ ...task, workItems: [{ ...worker, assigneeSessionId: null, status: 'pending', isRunning: false }] }));
+  vi.mocked(api.tasks.history).mockImplementation(() => ok({ messages: [{ ...history[1], executionId: 'worker-old', workItemId: 'work-a', content: '原员工的交付说明' }], errors: [] }));
+  const rework = vi.spyOn(api.tasks, 'reworkWorkItem').mockImplementation(() => ok({}));
+  open();
+  await longPressReply(await screen.findByText('原员工的交付说明'));
+  fireEvent.change(screen.getByLabelText('消息内容'), { target: { value: '新员工请修改这里' } });
+  fireEvent.click(screen.getByRole('button', { name: '返工' }));
+  await waitFor(() => expect(rework).toHaveBeenCalledWith('work-a', { feedback: expect.stringContaining('新员工请修改这里') }));
+  await waitFor(() => expect(readDraftText('office:task-a')).toBe(''));
+});
+
+test('parallel employee work records keep chronological order beneath the preceding request', async () => {
+  const row = { ...history[1], executionId: 'boss-a', role: 'user' as const, content: '同时检查接口和界面' };
+  vi.mocked(api.tasks.history).mockImplementation(() => ok({ messages: [
+    { ...row, id: 'request', timestamp: '2026-10-10T00:00:00Z' },
+    { ...row, id: 'A1', executionId: 'worker-a', kind: 'tool_use', toolName: 'A1', content: undefined, timestamp: '2026-10-10T00:00:01Z' },
+    { ...row, id: 'B2', executionId: 'worker-b', kind: 'tool_use', toolName: 'B2', content: undefined, timestamp: '2026-10-10T00:00:02Z' },
+    { ...row, id: 'A3', executionId: 'worker-a', kind: 'tool_use', toolName: 'A3', content: undefined, timestamp: '2026-10-10T00:00:03Z' },
+    { ...row, id: 'next-request', content: '下一轮检查', timestamp: '2026-10-10T00:00:04Z' },
+  ], errors: [] }));
+  open();
+  const original = (await screen.findByText('同时检查接口和界面')).closest('article')!;
+  const titles = [...original.querySelectorAll('.office-work-record > summary > span')].map((entry) => entry.textContent);
+  expect(titles).toEqual(['A1 · 调用', 'B2 · 调用', 'A3 · 调用']);
+  expect(screen.getByText('下一轮检查').closest('article')?.querySelector('.office-message-activity')).toBeNull();
+});
+
+test('automatic allocation can queue lead instructions while only employees are running', async () => {
+  const message = vi.spyOn(api.tasks, 'message').mockImplementation(() => ok({ started: false, queued: true }));
+  open();
+  const input = await screen.findByLabelText('消息内容');
+  expect(screen.getByRole('button', { name: '查看角色：Boss' }).querySelector('.office-team-row-name small')?.textContent).toBe('空闲 · 统筹与整合');
+  fireEvent.change(input, { target: { value: '当前员工结束后安排设计师' } });
+  fireEvent.click(screen.getByRole('button', { name: '排队发送' }));
+  await waitFor(() => expect(message).toHaveBeenCalledWith('task-a', { content: '当前员工结束后安排设计师', autoAssignRoles: true, mode: 'queue' }));
+  await screen.findByText('消息已排队，当前工作结束后继续处理');
+});
+
+test('a submitted request appears immediately and stays visible through slow history until its persisted row confirms it', async () => {
+  let rows = history;
+  vi.mocked(api.tasks.history).mockImplementation(() => ok({ messages: rows, errors: [] }));
+  let finishSend: (response: Response) => void = () => {};
+  const send = vi.spyOn(api.tasks, 'message').mockImplementation(() => new Promise((resolve) => { finishSend = resolve; }));
+  open();
+  const input = await screen.findByLabelText('消息内容');
+  fireEvent.click(screen.getByRole('switch', { name: '自动分配角色' }));
+  fireEvent.change(input, { target: { value: '发送后立即进入聊天记录' } });
+  fireEvent.click(screen.getByRole('button', { name: '发送' }));
+  const echo = await within(screen.getByLabelText('任务聊天室')).findByText('发送后立即进入聊天记录');
+  expect(echo.closest('.office-chat-row')?.classList.contains('user')).toBe(true);
+  expect(screen.getByText('发送中…')).toBeTruthy();
+  await waitFor(() => expect(send).toHaveBeenCalledOnce());
+  finishSend(new Response(JSON.stringify({ success: true, data: {} })));
+  await screen.findByText('已发送');
+  expect(screen.getAllByText('发送后立即进入聊天记录')).toHaveLength(1);
+  rows = [...history, { ...history[1], id: 'persisted-request', role: 'user', content: '发送后立即进入聊天记录', timestamp: new Date().toISOString() }];
+  fireEvent(window, new Event('online'));
+  await waitFor(() => expect(document.querySelector('[data-message-id="persisted-request"]')).not.toBeNull());
+  expect(screen.getAllByText('发送后立即进入聊天记录')).toHaveLength(1);
+  expect(document.querySelector('[data-message-id^="office-pending:"]')).toBeNull();
+});
+
+test('HTTP WebViews without crypto.randomUUID can send and immediately show the request', async () => {
+  const send = vi.spyOn(api.tasks, 'message').mockImplementation(() => ok({ started: true }));
+  vi.stubGlobal('crypto', {});
+  try {
+    open();
+    const input = await screen.findByLabelText('消息内容');
+    fireEvent.click(screen.getByRole('switch', { name: '自动分配角色' }));
+    fireEvent.change(input, { target: { value: 'HTTP 手机发送' } });
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
+    const echo = await within(screen.getByLabelText('任务聊天室')).findByText('HTTP 手机发送');
+    expect(echo.closest('article')?.getAttribute('data-message-id')).toMatch(/^office-pending:/);
+    await waitFor(() => expect(send).toHaveBeenCalledWith('task-a', { content: 'HTTP 手机发送', autoAssignRoles: false }));
+    await screen.findByText('已发送');
+    expect((input as HTMLTextAreaElement).value).toBe('');
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+test('the current execution shows its actual Agent and loading indicator inline within the chat message container', async () => {
+  vi.mocked(api.tasks.detail).mockImplementation(() => ok({ ...task, workItems: [], bossStatus: 'running', executions: [{ ...task.executions[1], model: 'opencode-go/glm-5.3-flash', effort: 'high', fastMode: true }] }));
+  open();
+  await screen.findByText('新 Agent 继续同一任务');
+  const live = screen.getByLabelText('执行中的 Agent');
+  expect(live.textContent).toContain('Codex · glm-5.3-flash · 强度 high · Fast');
+  expect(live.querySelector('.office-composer-spin')).not.toBeNull();
+  expect(live.closest('.office-chat-body')).not.toBeNull();
+});
+
+test('stale integration events cannot keep an idle task or its composer running', async () => {
+  vi.mocked(api.tasks.detail).mockImplementation(() => ok({ ...task, isRunning: false, bossStatus: 'idle', workItems: [], timeline: [{ eventId: 5, type: 'integration_verifying', executionId: 'boss-a', createdAt: '2026-10-10T00:00:00Z', payload: {} }] }));
+  open('/office/task-a');
+  expect(await screen.findByRole('button', { name: '发送' })).toBeTruthy();
+  expect(screen.queryByLabelText('执行中的 Agent')).toBeNull();
+  // A stale integration stage no longer surfaces as copied progress text in the conversation.
+  expect(screen.queryByText('上次整合未结束，当前没有任务在执行，可重新提交审查。')).toBeNull();
+  expect(screen.queryByRole('button', { name: '停止当前角色' })).toBeNull();
+});
+
+test('delivered work shows its summary and checks on the chat delivery card, and transient records stay attached to messages', async () => {
+  vi.mocked(api.tasks.detail).mockImplementation(() => ok({ ...task, workItems: [{ ...worker, status: 'delivered', isRunning: false, delivery: { summary: '登录接口已完成', files: 'server/login.ts', tests: '接口测试 8 项通过', risks: '需接入线上认证', blockers: null } }], timeline: [{ eventId: 2, type: 'work_item_delivered', executionId: 'worker-a', workItemId: 'work-a', createdAt: '2026-10-10T00:02:00Z', payload: {} }] }));
+  vi.mocked(api.tasks.history).mockImplementation(() => ok({ messages: [...history, { ...history[1], id: 'thinking', kind: 'thinking', content: '临时推理不是交付' }, { ...history[1], id: 'tool', kind: 'tool_result', content: '临时工具结果不是交付' }], errors: [] }));
+  open('/office/task-a');
+  const card = (await screen.findByText('提交交付')).closest('.office-event-card') as HTMLElement;
+  expect(within(card).getByText('登录接口已完成')).toBeTruthy();
+  expect(card.textContent).toContain('server/login.ts');
+  expect(card.textContent).toContain('接口测试 8 项通过');
+  expect(card.textContent).toContain('需接入线上认证');
+  expect(card.textContent).not.toContain('临时');
+  expect(within(card).getByRole('button', { name: '验收' })).toBeTruthy();
+});
+
+test('task list offers project selection bar and multi-project path collaboration filter', async () => {
+  open('/office');
+  const filterBar = await screen.findByRole('region', { name: '项目路径选择' });
+  expect(within(filterBar).getByRole('button', { name: /全部项目/ })).toBeTruthy();
+  const projABtn = within(filterBar).getByTitle('/repo/a');
+  const projBBtn = within(filterBar).getByTitle('/repo/b');
+  expect(projABtn).toBeTruthy();
+  expect(projBBtn).toBeTruthy();
+
+  // Clicking a project filters to it
+  fireEvent.click(projABtn);
+  await waitFor(() => expect(screen.getByTestId('query').textContent).toContain('project=project-a'));
+
+  // Open multi-project dialog
+  const multiToggle = within(filterBar).getByRole('button', { name: /多项目协同/ });
+  fireEvent.click(multiToggle);
+
+  // Dialog opens and displays projects with their exact paths
+  const dialog = await screen.findByRole('dialog');
+  expect(within(dialog).getByText('发起多项目协同对话')).toBeTruthy();
+  expect(within(dialog).getByText('/repo/a')).toBeTruthy();
+  expect(within(dialog).getByText('/repo/b')).toBeTruthy();
+
+  // Clicking an unselected project item toggles it
+  const projBPath = within(dialog).getByText('/repo/b');
+  fireEvent.click(projBPath);
+
+  // Does not auto navigate on selecting multiple projects
+  expect(screen.getByTestId('path').textContent).toBe('/office');
+
+  // Clicking confirm button enters the collaborative conversation
+  const confirmBtn = within(dialog).getByRole('button', { name: '确定' });
+  fireEvent.click(confirmBtn);
+  await waitFor(() => expect(screen.getByTestId('query').textContent).toContain('project=project-a%2Cproject-b'));
+});
+
+test('creating a new task directly enters the conversation room without manual agent configuration', async () => {
+  const createdTask: TaskView = { ...task, taskId: 'auto-chat-task', projectId: 'project-a', projectName: '应用', projectPath: '/repo/a', workItems: [], selectedRoles: [bossRole] };
+  const createSpy = vi.spyOn(api.tasks, 'createAuto').mockImplementation(() => ok(createdTask));
+  vi.mocked(api.tasks.detail).mockImplementation((taskId) => ok(taskId === 'auto-chat-task' ? createdTask : task));
+
+  open('/office');
+  const [directBtn] = await screen.findAllByRole('button', { name: '发起新对话' });
+  fireEvent.click(directBtn);
+
+  // Directly enters the chat interface without opening an Agent configuration dialog
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(screen.getByTestId('path').textContent).toBe('/office/new');
+  expect(await screen.findByText('协作办公室 · 团队群聊已就绪')).toBeTruthy();
+  expect(screen.getByText(/你是团队老板/)).toBeTruthy();
+
+  // Type task description and send
+  const composer = screen.getByPlaceholderText(/直接输入任务目标/);
+  fireEvent.change(composer, { target: { value: '开发支付回调接口并测试' } });
+  fireEvent.click(screen.getByRole('button', { name: '发送' }));
+
+  await waitFor(() => {
+    expect(createSpy).toHaveBeenCalledWith(expect.objectContaining({
+      projectId: 'project-a',
+      goal: '开发支付回调接口并测试',
+    }));
+  });
+  await waitFor(() => expect(screen.getByTestId('path').textContent).toBe('/office/auto-chat-task'));
+});
+
+test('task failure or interruption turns the send button into a retry button', async () => {
+  const failedTask: TaskView = {
+    ...task,
+    status: 'active',
+    bossStatus: 'idle',
+    workItems: [{
+      ...worker,
+      status: 'failed',
+      isRunning: false,
+    }],
+  };
+  vi.mocked(api.tasks.detail).mockImplementation(() => ok(failedTask));
+  const retrySpy = vi.spyOn(api.tasks, 'retryWorkItem').mockImplementation(() => ok({}));
+
+  open('/office/task-a');
+  await screen.findByText('新 Agent 继续同一任务');
+
+  // The submit button transforms into a retry button
+  const retryBtn = screen.getByRole('button', { name: '重发' });
+  expect(retryBtn).toBeTruthy();
+  expect(retryBtn.className).toContain('office-composer-retry');
+
+  // Clicking retry triggers work item retry
+  fireEvent.click(retryBtn);
+  await waitFor(() => expect(retrySpy).toHaveBeenCalledWith('work-a'));
+});
+
+test('messages of different kinds display role badges and differentiated styling', async () => {
+  vi.spyOn(api.tasks, 'reworkWorkItem').mockImplementation(() => ok({}));
+  vi.spyOn(api.tasks, 'message').mockImplementation(() => ok({}));
+  open('/office/task-a');
+  await screen.findByText('新 Agent 继续同一任务');
+
+  const bossArticle = screen.getByText('新 Agent 继续同一任务').closest('article')!;
+  expect(bossArticle.getAttribute('data-role-kind')).toBe('boss');
+  expect(within(bossArticle).getByText('统筹')).toBeTruthy();
+
+  // Send a user message and verify user styling
+  const input = screen.getByLabelText('消息内容');
+  fireEvent.change(input, { target: { value: '请尽快修复' } });
+  fireEvent.click(screen.getByRole('button', { name: /发送/ }));
+
+  const userArticle = (await screen.findByText('请尽快修复')).closest('article')!;
+  expect(userArticle.className).toBe('office-chat-row user');
+  expect(userArticle.getAttribute('data-role-kind')).toBe('user');
+  expect(within(userArticle).getByText('我')).toBeTruthy();
+  expect(within(userArticle).queryByText(/老板指令/)).toBeNull();
+});
+
+// Consecutive milestones stay at the same level as messages, and members need no disclosure.
+test('collaborators and consecutive milestones are visible without nested groups', async () => {
+  vi.mocked(api.tasks.detail).mockImplementation(() => ok({ ...task, timeline: [
+    { eventId: 'flat-a', type: 'work_item_started', taskId: task.taskId, workItemId: worker.workItemId, createdAt: '2026-10-10T00:02:00Z', payload: {} },
+    { eventId: 'flat-b', type: 'work_item_started', taskId: task.taskId, workItemId: worker.workItemId, createdAt: '2026-10-10T00:03:00Z', payload: {} },
+  ] }));
+  const { container } = open();
+  await screen.findByText('新 Agent 继续同一任务');
+  expect(screen.queryByText('员工开工')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: /^动态/ }));
+  expect(screen.getAllByText('员工开工')).toHaveLength(2);
+  expect(container.querySelector('.office-event-marker')).toBeNull();
+  expect(screen.queryByText('新 Agent 继续同一任务')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '讨论' }));
+  expect(screen.getByText('新 Agent 继续同一任务')).toBeTruthy();
+  const member = screen.getByRole('button', { name: '查看角色：后端工程师' });
+  expect(member.closest('details')).toBeNull();
+  expect(member.textContent).toContain('执行中 · 实现接口');
+  expect(container.querySelector('.office-grouped-stream-block')).toBeNull();
+});
+
+// A send error belongs to the message, not to a generic task-state/retry banner.
+test('idle send failures retain the actual error without an unrelated next-step alert', async () => {
+  vi.mocked(api.tasks.detail).mockImplementation(() => ok({ ...task, isRunning: false, bossStatus: 'idle', workItems: [] }));
+  vi.spyOn(api.tasks, 'message').mockResolvedValue(new Response(JSON.stringify({ success: false, error: { code: 'SEND_FAILED', message: '连接中断，请重新发送' } }), { status: 503 }));
+  open();
+  const input = await screen.findByLabelText('消息内容');
+  fireEvent.change(input, { target: { value: '继续检查接口' } });
+  fireEvent.click(screen.getByRole('button', { name: '发送' }));
+  await screen.findByText('连接中断，请重新发送');
+  expect((input as HTMLTextAreaElement).value).toBe('继续检查接口');
+  expect(screen.queryByText('等待下一步')).toBeNull();
+  expect(screen.queryByLabelText('任务状态')).toBeNull();
+  expect(screen.queryByRole('button', { name: '重发' })).toBeNull();
+});
+
+test('interrupted work reports interruption instead of idle guidance', async () => {
+  vi.mocked(api.tasks.detail).mockImplementation(() => ok({ ...task, isRunning: false, bossStatus: 'idle', workItems: [{ ...worker, status: 'interrupted', isRunning: false }] }));
+  open();
+  const alert = await screen.findByLabelText('任务状态');
+  expect(alert.textContent).toContain('有工作单已中断');
+  expect(alert.textContent).not.toContain('等待下一步');
+});
+
+test('a project-busy send is accepted as queued with the actual blocker and clears its draft', async () => {
+  vi.mocked(api.tasks.detail).mockImplementation(() => ok({ ...task, isRunning: false, bossStatus: 'idle', workItems: [] }));
+  vi.spyOn(api.tasks, 'message').mockImplementation(() => ok({ started: false, queued: true, queueReason: 'project_busy', blockedBy: [{ sessionId: 'other', title: '正在检查指标', provider: 'opencode' }] }));
+  open();
+  const input = await screen.findByLabelText('消息内容');
+  fireEvent.change(input, { target: { value: '目前有几个项目一起运行' } });
+  fireEvent.click(screen.getByRole('button', { name: '发送' }));
+  await screen.findAllByText('已排队，等待项目中的其他会话结束：正在检查指标');
+  await waitFor(() => expect((input as HTMLTextAreaElement).value).toBe(''));
+  expect(screen.queryByText('发送失败，草稿已保留')).toBeNull();
+  expect(screen.queryByRole('button', { name: '引导' })).toBeNull();
+});
+
+test('persisted project queue reasons remain visible after loading history', async () => {
+  vi.mocked(api.tasks.detail).mockImplementation(() => ok({ ...task, isRunning: false, workItems: [], timeline: [{ eventId: 987, type: 'message_queued', executionId: 'boss-a', createdAt: '2026-10-26T10:00:00Z', payload: { queueReason: 'project_busy', blockedBy: [{ title: '外部桌面工作' }] } }] }));
+  vi.mocked(api.tasks.history).mockImplementation(() => ok({ messages: [{ ...history[1], id: 'office-task-event-987', role: 'user', text: 'message_queued', content: '下一步请求' }], errors: [] }));
+  open();
+  expect(await screen.findByText('已排队，等待项目中的其他会话结束：外部桌面工作')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: '引导' })).toBeNull();
+});

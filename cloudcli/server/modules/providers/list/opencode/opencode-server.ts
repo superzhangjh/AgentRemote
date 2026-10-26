@@ -1,11 +1,11 @@
-import { execFileSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 
 import { createOpencodeClient } from '@opencode-ai/sdk/v2';
 
+import { sessionsDb } from '@/modules/database/index.js';
 import type { AnyRecord, OpenCodeServerConfig } from '@/shared/types.js';
-import { readObjectRecord, resolveOpenCodeServerConfigs } from '@/shared/utils.js';
+import { readCachedProcessTable, readObjectRecord, resolveOpenCodeServerConfigs } from '@/shared/utils.js';
 
 export type { OpenCodeServerConfig };
 
@@ -40,20 +40,23 @@ export async function findOpenCodeSessionServerConfig(sessionId: string): Promis
   return undefined;
 }
 
-/** Used by the providers route to show desktop accounts whose app is still open. */
+/** Providers and session handoffs list reachable servers, distinguishing desktop accounts from configured CLI services. */
 export async function listOpenCodeServers(
   desktopProcesses?: string,
-): Promise<Array<{ id: string; label: string; url: string }>> {
+): Promise<Array<{ id: string; label: string; url: string; source: 'desktop' | 'configured'; isDefault: boolean }>> {
   let processTable = desktopProcesses;
   if (process.platform === 'darwin' && processTable === undefined) {
     try {
-      processTable = execFileSync('ps', ['eww', '-ax'], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
+      processTable = readCachedProcessTable();
     } catch {
       // A failed process scan should not make every account unavailable.
     }
   }
   const defaultStateHome = path.join(os.homedir(), '.local', 'state');
+  const seenUrls = new Set<string>();
   const visibleConfigs = resolveOpenCodeServerConfigs().filter((config) => {
+    // Private keys must never become a globally offered desktop-client account.
+    if (config.credentialId) return false;
     if (!processTable || !config.desktopStateHome) return true;
     return processTable.split('\n').some((line) => {
       if (!/\/Contents\/MacOS\/OpenCode(?:\s|$)/.test(line)) return false;
@@ -61,7 +64,16 @@ export async function listOpenCodeServers(
       return stateHome === config.desktopStateHome
         || (!stateHome && config.desktopStateHome === defaultStateHome);
     });
-  });
+  })
+    // A desktop service uses that app's own login. Prefer its metadata when a
+    // configured CLI address points to the same service.
+    .sort((left, right) => Number(Boolean(right.desktopStateHome)) - Number(Boolean(left.desktopStateHome)))
+    .filter((config) => {
+      const url = config.url.replace(/\/+$/, '');
+      if (seenUrls.has(url)) return false;
+      seenUrls.add(url);
+      return true;
+    });
   const servers = await Promise.all(visibleConfigs.map(async (config) => {
     try {
       const result = await createClient(config).v2.session.active({
@@ -69,16 +81,19 @@ export async function listOpenCodeServers(
         signal: AbortSignal.timeout(3000),
       });
       if (!readObjectRecord(readObjectRecord(result.data)?.data)) return null;
-      return { id: config.id ?? config.url, label: config.label ?? 'OpenCode', url: config.url };
+      return {
+        id: config.id ?? config.url,
+        label: config.label ?? 'OpenCode',
+        url: config.url,
+        source: config.desktopStateHome ? 'desktop' as const : 'configured' as const,
+      };
     } catch {
       return null;
     }
   }));
   return servers
     .filter((server): server is NonNullable<typeof server> => server !== null)
-    // A desktop service uses that app's own login. Offer those first so a
-    // separate console-managed CLI does not silently become the phone default.
-    .sort((left, right) => Number(right.id.startsWith('service:')) - Number(left.id.startsWith('service:')));
+    .map((server, index) => ({ ...server, isDefault: index === 0 }));
 }
 
 /** Creates one SDK client bound to the given server configuration. */
@@ -123,7 +138,8 @@ export async function readOpenCodeSessionInfo(
   providerSessionId: string,
   directory?: string,
 ): Promise<AnyRecord | null> {
-  for (const { client } of createOpenCodeServerClients()) {
+  const stored = sessionsDb.getSessionByProviderSessionId(providerSessionId, 'opencode');
+  for (const { client } of createOpenCodeServerClients().filter(({ config }) => !config.credentialId || config.id === stored?.open_code_server_id)) {
     try {
       const result = await client.v2.session.get(
         { sessionID: providerSessionId },

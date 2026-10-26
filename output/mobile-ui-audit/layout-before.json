@@ -1,0 +1,1922 @@
+[
+  {
+    "name": "projects",
+    "file": "projects-360x740-before.png",
+    "viewport": {
+      "w": 360,
+      "h": 740
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 360,
+      "height": 740,
+      "bottom": 740
+    },
+    "header": {
+      "x": 0,
+      "y": 0,
+      "width": 360,
+      "height": 42,
+      "bottom": 42
+    },
+    "footer": null,
+    "body": {
+      "x": 0,
+      "y": 42,
+      "width": 360,
+      "height": 698,
+      "bottom": 740
+    },
+    "bodyOverflow": false,
+    "scrollable": true,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "roles",
+    "file": "roles-360x740-before.png",
+    "viewport": {
+      "w": 360,
+      "h": 740
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 360,
+      "height": 740,
+      "bottom": 740
+    },
+    "header": {
+      "x": 0,
+      "y": 0,
+      "width": 360,
+      "height": 49,
+      "bottom": 49
+    },
+    "footer": {
+      "x": 0,
+      "y": 689,
+      "width": 360,
+      "height": 51,
+      "bottom": 740
+    },
+    "body": {
+      "x": 0,
+      "y": 49,
+      "width": 360,
+      "height": 640,
+      "bottom": 689
+    },
+    "bodyOverflow": false,
+    "scrollable": true,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "role-edit",
+    "file": "role-edit-360x740-before.png",
+    "viewport": {
+      "w": 360,
+      "h": 740
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 360,
+      "height": 740,
+      "bottom": 740
+    },
+    "header": {
+      "x": 0,
+      "y": 0,
+      "width": 360,
+      "height": 49,
+      "bottom": 49
+    },
+    "footer": {
+      "x": 0,
+      "y": 689,
+      "width": 360,
+      "height": 51,
+      "bottom": 740
+    },
+    "body": {
+      "x": 0,
+      "y": 49,
+      "width": 360,
+      "height": 640,
+      "bottom": 689
+    },
+    "bodyOverflow": false,
+    "scrollable": false,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "credentials",
+    "file": "credentials-360x740-before.png",
+    "viewport": {
+      "w": 360,
+      "h": 740
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 360,
+      "height": 740,
+      "bottom": 740
+    },
+    "header": {
+      "x": 0,
+      "y": 0,
+      "width": 360,
+      "height": 49,
+      "bottom": 49
+    },
+    "footer": {
+      "x": 0,
+      "y": 689,
+      "width": 360,
+      "height": 51,
+      "bottom": 740
+    },
+    "body": {
+      "x": 0,
+      "y": 49,
+      "width": 360,
+      "height": 640,
+      "bottom": 689
+    },
+    "bodyOverflow": false,
+    "scrollable": false,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "credential-edit",
+    "file": "credential-edit-360x740-before.png",
+    "viewport": {
+      "w": 360,
+      "h": 740
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 360,
+      "height": 740,
+      "bottom": 740
+    },
+    "header": {
+      "x": 0,
+      "y": 0,
+      "width": 360,
+      "height": 49,
+      "bottom": 49
+    },
+    "footer": {
+      "x": 0,
+      "y": 689,
+      "width": 360,
+      "height": 51,
+      "bottom": 740
+    },
+    "body": {
+      "x": 0,
+      "y": 49,
+      "width": 360,
+      "height": 640,
+      "bottom": 689
+    },
+    "bodyOverflow": false,
+    "scrollable": false,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "project",
+    "file": "project-360x740-before.png",
+    "viewport": {
+      "w": 360,
+      "h": 740
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 360,
+      "height": 740,
+      "bottom": 740
+    },
+    "header": {
+      "x": 0,
+      "y": 0,
+      "width": 360,
+      "height": 42,
+      "bottom": 42
+    },
+    "footer": null,
+    "body": {
+      "x": 0,
+      "y": 42,
+      "width": 360,
+      "height": 698,
+      "bottom": 740
+    },
+    "bodyOverflow": false,
+    "scrollable": false,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "project-empty-search",
+    "file": "project-empty-search-360x740-before.png",
+    "viewport": {
+      "w": 360,
+      "h": 740
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 360,
+      "height": 740,
+      "bottom": 740
+    },
+    "header": {
+      "x": 0,
+      "y": 0,
+      "width": 360,
+      "height": 42,
+      "bottom": 42
+    },
+    "footer": {
+      "x": 9,
+      "y": 488,
+      "width": 342,
+      "height": 47,
+      "bottom": 535
+    },
+    "body": {
+      "x": 0,
+      "y": 42,
+      "width": 360,
+      "height": 698,
+      "bottom": 740
+    },
+    "bodyOverflow": false,
+    "scrollable": false,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "new-task",
+    "file": "new-task-360x740-before.png",
+    "viewport": {
+      "w": 360,
+      "h": 740
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 360,
+      "height": 740,
+      "bottom": 740
+    },
+    "header": {
+      "x": 0,
+      "y": 0,
+      "width": 360,
+      "height": 49,
+      "bottom": 49
+    },
+    "footer": {
+      "x": 0,
+      "y": 689,
+      "width": 360,
+      "height": 51,
+      "bottom": 740
+    },
+    "body": {
+      "x": 0,
+      "y": 49,
+      "width": 360,
+      "height": 640,
+      "bottom": 689
+    },
+    "bodyOverflow": false,
+    "scrollable": false,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "conversation",
+    "file": "conversation-360x740-before.png",
+    "viewport": {
+      "w": 360,
+      "h": 740
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 360,
+      "height": 740,
+      "bottom": 740
+    },
+    "header": {
+      "x": 0,
+      "y": 0,
+      "width": 360,
+      "height": 42,
+      "bottom": 42
+    },
+    "footer": {
+      "x": 0,
+      "y": 689,
+      "width": 360,
+      "height": 51,
+      "bottom": 740
+    },
+    "body": {
+      "x": 0,
+      "y": 186,
+      "width": 360,
+      "height": 503,
+      "bottom": 689
+    },
+    "bodyOverflow": false,
+    "scrollable": true,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "pipeline",
+    "file": "pipeline-360x740-before.png",
+    "viewport": {
+      "w": 360,
+      "h": 740
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 360,
+      "height": 740,
+      "bottom": 740
+    },
+    "header": {
+      "x": 0,
+      "y": 0,
+      "width": 360,
+      "height": 42,
+      "bottom": 42
+    },
+    "footer": {
+      "x": 0,
+      "y": 689,
+      "width": 360,
+      "height": 51,
+      "bottom": 740
+    },
+    "body": {
+      "x": 0,
+      "y": 186,
+      "width": 360,
+      "height": 503,
+      "bottom": 689
+    },
+    "bodyOverflow": false,
+    "scrollable": false,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "task-edit",
+    "file": "task-edit-360x740-before.png",
+    "viewport": {
+      "w": 360,
+      "h": 740
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 360,
+      "height": 740,
+      "bottom": 740
+    },
+    "header": {
+      "x": 0,
+      "y": 0,
+      "width": 360,
+      "height": 49,
+      "bottom": 49
+    },
+    "footer": {
+      "x": 0,
+      "y": 689,
+      "width": 360,
+      "height": 51,
+      "bottom": 740
+    },
+    "body": {
+      "x": 0,
+      "y": 49,
+      "width": 360,
+      "height": 640,
+      "bottom": 689
+    },
+    "bodyOverflow": false,
+    "scrollable": false,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "skill",
+    "file": "skill-360x740-before.png",
+    "viewport": {
+      "w": 360,
+      "h": 740
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 360,
+      "height": 740,
+      "bottom": 740
+    },
+    "header": {
+      "x": 0,
+      "y": 0,
+      "width": 360,
+      "height": 49,
+      "bottom": 49
+    },
+    "footer": {
+      "x": 0,
+      "y": 682,
+      "width": 360,
+      "height": 58,
+      "bottom": 740
+    },
+    "body": {
+      "x": 0,
+      "y": 49,
+      "width": 360,
+      "height": 633,
+      "bottom": 682
+    },
+    "bodyOverflow": false,
+    "scrollable": false,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "projects",
+    "file": "projects-390x844-before.png",
+    "viewport": {
+      "w": 390,
+      "h": 844
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 844,
+      "bottom": 844
+    },
+    "header": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 42,
+      "bottom": 42
+    },
+    "footer": null,
+    "body": {
+      "x": 0,
+      "y": 42,
+      "width": 390,
+      "height": 802,
+      "bottom": 844
+    },
+    "bodyOverflow": false,
+    "scrollable": true,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "roles",
+    "file": "roles-390x844-before.png",
+    "viewport": {
+      "w": 390,
+      "h": 844
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 844,
+      "bottom": 844
+    },
+    "header": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 49,
+      "bottom": 49
+    },
+    "footer": {
+      "x": 0,
+      "y": 793,
+      "width": 390,
+      "height": 51,
+      "bottom": 844
+    },
+    "body": {
+      "x": 0,
+      "y": 49,
+      "width": 390,
+      "height": 744,
+      "bottom": 793
+    },
+    "bodyOverflow": false,
+    "scrollable": true,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "role-edit",
+    "file": "role-edit-390x844-before.png",
+    "viewport": {
+      "w": 390,
+      "h": 844
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 844,
+      "bottom": 844
+    },
+    "header": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 49,
+      "bottom": 49
+    },
+    "footer": {
+      "x": 0,
+      "y": 793,
+      "width": 390,
+      "height": 51,
+      "bottom": 844
+    },
+    "body": {
+      "x": 0,
+      "y": 49,
+      "width": 390,
+      "height": 744,
+      "bottom": 793
+    },
+    "bodyOverflow": false,
+    "scrollable": false,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "credentials",
+    "file": "credentials-390x844-before.png",
+    "viewport": {
+      "w": 390,
+      "h": 844
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 844,
+      "bottom": 844
+    },
+    "header": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 49,
+      "bottom": 49
+    },
+    "footer": {
+      "x": 0,
+      "y": 793,
+      "width": 390,
+      "height": 51,
+      "bottom": 844
+    },
+    "body": {
+      "x": 0,
+      "y": 49,
+      "width": 390,
+      "height": 744,
+      "bottom": 793
+    },
+    "bodyOverflow": false,
+    "scrollable": false,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "credential-edit",
+    "file": "credential-edit-390x844-before.png",
+    "viewport": {
+      "w": 390,
+      "h": 844
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 844,
+      "bottom": 844
+    },
+    "header": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 49,
+      "bottom": 49
+    },
+    "footer": {
+      "x": 0,
+      "y": 793,
+      "width": 390,
+      "height": 51,
+      "bottom": 844
+    },
+    "body": {
+      "x": 0,
+      "y": 49,
+      "width": 390,
+      "height": 744,
+      "bottom": 793
+    },
+    "bodyOverflow": false,
+    "scrollable": false,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "project",
+    "file": "project-390x844-before.png",
+    "viewport": {
+      "w": 390,
+      "h": 844
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 844,
+      "bottom": 844
+    },
+    "header": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 42,
+      "bottom": 42
+    },
+    "footer": null,
+    "body": {
+      "x": 0,
+      "y": 42,
+      "width": 390,
+      "height": 802,
+      "bottom": 844
+    },
+    "bodyOverflow": false,
+    "scrollable": false,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "project-empty-search",
+    "file": "project-empty-search-390x844-before.png",
+    "viewport": {
+      "w": 390,
+      "h": 844
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 844,
+      "bottom": 844
+    },
+    "header": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 42,
+      "bottom": 42
+    },
+    "footer": {
+      "x": 9,
+      "y": 592,
+      "width": 372,
+      "height": 47,
+      "bottom": 639
+    },
+    "body": {
+      "x": 0,
+      "y": 42,
+      "width": 390,
+      "height": 802,
+      "bottom": 844
+    },
+    "bodyOverflow": false,
+    "scrollable": false,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "new-task",
+    "file": "new-task-390x844-before.png",
+    "viewport": {
+      "w": 390,
+      "h": 844
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 844,
+      "bottom": 844
+    },
+    "header": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 49,
+      "bottom": 49
+    },
+    "footer": {
+      "x": 0,
+      "y": 793,
+      "width": 390,
+      "height": 51,
+      "bottom": 844
+    },
+    "body": {
+      "x": 0,
+      "y": 49,
+      "width": 390,
+      "height": 744,
+      "bottom": 793
+    },
+    "bodyOverflow": false,
+    "scrollable": false,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "conversation",
+    "file": "conversation-390x844-before.png",
+    "viewport": {
+      "w": 390,
+      "h": 844
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 844,
+      "bottom": 844
+    },
+    "header": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 42,
+      "bottom": 42
+    },
+    "footer": {
+      "x": 0,
+      "y": 793,
+      "width": 390,
+      "height": 51,
+      "bottom": 844
+    },
+    "body": {
+      "x": 0,
+      "y": 186,
+      "width": 390,
+      "height": 607,
+      "bottom": 793
+    },
+    "bodyOverflow": false,
+    "scrollable": true,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "pipeline",
+    "file": "pipeline-390x844-before.png",
+    "viewport": {
+      "w": 390,
+      "h": 844
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 844,
+      "bottom": 844
+    },
+    "header": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 42,
+      "bottom": 42
+    },
+    "footer": {
+      "x": 0,
+      "y": 793,
+      "width": 390,
+      "height": 51,
+      "bottom": 844
+    },
+    "body": {
+      "x": 0,
+      "y": 186,
+      "width": 390,
+      "height": 607,
+      "bottom": 793
+    },
+    "bodyOverflow": false,
+    "scrollable": false,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "task-edit",
+    "file": "task-edit-390x844-before.png",
+    "viewport": {
+      "w": 390,
+      "h": 844
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 844,
+      "bottom": 844
+    },
+    "header": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 49,
+      "bottom": 49
+    },
+    "footer": {
+      "x": 0,
+      "y": 793,
+      "width": 390,
+      "height": 51,
+      "bottom": 844
+    },
+    "body": {
+      "x": 0,
+      "y": 49,
+      "width": 390,
+      "height": 744,
+      "bottom": 793
+    },
+    "bodyOverflow": false,
+    "scrollable": false,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "skill",
+    "file": "skill-390x844-before.png",
+    "viewport": {
+      "w": 390,
+      "h": 844
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 844,
+      "bottom": 844
+    },
+    "header": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 49,
+      "bottom": 49
+    },
+    "footer": {
+      "x": 0,
+      "y": 786,
+      "width": 390,
+      "height": 58,
+      "bottom": 844
+    },
+    "body": {
+      "x": 0,
+      "y": 49,
+      "width": 390,
+      "height": 737,
+      "bottom": 786
+    },
+    "bodyOverflow": false,
+    "scrollable": false,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "projects",
+    "file": "projects-430x932-before.png",
+    "viewport": {
+      "w": 430,
+      "h": 932
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 430,
+      "height": 932,
+      "bottom": 932
+    },
+    "header": {
+      "x": 0,
+      "y": 0,
+      "width": 430,
+      "height": 42,
+      "bottom": 42
+    },
+    "footer": null,
+    "body": {
+      "x": 0,
+      "y": 42,
+      "width": 430,
+      "height": 890,
+      "bottom": 932
+    },
+    "bodyOverflow": false,
+    "scrollable": true,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "roles",
+    "file": "roles-430x932-before.png",
+    "viewport": {
+      "w": 430,
+      "h": 932
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 430,
+      "height": 932,
+      "bottom": 932
+    },
+    "header": {
+      "x": 0,
+      "y": 0,
+      "width": 430,
+      "height": 49,
+      "bottom": 49
+    },
+    "footer": {
+      "x": 0,
+      "y": 881,
+      "width": 430,
+      "height": 51,
+      "bottom": 932
+    },
+    "body": {
+      "x": 0,
+      "y": 49,
+      "width": 430,
+      "height": 832,
+      "bottom": 881
+    },
+    "bodyOverflow": false,
+    "scrollable": true,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "role-edit",
+    "file": "role-edit-430x932-before.png",
+    "viewport": {
+      "w": 430,
+      "h": 932
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 430,
+      "height": 932,
+      "bottom": 932
+    },
+    "header": {
+      "x": 0,
+      "y": 0,
+      "width": 430,
+      "height": 49,
+      "bottom": 49
+    },
+    "footer": {
+      "x": 0,
+      "y": 881,
+      "width": 430,
+      "height": 51,
+      "bottom": 932
+    },
+    "body": {
+      "x": 0,
+      "y": 49,
+      "width": 430,
+      "height": 832,
+      "bottom": 881
+    },
+    "bodyOverflow": false,
+    "scrollable": false,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "credentials",
+    "file": "credentials-430x932-before.png",
+    "viewport": {
+      "w": 430,
+      "h": 932
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 430,
+      "height": 932,
+      "bottom": 932
+    },
+    "header": {
+      "x": 0,
+      "y": 0,
+      "width": 430,
+      "height": 49,
+      "bottom": 49
+    },
+    "footer": {
+      "x": 0,
+      "y": 881,
+      "width": 430,
+      "height": 51,
+      "bottom": 932
+    },
+    "body": {
+      "x": 0,
+      "y": 49,
+      "width": 430,
+      "height": 832,
+      "bottom": 881
+    },
+    "bodyOverflow": false,
+    "scrollable": false,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "credential-edit",
+    "file": "credential-edit-430x932-before.png",
+    "viewport": {
+      "w": 430,
+      "h": 932
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 430,
+      "height": 932,
+      "bottom": 932
+    },
+    "header": {
+      "x": 0,
+      "y": 0,
+      "width": 430,
+      "height": 49,
+      "bottom": 49
+    },
+    "footer": {
+      "x": 0,
+      "y": 881,
+      "width": 430,
+      "height": 51,
+      "bottom": 932
+    },
+    "body": {
+      "x": 0,
+      "y": 49,
+      "width": 430,
+      "height": 832,
+      "bottom": 881
+    },
+    "bodyOverflow": false,
+    "scrollable": false,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "project",
+    "file": "project-430x932-before.png",
+    "viewport": {
+      "w": 430,
+      "h": 932
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 430,
+      "height": 932,
+      "bottom": 932
+    },
+    "header": {
+      "x": 0,
+      "y": 0,
+      "width": 430,
+      "height": 42,
+      "bottom": 42
+    },
+    "footer": null,
+    "body": {
+      "x": 0,
+      "y": 42,
+      "width": 430,
+      "height": 890,
+      "bottom": 932
+    },
+    "bodyOverflow": false,
+    "scrollable": false,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "project-empty-search",
+    "file": "project-empty-search-430x932-before.png",
+    "viewport": {
+      "w": 430,
+      "h": 932
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 430,
+      "height": 932,
+      "bottom": 932
+    },
+    "header": {
+      "x": 0,
+      "y": 0,
+      "width": 430,
+      "height": 42,
+      "bottom": 42
+    },
+    "footer": {
+      "x": 9,
+      "y": 680,
+      "width": 412,
+      "height": 47,
+      "bottom": 727
+    },
+    "body": {
+      "x": 0,
+      "y": 42,
+      "width": 430,
+      "height": 890,
+      "bottom": 932
+    },
+    "bodyOverflow": false,
+    "scrollable": false,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "new-task",
+    "file": "new-task-430x932-before.png",
+    "viewport": {
+      "w": 430,
+      "h": 932
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 430,
+      "height": 932,
+      "bottom": 932
+    },
+    "header": {
+      "x": 0,
+      "y": 0,
+      "width": 430,
+      "height": 49,
+      "bottom": 49
+    },
+    "footer": {
+      "x": 0,
+      "y": 881,
+      "width": 430,
+      "height": 51,
+      "bottom": 932
+    },
+    "body": {
+      "x": 0,
+      "y": 49,
+      "width": 430,
+      "height": 832,
+      "bottom": 881
+    },
+    "bodyOverflow": false,
+    "scrollable": false,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "conversation",
+    "file": "conversation-430x932-before.png",
+    "viewport": {
+      "w": 430,
+      "h": 932
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 430,
+      "height": 932,
+      "bottom": 932
+    },
+    "header": {
+      "x": 0,
+      "y": 0,
+      "width": 430,
+      "height": 42,
+      "bottom": 42
+    },
+    "footer": {
+      "x": 0,
+      "y": 881,
+      "width": 430,
+      "height": 51,
+      "bottom": 932
+    },
+    "body": {
+      "x": 0,
+      "y": 186,
+      "width": 430,
+      "height": 695,
+      "bottom": 881
+    },
+    "bodyOverflow": false,
+    "scrollable": true,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "pipeline",
+    "file": "pipeline-430x932-before.png",
+    "viewport": {
+      "w": 430,
+      "h": 932
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 430,
+      "height": 932,
+      "bottom": 932
+    },
+    "header": {
+      "x": 0,
+      "y": 0,
+      "width": 430,
+      "height": 42,
+      "bottom": 42
+    },
+    "footer": {
+      "x": 0,
+      "y": 881,
+      "width": 430,
+      "height": 51,
+      "bottom": 932
+    },
+    "body": {
+      "x": 0,
+      "y": 186,
+      "width": 430,
+      "height": 695,
+      "bottom": 881
+    },
+    "bodyOverflow": false,
+    "scrollable": false,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "task-edit",
+    "file": "task-edit-430x932-before.png",
+    "viewport": {
+      "w": 430,
+      "h": 932
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 430,
+      "height": 932,
+      "bottom": 932
+    },
+    "header": {
+      "x": 0,
+      "y": 0,
+      "width": 430,
+      "height": 49,
+      "bottom": 49
+    },
+    "footer": {
+      "x": 0,
+      "y": 881,
+      "width": 430,
+      "height": 51,
+      "bottom": 932
+    },
+    "body": {
+      "x": 0,
+      "y": 49,
+      "width": 430,
+      "height": 832,
+      "bottom": 881
+    },
+    "bodyOverflow": false,
+    "scrollable": false,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "skill",
+    "file": "skill-430x932-before.png",
+    "viewport": {
+      "w": 430,
+      "h": 932
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 430,
+      "height": 932,
+      "bottom": 932
+    },
+    "header": {
+      "x": 0,
+      "y": 0,
+      "width": 430,
+      "height": 49,
+      "bottom": 49
+    },
+    "footer": {
+      "x": 0,
+      "y": 881,
+      "width": 430,
+      "height": 51,
+      "bottom": 932
+    },
+    "body": {
+      "x": 0,
+      "y": 49,
+      "width": 430,
+      "height": 832,
+      "bottom": 881
+    },
+    "bodyOverflow": false,
+    "scrollable": false,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "projects",
+    "file": "projects-390x480-before.png",
+    "viewport": {
+      "w": 390,
+      "h": 480
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 480,
+      "bottom": 480
+    },
+    "header": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 42,
+      "bottom": 42
+    },
+    "footer": null,
+    "body": {
+      "x": 0,
+      "y": 42,
+      "width": 390,
+      "height": 438,
+      "bottom": 480
+    },
+    "bodyOverflow": false,
+    "scrollable": true,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "roles",
+    "file": "roles-390x480-before.png",
+    "viewport": {
+      "w": 390,
+      "h": 480
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 480,
+      "bottom": 480
+    },
+    "header": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 49,
+      "bottom": 49
+    },
+    "footer": {
+      "x": 0,
+      "y": 429,
+      "width": 390,
+      "height": 51,
+      "bottom": 480
+    },
+    "body": {
+      "x": 0,
+      "y": 49,
+      "width": 390,
+      "height": 380,
+      "bottom": 429
+    },
+    "bodyOverflow": false,
+    "scrollable": true,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "role-edit",
+    "file": "role-edit-390x480-before.png",
+    "viewport": {
+      "w": 390,
+      "h": 480
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 480,
+      "bottom": 480
+    },
+    "header": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 49,
+      "bottom": 49
+    },
+    "footer": {
+      "x": 0,
+      "y": 429,
+      "width": 390,
+      "height": 51,
+      "bottom": 480
+    },
+    "body": {
+      "x": 0,
+      "y": 49,
+      "width": 390,
+      "height": 380,
+      "bottom": 429
+    },
+    "bodyOverflow": false,
+    "scrollable": false,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "credentials",
+    "file": "credentials-390x480-before.png",
+    "viewport": {
+      "w": 390,
+      "h": 480
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 480,
+      "bottom": 480
+    },
+    "header": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 49,
+      "bottom": 49
+    },
+    "footer": {
+      "x": 0,
+      "y": 429,
+      "width": 390,
+      "height": 51,
+      "bottom": 480
+    },
+    "body": {
+      "x": 0,
+      "y": 49,
+      "width": 390,
+      "height": 380,
+      "bottom": 429
+    },
+    "bodyOverflow": false,
+    "scrollable": false,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "credential-edit",
+    "file": "credential-edit-390x480-before.png",
+    "viewport": {
+      "w": 390,
+      "h": 480
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 480,
+      "bottom": 480
+    },
+    "header": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 49,
+      "bottom": 49
+    },
+    "footer": {
+      "x": 0,
+      "y": 429,
+      "width": 390,
+      "height": 51,
+      "bottom": 480
+    },
+    "body": {
+      "x": 0,
+      "y": 49,
+      "width": 390,
+      "height": 380,
+      "bottom": 429
+    },
+    "bodyOverflow": false,
+    "scrollable": true,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "project",
+    "file": "project-390x480-before.png",
+    "viewport": {
+      "w": 390,
+      "h": 480
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 480,
+      "bottom": 480
+    },
+    "header": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 42,
+      "bottom": 42
+    },
+    "footer": null,
+    "body": {
+      "x": 0,
+      "y": 42,
+      "width": 390,
+      "height": 438,
+      "bottom": 480
+    },
+    "bodyOverflow": false,
+    "scrollable": false,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "project-empty-search",
+    "file": "project-empty-search-390x480-before.png",
+    "viewport": {
+      "w": 390,
+      "h": 480
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 480,
+      "bottom": 480
+    },
+    "header": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 42,
+      "bottom": 42
+    },
+    "footer": {
+      "x": 9,
+      "y": 228,
+      "width": 372,
+      "height": 47,
+      "bottom": 275
+    },
+    "body": {
+      "x": 0,
+      "y": 42,
+      "width": 390,
+      "height": 438,
+      "bottom": 480
+    },
+    "bodyOverflow": false,
+    "scrollable": false,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "new-task",
+    "file": "new-task-390x480-before.png",
+    "viewport": {
+      "w": 390,
+      "h": 480
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 480,
+      "bottom": 480
+    },
+    "header": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 49,
+      "bottom": 49
+    },
+    "footer": {
+      "x": 0,
+      "y": 429,
+      "width": 390,
+      "height": 51,
+      "bottom": 480
+    },
+    "body": {
+      "x": 0,
+      "y": 49,
+      "width": 390,
+      "height": 380,
+      "bottom": 429
+    },
+    "bodyOverflow": false,
+    "scrollable": false,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "conversation",
+    "file": "conversation-390x480-before.png",
+    "viewport": {
+      "w": 390,
+      "h": 480
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 480,
+      "bottom": 480
+    },
+    "header": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 42,
+      "bottom": 42
+    },
+    "footer": {
+      "x": 0,
+      "y": 429,
+      "width": 390,
+      "height": 51,
+      "bottom": 480
+    },
+    "body": {
+      "x": 0,
+      "y": 186,
+      "width": 390,
+      "height": 243,
+      "bottom": 429
+    },
+    "bodyOverflow": false,
+    "scrollable": true,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "pipeline",
+    "file": "pipeline-390x480-before.png",
+    "viewport": {
+      "w": 390,
+      "h": 480
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 480,
+      "bottom": 480
+    },
+    "header": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 42,
+      "bottom": 42
+    },
+    "footer": {
+      "x": 0,
+      "y": 429,
+      "width": 390,
+      "height": 51,
+      "bottom": 480
+    },
+    "body": {
+      "x": 0,
+      "y": 186,
+      "width": 390,
+      "height": 243,
+      "bottom": 429
+    },
+    "bodyOverflow": false,
+    "scrollable": true,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "task-edit",
+    "file": "task-edit-390x480-before.png",
+    "viewport": {
+      "w": 390,
+      "h": 480
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 480,
+      "bottom": 480
+    },
+    "header": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 49,
+      "bottom": 49
+    },
+    "footer": {
+      "x": 0,
+      "y": 429,
+      "width": 390,
+      "height": 51,
+      "bottom": 480
+    },
+    "body": {
+      "x": 0,
+      "y": 49,
+      "width": 390,
+      "height": 380,
+      "bottom": 429
+    },
+    "bodyOverflow": false,
+    "scrollable": false,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "skill",
+    "file": "skill-390x480-before.png",
+    "viewport": {
+      "w": 390,
+      "h": 480
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 480,
+      "bottom": 480
+    },
+    "header": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 49,
+      "bottom": 49
+    },
+    "footer": {
+      "x": 0,
+      "y": 422,
+      "width": 390,
+      "height": 58,
+      "bottom": 480
+    },
+    "body": {
+      "x": 0,
+      "y": 49,
+      "width": 390,
+      "height": 373,
+      "bottom": 422
+    },
+    "bodyOverflow": false,
+    "scrollable": false,
+    "errors": [],
+    "failures": []
+  }
+]

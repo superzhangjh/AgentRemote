@@ -120,6 +120,14 @@ test('mergeWorktree performs a regular --no-ff merge with a custom message', asy
   assert.deepEqual(mergeCall.args, ['merge', '--no-ff', 'feature/login', '-m', 'Land the login feature']);
 });
 
+test('task merge targets its selected linked checkout and leaves the root checkout untouched', async () => {
+  const { calls, runner } = createFakeRunner();
+  const result = await mergeWorktree({ projectPath: '/home/user/repo-worktrees/feature-login', targetWorktreePath: '/home/user/repo-worktrees/feature-login', worktreePath: '/home/user/repo' }, createDependencies(runner));
+  assert.equal(result.targetBranch, 'feature/login');
+  assert.equal(result.mergedBranch, 'main');
+  assert.equal(calls.find((call) => call.args[0] === 'merge')?.cwd, '/home/user/repo-worktrees/feature-login');
+});
+
 test('mergeWorktree rejects when the source worktree is dirty', async () => {
   const { runner } = createFakeRunner({ dirtyPaths: ['feature-login'] });
 

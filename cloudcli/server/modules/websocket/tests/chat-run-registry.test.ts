@@ -12,6 +12,20 @@ import {
 } from '@/modules/notifications/index.js';
 import { chatRunRegistry } from '@/modules/websocket/services/chat-run-registry.service.js';
 import { connectedClients } from '@/modules/websocket/services/websocket-state.service.js';
+import { clearExternalSessionActivity, isExternalSessionBusy, setExternalSessionActivity } from '@/modules/websocket/services/external-session-activity.service.js';
+
+test('a managed terminal event releases the bridge busy frame for its own turn', async () => {
+  await withIsolatedDatabase(() => {
+    sessionsDb.createAppSession('bridge-run', 'opencode', '/workspace/demo');
+    const run = chatRunRegistry.startRun({ appSessionId: 'bridge-run', provider: 'opencode', providerSessionId: null, connection: null, userId: null });
+    assert.ok(run);
+    setExternalSessionActivity('bridge-run', 'opencode', true);
+    assert.equal(isExternalSessionBusy('bridge-run'), true);
+    chatRunRegistry.completeRun('bridge-run', { exitCode: 0 });
+    assert.equal(isExternalSessionBusy('bridge-run'), false);
+    clearExternalSessionActivity();
+  });
+});
 
 /**
  * Minimal stand-in for a websocket connection: collects every JSON frame the
@@ -56,11 +70,20 @@ test('running task activity reaches only its user and reconnect sync clears comp
       const snapshot = reconnected.frames[0]?.payload;
       assert.ok(Array.isArray(snapshot));
       assert.equal(snapshot.length, 1);
+
+      // A permission prompt parks the run on the user; the phone must be told it
+      // is waiting rather than working.
+      run.writer.send({ kind: 'permission_request', toolName: 'Bash', sessionId: 'native-1', provider: 'claude' });
+      assert.deepEqual(owner.frames.at(-1)?.payload, {
+        sessionId: 'app-progress-1', provider: 'claude', title: 'Agent 任务',
+        detail: '等待审批', steps: 1, state: 'running', waiting: true,
+      });
+
       run.writer.send({ kind: 'complete', sessionId: 'native-1', provider: 'claude', exitCode: 0 });
       assert.deepEqual(owner.frames.at(-1)?.type, 'task_progress');
       assert.deepEqual(owner.frames.at(-1)?.payload, {
         sessionId: 'app-progress-1', provider: 'claude', title: 'Agent 任务',
-        detail: '正在运行 Bash', steps: 1, state: 'finished',
+        detail: '等待审批', steps: 1, state: 'finished', waiting: false,
       });
       syncDesktopTaskProgress(1, reconnected as never);
       assert.deepEqual(reconnected.frames.at(-1)?.payload, []);
@@ -389,5 +412,122 @@ test('startRun rejects a second concurrent run for the same session', async () =
       userId: null,
     });
     assert.ok(third);
+  });
+});
+
+test('a run outcome is persisted on the session and cleared by the next run', async () => {
+  await withIsolatedDatabase(() => {
+    sessionsDb.createAppSession('app-outcome-1', 'claude', '/workspace/demo');
+    const connection = new FakeConnection();
+
+    const failed = chatRunRegistry.startRun({
+      appSessionId: 'app-outcome-1',
+      provider: 'claude',
+      providerSessionId: null,
+      connection,
+      userId: null,
+    });
+    assert.ok(failed);
+    // Starting a fresh attempt clears any prior outcome.
+    assert.equal(sessionsDb.getSessionById('app-outcome-1')?.last_run_outcome, null);
+
+    failed.writer.send({ kind: 'complete', provider: 'claude', sessionId: 'native', exitCode: 1, success: false });
+    assert.equal(sessionsDb.getSessionById('app-outcome-1')?.last_run_outcome, 'error');
+
+    const interrupted = chatRunRegistry.startRun({
+      appSessionId: 'app-outcome-1',
+      provider: 'claude',
+      providerSessionId: null,
+      connection,
+      userId: null,
+    });
+    assert.ok(interrupted);
+    assert.equal(sessionsDb.getSessionById('app-outcome-1')?.last_run_outcome, null);
+
+    chatRunRegistry.completeRun('app-outcome-1', { exitCode: 0, aborted: true });
+    assert.equal(sessionsDb.getSessionById('app-outcome-1')?.last_run_outcome, 'interrupted');
+
+    // A successful run clears the interrupted marker too.
+    const succeeded = chatRunRegistry.startRun({
+      appSessionId: 'app-outcome-1',
+      provider: 'claude',
+      providerSessionId: null,
+      connection,
+      userId: null,
+    });
+    assert.ok(succeeded);
+    chatRunRegistry.completeRun('app-outcome-1', { exitCode: 0 });
+    assert.equal(sessionsDb.getSessionById('app-outcome-1')?.last_run_outcome, null);
+  });
+});
+
+test('a run with no originating connection streams to a session already watched', async () => {
+  await withIsolatedDatabase(() => {
+    sessionsDb.createAppSession('app-watch-1', 'codex', '/workspace/demo');
+    const watcher = new FakeConnection();
+    // The client opened the session while it was idle. A queued message is then
+    // claimed by the dispatcher, which starts a run with no socket of its own.
+    chatRunRegistry.subscribeSession('app-watch-1', watcher as never);
+
+    const run = chatRunRegistry.startRun({
+      appSessionId: 'app-watch-1',
+      provider: 'codex',
+      providerSessionId: null,
+      connection: null,
+      userId: null,
+    });
+    assert.ok(run);
+
+    run.writer.send({ kind: 'permission_request', requestId: 'req-1', toolName: 'Bash', provider: 'codex', sessionId: 'native-1' });
+    run.writer.send({ kind: 'stream_delta', provider: 'codex', sessionId: 'native-1', content: 'hi' });
+
+    // The watcher receives the approval prompt and stream live, without having
+    // to reconnect and re-subscribe.
+    assert.deepEqual(watcher.frames.map((frame) => frame.kind), ['permission_request', 'stream_delta']);
+    assert.equal(watcher.frames[0]?.sessionId, 'app-watch-1');
+  });
+});
+
+test('a run with an originating socket streams to that socket and every other watcher', async () => {
+  await withIsolatedDatabase(() => {
+    sessionsDb.createAppSession('app-watch-2', 'claude', '/workspace/demo');
+    const sender = new FakeConnection();
+    const secondTab = new FakeConnection();
+    chatRunRegistry.subscribeSession('app-watch-2', sender as never);
+    chatRunRegistry.subscribeSession('app-watch-2', secondTab as never);
+
+    const run = chatRunRegistry.startRun({
+      appSessionId: 'app-watch-2',
+      provider: 'claude',
+      providerSessionId: null,
+      connection: sender,
+      userId: null,
+    });
+    assert.ok(run);
+    run.writer.send({ kind: 'stream_delta', provider: 'claude', sessionId: 'native-2', content: 'hello' });
+
+    assert.deepEqual(sender.frames.map((frame) => frame.content), ['hello']);
+    assert.deepEqual(secondTab.frames.map((frame) => frame.content), ['hello']);
+  });
+});
+
+test('a closed socket is dropped from the watchers of a later run', async () => {
+  await withIsolatedDatabase(() => {
+    sessionsDb.createAppSession('app-watch-3', 'codex', '/workspace/demo');
+    const closed = new FakeConnection();
+    chatRunRegistry.subscribeSession('app-watch-3', closed as never);
+    chatRunRegistry.unsubscribeConnection(closed as never);
+
+    const run = chatRunRegistry.startRun({
+      appSessionId: 'app-watch-3',
+      provider: 'codex',
+      providerSessionId: null,
+      connection: null,
+      userId: null,
+    });
+    assert.ok(run);
+    run.writer.send({ kind: 'stream_delta', provider: 'codex', sessionId: 'native-3', content: 'gone' });
+
+    assert.deepEqual(closed.frames, []);
   });
 });

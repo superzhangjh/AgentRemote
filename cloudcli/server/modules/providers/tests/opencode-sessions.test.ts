@@ -9,6 +9,8 @@ import test from 'node:test';
 import { closeConnection, initializeDatabase, sessionsDb } from '@/modules/database/index.js';
 import { OpenCodeSessionSynchronizer } from '@/modules/providers/list/opencode/opencode-session-synchronizer.provider.js';
 import { OpenCodeSessionsProvider } from '@/modules/providers/list/opencode/opencode-sessions.provider.js';
+import { sessionsService } from '@/modules/providers/services/sessions.service.js';
+import { createProviderTokenUsageService } from '@/modules/providers/services/provider-token-usage.service.js';
 import { appendImagesInputTag } from '@/shared/image-attachments.js';
 
 const patchHomeDir = (nextHomeDir: string) => {
@@ -19,7 +21,7 @@ const patchHomeDir = (nextHomeDir: string) => {
   };
 };
 
-async function withIsolatedDatabase(runTest: () => void | Promise<void>): Promise<void> {
+async function withIsolatedDatabase<T>(runTest: () => T | Promise<T>): Promise<T> {
   const previousDatabasePath = process.env.DATABASE_PATH;
   const tempDirectory = await mkdtemp(path.join(os.tmpdir(), 'opencode-provider-db-'));
   const databasePath = path.join(tempDirectory, 'auth.db');
@@ -29,7 +31,7 @@ async function withIsolatedDatabase(runTest: () => void | Promise<void>): Promis
   await initializeDatabase();
 
   try {
-    await runTest();
+    return await runTest();
   } finally {
     closeConnection();
     if (previousDatabasePath === undefined) {
@@ -86,6 +88,8 @@ async function startServerStub(handlers: {
   messagePageSize?: number;
   /** Makes every message read answer 503, modelling a server busy with a turn. */
   failMessages?: boolean;
+  sessionInfo?: Record<string, unknown>;
+  catalog?: Record<string, unknown>;
 }): Promise<StubServer> {
   const connections = new Set<import('node:net').Socket>();
   const messageQueries: string[] = [];
@@ -104,6 +108,15 @@ async function startServerStub(handlers: {
       sendJson(200, {
         data: Number.isFinite(limit) && limit > 0 ? sessions.slice(0, limit) : sessions,
       });
+      return;
+    }
+
+    if (request.method === 'GET' && /^\/api\/session\/[^/]+$/.test(url.pathname) && handlers.sessionInfo) {
+      sendJson(200, { data: handlers.sessionInfo });
+      return;
+    }
+    if (request.method === 'GET' && url.pathname === '/config/providers') {
+      sendJson(200, handlers.catalog ?? { providers: [] });
       return;
     }
 
@@ -163,7 +176,9 @@ async function withServerEnv<T>(url: string, body: () => Promise<T>): Promise<T>
   process.env.OPENCODE_SERVER_URL = url;
   delete process.env.OPENCODE_SERVER_PASSWORD;
   try {
-    return await body();
+    // History resolves credential ownership through stored sessions, so even
+    // native-only server fixtures require an initialized isolated database.
+    return await withIsolatedDatabase(body);
   } finally {
     if (previousUrl === undefined) delete process.env.OPENCODE_SERVER_URL;
     else process.env.OPENCODE_SERVER_URL = previousUrl;
@@ -558,6 +573,7 @@ test('OpenCode sessions provider reads history and token usage from the server',
     assert.deepEqual(history.messages[3]?.toolResult, { content: 'ok', isError: false });
     assert.deepEqual(history.tokenUsage, {
       used: 42,
+      contextUsed: 42,
       inputTokens: 13,
       outputTokens: 20,
       breakdown: {
@@ -576,6 +592,75 @@ test('OpenCode sessions provider reads history and token usage from the server',
     restoreHomeDir();
     await rm(tempRoot, { recursive: true, force: true });
   }
+});
+
+test('OpenCode sessions provider falls back to the SQLite store when no server owns a finished session', { concurrency: false }, async () => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'opencode-session-sqlite-'));
+  const dataHome = path.join(tempRoot, '.local', 'share');
+  const restoreHomeDir = patchHomeDir(tempRoot);
+  const previousDataHome = process.env.XDG_DATA_HOME;
+  process.env.XDG_DATA_HOME = dataHome;
+  const databasePath = path.join(dataHome, 'opencode', 'opencode.db');
+  await mkdir(path.dirname(databasePath), { recursive: true });
+  const { default: Database } = await import('better-sqlite3');
+  const db = new Database(databasePath);
+  db.exec('CREATE TABLE session_v2 (id text PRIMARY KEY, directory text NOT NULL)');
+  db.exec('CREATE TABLE session_message (id text PRIMARY KEY, session_id text NOT NULL, type text NOT NULL, seq integer NOT NULL, time_created integer NOT NULL, data text NOT NULL)');
+  db.prepare('INSERT INTO session_v2 (id, directory) VALUES (?, ?)').run('finished-session', '/workspace');
+  db.prepare('INSERT INTO session_message (id, session_id, type, seq, time_created, data) VALUES (?, ?, ?, ?, ?, ?)')
+    .run('msg-user', 'finished-session', 'user', 1, 1_700_000_001_000, JSON.stringify({ time: { created: 1_700_000_001_000 }, text: 'Ship the fix.' }));
+  db.prepare('INSERT INTO session_message (id, session_id, type, seq, time_created, data) VALUES (?, ?, ?, ?, ?, ?)')
+    .run('msg-assistant', 'finished-session', 'assistant', 2, 1_700_000_002_000, JSON.stringify({ time: { created: 1_700_000_002_000 }, content: [{ type: 'text', text: 'Done.' }] }));
+  db.close();
+
+  // The reachable server answers an empty transcript for a conversation it no
+  // longer holds, which used to open as an empty page.
+  const stub = await startServerStub({ messages: () => [], legacyMessages: () => [] });
+  try {
+    const history = await withServerEnv(stub.url, () =>
+      new OpenCodeSessionsProvider().fetchHistory('finished-session'));
+
+    assert.equal(history.total, 2);
+    assert.equal(history.messages[0]?.role, 'user');
+    assert.equal(history.messages[0]?.content, 'Ship the fix.');
+    assert.equal(history.messages[1]?.role, 'assistant');
+    assert.equal(history.messages[1]?.content, 'Done.');
+  } finally {
+    await stub.close();
+    restoreHomeDir();
+    if (previousDataHome === undefined) delete process.env.XDG_DATA_HOME;
+    else process.env.XDG_DATA_HOME = previousDataHome;
+    await rm(tempRoot, { recursive: true, force: true });
+  }
+});
+
+test('OpenCode context uses the latest valid request and its catalog limit while session cost remains cumulative', { concurrency: false }, async () => {
+  const model: Record<string, unknown> = { name: 'Latest', limit: { context: 1_000_000 } };
+  const stub = await startServerStub({
+    sessionInfo: { id: 'native-context', model: { providerID: 'test', id: 'old' }, tokens: { input: 40_000_000, output: 9, cache: { read: 10 } } },
+    catalog: { providers: [{ id: 'test', models: { latest: model } }] },
+    messages: () => [
+      { id: 'old', type: 'assistant', model: { providerID: 'test', id: 'old' }, tokens: { input: 1000, output: 100 }, content: [] },
+      { id: 'latest', type: 'assistant', model: { providerID: 'test', id: 'latest' }, tokens: { input: 10, output: 5, cache: { read: 20 } }, content: [] },
+      { id: 'unfinished', type: 'assistant', tokens: { input: 0, output: 0 }, content: [] },
+    ],
+  });
+  try {
+    await withServerEnv(stub.url, async () => {
+      sessionsDb.createAppSession('app-context', 'opencode', '/workspace');
+      sessionsDb.assignProviderSessionId('app-context', 'native-context');
+      sessionsDb.pinOpenCodeServer('app-context', 'configured');
+      const service = createProviderTokenUsageService();
+      const result = await service.getSessionTokenUsage('app-context');
+      assert.equal(result.used, 40_000_019, 'role and task cost retain cumulative counters');
+      assert.equal(result.contextUsed, 35, 'an unfinished zero row cannot replace the latest valid request');
+      assert.equal(result.total, 1_000_000, 'capacity belongs to the latest request model, not the session default');
+      delete model.limit;
+      const unknownLimit = await service.getSessionTokenUsage('app-context');
+      assert.equal(unknownLimit.contextUsed, 35);
+      assert.equal(unknownLimit.total, undefined, 'no context capacity is invented when the catalog omits it');
+    });
+  } finally { await stub.close(); }
 });
 
 test('OpenCode history folds question answers and hides a dismissal abort', { concurrency: false }, async () => {
@@ -733,18 +818,20 @@ test('OpenCode history surfaces a retryable failure instead of an empty transcri
   }
 });
 
-test('OpenCode synchronizer preserves the title assigned when CloudCLI creates a session', { concurrency: false }, async () => {
+test('OpenCode synchronizer follows generated titles and desktop renames for app-mapped sessions', { concurrency: false }, async () => {
   const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'opencode-session-sync-app-'));
   const workspacePath = path.join(tempRoot, 'workspace');
   await mkdir(workspacePath, { recursive: true });
   const restoreHomeDir = patchHomeDir(tempRoot);
+  let title = 'OpenCode generated title';
+  let updated = 1_700_000_001_000;
   const stub = await startServerStub({
     sessions: () => [
       buildSessionInfo({
         id: 'oc-app-1',
         directory: workspacePath,
-        title: 'OpenCode generated title',
-        updated: 1_700_000_001_000,
+        title,
+        updated,
       }),
     ],
   });
@@ -754,9 +841,15 @@ test('OpenCode synchronizer preserves the title assigned when CloudCLI creates a
       sessionsDb.createAppSession('app-1', 'opencode', workspacePath, 'Fix the checkout crash');
       sessionsDb.assignProviderSessionId('app-1', 'oc-app-1');
 
-      await new OpenCodeSessionSynchronizer().synchronize();
+      const synchronizer = new OpenCodeSessionSynchronizer();
+      await synchronizer.synchronize();
 
-      assert.equal(sessionsDb.getSessionById('app-1')?.custom_name, 'Fix the checkout crash');
+      assert.equal(sessionsDb.getSessionById('app-1')?.custom_name, 'OpenCode generated title');
+      title = '电脑端修改后的名字';
+      updated += 1_000;
+      assert.equal(await synchronizer.synchronizeFile('opencode.db-wal'), 'app-1');
+      assert.equal(sessionsDb.getSessionById('app-1')?.custom_name, title);
+      assert.equal(sessionsDb.getAllSessions().length, 1);
     }));
   } finally {
     await stub.close();
@@ -805,17 +898,19 @@ test('OpenCode synchronizer replaces the creation placeholder with the generated
   }
 });
 
-test('OpenCode synchronizer keeps the stored title for indexed sessions', { concurrency: false }, async () => {
+test('OpenCode synchronizer refreshes stale indexed titles even before the scan cursor', { concurrency: false }, async () => {
   const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'opencode-session-sync-indexed-'));
   const workspacePath = path.join(tempRoot, 'workspace');
   await mkdir(workspacePath, { recursive: true });
   const restoreHomeDir = patchHomeDir(tempRoot);
+  const title = `  Updated\n desktop  title ${'x'.repeat(130)}  `;
+  const normalizedTitle = `Updated desktop title ${'x'.repeat(130)}`.slice(0, 120);
   const stub = await startServerStub({
     sessions: () => [
       buildSessionInfo({
         id: 'oc-indexed-1',
         directory: workspacePath,
-        title: 'OpenCode generated title',
+        title,
         updated: 1_700_000_001_000,
       }),
     ],
@@ -823,9 +918,52 @@ test('OpenCode synchronizer keeps the stored title for indexed sessions', { conc
 
   try {
     await withServerEnv(stub.url, () => withIsolatedDatabase(async () => {
-      await new OpenCodeSessionSynchronizer().synchronize();
+      sessionsDb.createSession('oc-indexed-1', 'opencode', workspacePath, 'Old generated title');
+      const synchronizer = new OpenCodeSessionSynchronizer();
+      const scanCursor = new Date(1_700_000_100_000);
+      assert.equal(await synchronizer.synchronize(scanCursor), 1);
+      assert.equal(sessionsDb.getSessionById('oc-indexed-1')?.custom_name, normalizedTitle);
+      // Compare normalized titles so whitespace and truncation do not force
+      // every later scan to rewrite this unchanged row.
+      assert.equal(await synchronizer.synchronize(scanCursor), 0);
+    }));
+  } finally {
+    await stub.close();
+    restoreHomeDir();
+    await rm(tempRoot, { recursive: true, force: true });
+  }
+});
 
-      assert.equal(sessionsDb.getSessionById('oc-indexed-1')?.custom_name, 'OpenCode generated title');
+test('OpenCode synchronizer preserves explicit app renames for imported and app-mapped sessions', { concurrency: false }, async () => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'opencode-session-sync-renamed-'));
+  const workspacePath = path.join(tempRoot, 'workspace');
+  await mkdir(workspacePath, { recursive: true });
+  const restoreHomeDir = patchHomeDir(tempRoot);
+  let title = 'OpenCode generated title';
+  const stub = await startServerStub({
+    sessions: () => [
+      buildSessionInfo({ id: 'oc-imported-1', directory: workspacePath, title }),
+      buildSessionInfo({ id: 'oc-mapped-1', directory: workspacePath, title }),
+    ],
+  });
+
+  try {
+    await withServerEnv(stub.url, () => withIsolatedDatabase(async () => {
+      sessionsDb.createAppSession('app-renamed-1', 'opencode', workspacePath, 'Initial prompt title');
+      sessionsDb.assignProviderSessionId('app-renamed-1', 'oc-mapped-1');
+      const synchronizer = new OpenCodeSessionSynchronizer();
+      await synchronizer.synchronize();
+
+      for (const sessionId of ['oc-imported-1', 'app-renamed-1']) {
+        await sessionsService.renameSessionById(sessionId, `APP title ${sessionId}`);
+        assert.equal(sessionsDb.getSessionById(sessionId)?.is_name_customized, 1);
+      }
+
+      title = 'Later desktop rename';
+      await synchronizer.synchronize();
+      for (const sessionId of ['oc-imported-1', 'app-renamed-1']) {
+        assert.equal(sessionsDb.getSessionById(sessionId)?.custom_name, `APP title ${sessionId}`);
+      }
     }));
   } finally {
     await stub.close();

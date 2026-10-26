@@ -1,7 +1,7 @@
 import { AlertCircle } from 'lucide-react';
 
 type AuthErrorAlertProps = {
-  errorMessage: string;
+  errorMessage: unknown;
 };
 
 /** Rendered by the auth module's LoginForm and SetupForm to surface submit and session errors. */
@@ -10,13 +10,21 @@ export default function AuthErrorAlert({ errorMessage }: AuthErrorAlertProps) {
     return null;
   }
 
+  const messageText = typeof errorMessage === 'string'
+    ? errorMessage
+    : typeof (errorMessage as { message?: unknown })?.message === 'string'
+      ? (errorMessage as { message: string }).message
+      : typeof (errorMessage as { error?: unknown })?.error === 'string'
+        ? (errorMessage as { error: string }).error
+        : String(errorMessage);
+
   return (
     <div
       role="alert"
       className="flex items-start gap-2.5 rounded-xl border border-destructive/30 bg-destructive/10 p-3 text-destructive"
     >
       <AlertCircle className="mt-0.5 h-4 w-4 flex-shrink-0" />
-      <p className="text-sm leading-relaxed">{errorMessage}</p>
+      <p className="text-sm leading-relaxed">{messageText}</p>
     </div>
   );
 }

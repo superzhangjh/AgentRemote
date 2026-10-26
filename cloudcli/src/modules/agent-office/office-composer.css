@@ -1,0 +1,115 @@
+.office-composer { flex: none; min-width: 0; padding: 10px 14px max(10px, env(safe-area-inset-bottom)); color: var(--office-ink, #1b2b43); background: #ffffff; border-top: 1px solid #f1f5f9; box-shadow: none; }
+.office-composer-options { display: flex; align-items: center; gap: 8px; min-width: 0; padding-bottom: 6px; flex-wrap: wrap; }
+.office-composer-options > .office-web-choice { display: flex; flex-direction: row; align-items: center; gap: 8px; width: 100%; min-width: 0; }
+.office-composer-options > .office-web-choice > span, .office-composer-options > .office-web-choice > label { flex: none; }
+.office-composer-options > .office-web-choice > .office-web-choice-label { margin-bottom: 0; }
+.office-composer-options > .office-web-choice > details { flex: 1; min-width: 0; }
+.office-composer-options > .office-web-choice > details > summary { min-width: 0; overflow: hidden; }
+.office-composer-options > .office-web-choice > details > summary > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.office-composer-options > .office-web-choice .office-choice-identity > span:not(.office-role-avatar) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.office-root .office-composer textarea, .office-composer textarea { display: block; width: 100%; min-height: 48px; max-height: 144px; margin: 0; padding: 10px 14px; resize: none; outline: none; border: 1px solid transparent; border-radius: 16px; background: #f8fafc; color: inherit; font: inherit; font-size: 15px; line-height: 1.45; overflow-y: auto; transition: all 0.15s ease; }
+.office-composer-options > details { width: 100%; max-height: min(35dvh, 260px); overflow-y: auto; }
+.office-composer textarea:focus { border-color: #3b82f6; background: #ffffff; box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.1); }
+.office-composer-toolbar, .office-composer-tools { display: flex; align-items: center; gap: 5px; }
+.office-composer-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 6px; }
+.office-composer-submit-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.office-composer-toolbar-options { margin-left: auto; }
+.office-root .office-auto-assign-switch, .office-auto-assign-switch {
+  position: relative;
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: 20px;
+  background: #f1f5f9;
+  border: none;
+  margin: 0;
+  color: var(--office-ink, #334155);
+  font-size: 11px;
+  font-weight: 550;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.office-root .office-auto-assign-switch:hover {
+  background: #e2e8f0;
+}
+.office-root .office-auto-assign-switch input { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; margin: 0; padding: 0; border: 0; appearance: none; -webkit-appearance: none; opacity: 0 !important; cursor: pointer; }
+.office-switch-track { display: inline-flex; align-items: center; flex: none; width: 30px; height: 18px; padding: 2px; border-radius: 10px; background: #a7b6ca; transition: background .15s; }
+.office-switch-track::after { content: ''; width: 14px; height: 14px; border-radius: 50%; background: white; box-shadow: 0 1px 3px #1b2b4330; transition: transform .15s; }
+.office-auto-assign-switch input:checked + .office-switch-track { background: var(--office-accent); }
+.office-auto-assign-switch input:checked + .office-switch-track::after { transform: translateX(12px); }
+.office-auto-assign-switch input:focus-visible + .office-switch-track { outline: 2px solid var(--office-accent); outline-offset: 3px; }
+.office-auto-assign-switch:has(input:disabled) { opacity: .45; }
+.office-root .office-running-send-mode, .office-running-send-mode { display: flex; flex-direction: row; align-items: center; gap: 6px; margin: 0 0 0 auto; font-size: 12px; color: var(--office-muted); }
+.office-root .office-running-send-mode select { width: auto; min-height: 28px; margin: 0; padding: 3px 6px; font-size: 12px; }
+.office-reply-draft { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; padding: 5px 8px; border-left: 3px solid var(--office-accent); background: var(--office-soft); font-size: 12px; color: var(--office-muted); }
+.office-reply-draft > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.office-reply-draft > button { min-height: 26px; min-width: 26px; padding: 2px; }
+.office-composer button, .office-root .office-composer-toolbar button { display: inline-flex; align-items: center; justify-content: center; flex: none; min-width: 36px; min-height: 36px; padding: 6px; border: 0; border-radius: var(--office-control-radius, 10px); background: transparent; color: var(--office-muted, #63748b); cursor: pointer; }
+.office-composer button:disabled { opacity: .45; cursor: default; }
+.office-composer button:focus-visible { outline: 2px solid var(--office-accent, #1764d9); outline-offset: 2px; }
+.office-composer .office-composer-send, .office-root .office-composer-toolbar .office-composer-send { width: 38px; height: 38px; padding: 8px; border-radius: 50%; background: #2563eb; color: #fff; border: none; box-shadow: none; transition: all 0.15s ease; }
+.office-composer .office-composer-send:hover { background: #1d4ed8; }
+.office-composer .office-composer-retry, .office-root .office-composer-toolbar .office-composer-retry {
+  width: 40px;
+  height: 40px;
+  padding: 8px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #2563eb, #1d4ed8);
+  color: #fff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4), 0 3px 10px rgba(37, 99, 235, 0.25);
+  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.office-composer .office-composer-retry:hover {
+  background: linear-gradient(135deg, #1d4ed8, #1e40af);
+  transform: translateY(-1px);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4), 0 4px 14px rgba(37, 99, 235, 0.35);
+}
+.office-composer .office-composer-retry:active {
+  transform: translateY(0);
+}
+.office-retry-icon { flex: none; }
+.office-composer .office-composer-configure { font-size: 12px; }
+.office-composer .is-recording { background: #fff0ef; color: #b33a35; }
+.office-composer-status { padding: 5px 2px 0; color: var(--office-muted, #63748b); font-size: 12px; overflow-wrap: anywhere; }
+.office-composer-status[role=alert] { color: #b33a35; }
+.office-composer-attachments { display: flex; gap: 6px; overflow-x: auto; margin: 0; padding: 0 0 7px; list-style: none; }
+.office-composer-attachment { display: flex; gap: 6px; align-items: center; flex: 0 0 auto; max-width: min(270px, 90%); border: 1px solid var(--office-line, #dfe7f1); border-radius: var(--office-control-radius, 10px); padding: 4px 5px; background: var(--office-surface, #f7f9fd); }
+.office-composer-attachment img { width: 38px; height: 38px; border-radius: 4px; object-fit: cover; }
+.office-composer-attachment-name { min-width: 0; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.office-composer-attachment-name small { display: block; font-size: 10px; color: var(--office-muted, #63748b); overflow: hidden; text-overflow: ellipsis; }
+.office-composer-attachment.is-failed { border-color: #dfa9a5; }
+.office-composer-attachment button { min-width: 30px; min-height: 32px; padding: 4px; }
+.office-composer-spin { animation: office-composer-spin 1s linear infinite; }
+@keyframes office-composer-spin { to { transform: rotate(360deg); } }
+.office-message-attachments { margin: 5px 0; min-width: 0; max-width: 100%; }
+.office-message-attachments > div { gap: 5px; justify-content: flex-start; }
+.office-message-attachments img { max-width: 100%; }
+@media (prefers-reduced-motion: reduce) { .office-composer-spin { animation: none; } }
+@media (max-height: 540px) { .office-composer { padding-top: 5px; } .office-composer-options { padding-bottom: 3px; } .office-root .office-composer textarea, .office-composer textarea { min-height: 40px; max-height: 80px; padding: 5px 8px; } .office-composer-options > details { max-height: 120px; } }
+
+.office-composer-running { display: flex; align-items: center; gap: 5px; padding: 4px 2px 0; font-size: 11px; color: var(--office-accent); overflow-wrap: anywhere; }
+/* The stop control reuses the send button's slot and size, only its colour changes. */
+.office-root .office-composer-toolbar .office-composer-stop { background: #c0453f; color: #fff; box-shadow: 0 2px 5px #c0453f2e; }
+
+/* Permission mode picker: a compact toolbar button with an anchored menu. */
+.office-permission-menu { position: relative; flex: none; }
+.office-composer .office-permission-menu > summary { display: inline-flex; align-items: center; gap: 4px; min-height: 36px; padding: 6px 8px; border: 0; border-radius: var(--office-control-radius, 10px); background: transparent; color: var(--office-muted, #63748b); font-size: 12px; list-style: none; cursor: pointer; }
+.office-permission-menu > summary::-webkit-details-marker { display: none; }
+.office-permission-menu[open] > summary { background: var(--office-soft, #eaf3ff); color: var(--office-accent, #1764d9); }
+.office-permission-menu[data-mode=bypassPermissions] > summary { color: #b4622a; }
+.office-permission-menu[data-mode=plan] > summary { color: var(--office-accent, #1764d9); }
+.office-permission-options { position: absolute; bottom: calc(100% + 6px); left: 0; z-index: 45; display: flex; flex-direction: column; gap: 2px; min-width: 160px; padding: 4px; border: 1px solid var(--office-line, #dfe7f1); border-radius: 14px; background: var(--office-paper, #fff); box-shadow: var(--office-menu-shadow, 0 12px 36px #233b5c16); }
+.office-permission-menu:not([open]) > .office-permission-options { display: none; }
+.office-composer .office-permission-options button { display: flex; align-items: center; justify-content: flex-start; gap: 8px; width: 100%; min-width: 0; min-height: 34px; padding: 6px 8px; border: 0; border-radius: 6px; background: transparent; color: inherit; font-size: 12px; text-align: left; }
+.office-composer .office-permission-options button[aria-checked=true] { background: var(--office-soft, #eaf3ff); color: var(--office-accent, #1764d9); }
+
+/* The '@' mention list floats above the input so the draft never shifts while it is open. */
+.office-composer-mention-wrap { position: relative; }
+.office-composer-mentions { position: absolute; right: 0; bottom: calc(100% + 4px); left: 0; z-index: 40; display: flex; flex-direction: column; gap: 2px; max-height: 220px; padding: 4px; overflow-y: auto; border: 1px solid var(--office-line, #dfe7f1); border-radius: 14px; background: var(--office-paper, #fff); box-shadow: var(--office-menu-shadow, 0 12px 36px #233b5c16); }
+.office-composer .office-composer-mentions button { display: flex; align-items: center; justify-content: flex-start; gap: 8px; width: 100%; min-width: 0; min-height: 34px; padding: 5px 8px; border: 0; border-radius: 6px; background: transparent; color: inherit; font-size: 13px; text-align: left; }
+.office-composer .office-composer-mentions button[aria-selected=true] { background: var(--office-soft, #eaf3ff); color: var(--office-accent, #1764d9); }

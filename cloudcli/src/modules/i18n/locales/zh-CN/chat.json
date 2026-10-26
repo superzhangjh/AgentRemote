@@ -78,6 +78,14 @@
   "usageLimit": {
     "resetAt": "Claude 使用限制已达到。您的限制将在 **{{time}} {{timezone}}** - {{date}} 重置"
   },
+  "quotaWarning": {
+    "title": "{{provider}} 额度已用完",
+    "accountDetail": "该账号的额度已用尽，暂时无法发送新消息。",
+    "accountReset": "该账号的额度已用尽，预计 {{time}} 重置。",
+    "messageDetail": "该服务提示用量已达上限，暂时无法继续。",
+    "messageReset": "该服务提示用量已达上限，预计 {{time}} 重置。",
+    "dismiss": "关闭"
+  },
   "codex": {
     "permissionMode": "权限模式",
     "modes": {
@@ -99,6 +107,10 @@
   "voice": {
     "input": "语音输入",
     "stopRecording": "停止录音",
+    "listening": "正在聆听",
+    "soundLevel": "声音强度",
+    "speakNow": "请开始说话…",
+    "recognizing": "正在识别…",
     "transcribing": "转写中…",
     "speak": "朗读",
     "stopSpeaking": "停止",
@@ -122,6 +134,7 @@
     "attachFiles": "附加文件",
     "attachImages": "附加图片",
     "send": "发送",
+    "sending": "发送中…",
     "stop": "停止",
     "hintText": {
       "ctrlEnter": "Ctrl+Enter 发送 • Shift+Enter 换行 • Tab 切换模式 • / 斜杠命令",
@@ -157,6 +170,8 @@
       "cursor": "准备好使用带有 {{model}} 的 Cursor。请在下方开始输入您的消息。",
       "codex": "准备好使用带有 {{model}} 的 Codex。请在下方开始输入您的消息。",
       "opencode": "准备好使用带有 {{model}} 的 OpenCode。请在下方开始输入您的消息。",
+      "gemini": "准备好使用带有 {{model}} 的 Gemini。请在下方开始输入您的消息。",
+      "antigravity": "准备好使用带有 {{model}} 的 Antigravity。请在下方开始输入您的消息。",
       "default": "请在上方选择一个提供者以开始"
     },
     "pressToSearch": "按 <kbd>{{shortcut}}</kbd> 搜索会话、文件和提交"
@@ -246,7 +261,10 @@
   },
   "message": {
     "editAndResend": "编辑并重新发送",
-    "forkFromHere": "从此处派生"
+    "forkFromHere": "从此处派生",
+    "resend": "重新发送",
+    "resendError": "发送出错，点击重新发送",
+    "resendInterrupted": "已被中断，点击重新发送"
   },
   "composer": {
     "editing": {

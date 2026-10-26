@@ -9,6 +9,7 @@ import type {
 import { AppError, normalizeProjectPath } from '@/shared/utils.js';
 import {
   listWorktreePorcelainEntries,
+  findWorktreeEntryByPath,
   validateWorktreeBranchName,
 } from '@/modules/worktrees/services/worktree-git.service.js';
 
@@ -86,7 +87,7 @@ export async function createWorktree(
   if (branchExists) {
     await runGit(['worktree', 'add', worktreePath, branch], repositoryRoot);
   } else {
-    const baseBranch = input.baseBranch?.trim() || entries[0].branch;
+    const baseBranch = input.baseBranch?.trim() || findWorktreeEntryByPath(entries, input.projectPath).branch;
     if (!baseBranch) {
       throw new AppError('Cannot determine a base branch (main worktree is detached)', {
         code: 'WORKTREE_BASE_BRANCH_UNKNOWN',

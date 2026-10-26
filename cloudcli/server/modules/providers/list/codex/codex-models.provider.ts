@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -143,9 +143,20 @@ const CODEX_CONFIG_PATH = path.join(os.homedir(), '.codex', 'config.toml');
 /** Provider registry model adapter for Codex predefined models and active config. */
 export class CodexProviderModels implements IProviderModels {
   private catalogPromise: Promise<ProviderModelsDefinition> | null = null;
+  private catalogLauncher = '';
 
   async getSupportedModels(): Promise<ProviderModelsDefinition> {
-    this.catalogPromise ??= this.loadSupportedModels();
+    let launcher = '';
+    try {
+      const path = codexAppServer.getLauncherPath();
+      launcher = `${path}:${(await stat(path)).mtimeMs}`;
+    } catch {
+      // The fallback catalog still works when the CLI is temporarily missing.
+    }
+    if (!this.catalogPromise || launcher !== this.catalogLauncher) {
+      this.catalogLauncher = launcher;
+      this.catalogPromise = this.loadSupportedModels();
+    }
     return this.catalogPromise;
   }
 
