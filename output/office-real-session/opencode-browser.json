@@ -1,0 +1,13 @@
+{
+  "taskId": "c8113d98-520d-4e98-85fa-224714dd3c04",
+  "logs": [
+    {
+      "path": "/api/tasks/c8113d98-520d-4e98-85fa-224714dd3c04/switch",
+      "status": 201
+    },
+    {
+      "path": "/api/tasks/c8113d98-520d-4e98-85fa-224714dd3c04/message",
+      "status": 200
+    }
+  ]
+}

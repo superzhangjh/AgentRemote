@@ -1,0 +1,16 @@
+{
+  "status": "restored",
+  "previewPort": 3002,
+  "rootCause": "108MB binary patch exceeded 10MB git stdout maxBuffer",
+  "fix": "Git native --output to temporary patch, finally cleanup, quiet commit and merge summaries",
+  "worker": "fix_workspace_seed",
+  "tests": {
+    "passed": 152,
+    "failed": 0
+  },
+  "build": "passed",
+  "typecheck": "passed",
+  "lint": "passed with pre-existing warnings; changed files zero warnings",
+  "recovery": "Backed up DB and work-items rows, removed three never-started duplicate recovery work items preserving timeline and branches; retried original frontend and backend; pending original frontend followup and QA remain in dependency order",
+  "remaining": "Backend employee asks approval for git status/log and quota source read; original product changes still executing"
+}

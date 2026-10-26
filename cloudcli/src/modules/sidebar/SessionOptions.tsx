@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { Check, Edit2, GitBranch, MoreHorizontal, Trash2, X } from 'lucide-react';
+import { Check, Edit2, GitBranch, MoreHorizontal, Shuffle, Trash2, X } from 'lucide-react';
 import type { TFunction } from 'i18next';
 
 import { ActionMenu } from '@/shared/ui';
@@ -29,6 +29,8 @@ type SessionOptionsProps = {
   onDeleteSession: (sessionId: string, sessionTitle: string) => void;
   /** Bound by the caller, which owns the session object the fork needs. */
   onFork?: () => void;
+  /** Opens the picker that continues this conversation in another agent. */
+  onHandoff?: () => void;
   /** Withheld where the row has nowhere to send a delete. */
   canDelete?: boolean;
   className?: string;
@@ -58,6 +60,7 @@ export default function SessionOptions({
   onSaveEditingSession,
   onDeleteSession,
   onFork,
+  onHandoff,
   canDelete = true,
   className,
   t,
@@ -181,6 +184,15 @@ export default function SessionOptions({
               description: 'Continue from a copy, leaving this one untouched.',
               icon: GitBranch,
               onSelect: onFork,
+            }] : []),
+            ...(onHandoff && !isProcessing ? [{
+              key: 'handoff',
+              label: t('sessions.continueWithAgent', { defaultValue: '用其他 agent 继续' }),
+              description: t('sessions.continueWithAgentDescription', {
+                defaultValue: '把当前对话交接给另一个 agent 继续。',
+              }),
+              icon: Shuffle,
+              onSelect: onHandoff,
             }] : []),
             ...(canDelete && !isProcessing ? [{
               key: 'delete',

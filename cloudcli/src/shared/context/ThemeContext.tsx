@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 
+import { UI_THEME_COLORS } from '@/shared/constants';
 import {
   readUserPreference,
   subscribeToUserPreferences,
@@ -55,33 +56,11 @@ export const ThemeProvider = ({ children }: { children: ReactNode }) => {
   // theme had been fetched — writing this device's system default over the
   // theme the user actually chose on another one.
   useEffect(() => {
-    if (isDarkMode) {
-      document.documentElement.classList.add('dark');
-
-      // Update iOS status bar style and theme color for dark mode
-      const statusBarMeta = document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]');
-      if (statusBarMeta) {
-        statusBarMeta.setAttribute('content', 'black-translucent');
-      }
-
-      const themeColorMeta = document.querySelector('meta[name="theme-color"]');
-      if (themeColorMeta) {
-        themeColorMeta.setAttribute('content', '#141414'); // Dark background color (hsl(0 0% 8%))
-      }
-    } else {
-      document.documentElement.classList.remove('dark');
-
-      // Update iOS status bar style and theme color for light mode
-      const statusBarMeta = document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]');
-      if (statusBarMeta) {
-        statusBarMeta.setAttribute('content', 'default');
-      }
-
-      const themeColorMeta = document.querySelector('meta[name="theme-color"]');
-      if (themeColorMeta) {
-        themeColorMeta.setAttribute('content', '#f6f4ef'); // Light background color (warm cream)
-      }
-    }
+    document.documentElement.classList.toggle('dark', isDarkMode);
+    // Office owns a light surface while retaining the user's shared-screen preference.
+    const officeIsLight = document.documentElement.dataset.officeTheme === 'light';
+    document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]')?.setAttribute('content', isDarkMode && !officeIsLight ? 'black-translucent' : 'default');
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', officeIsLight ? UI_THEME_COLORS.office : isDarkMode ? UI_THEME_COLORS.dark : UI_THEME_COLORS.light);
   }, [isDarkMode]);
 
   // Listen for system theme changes

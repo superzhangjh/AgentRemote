@@ -1,6 +1,7 @@
 import path from 'node:path';
 
 import { projectsDb, sessionsDb } from '@/modules/database/index.js';
+import { credentialProfilesService } from '@/modules/providers/index.js';
 import { generateDisplayName } from '@/modules/projects/index.js';
 import { connectedClients, WS_OPEN_STATE } from '@/modules/websocket/services/websocket-state.service.js';
 import type { SessionUpsertedEvent } from '@/shared/types.js';
@@ -27,6 +28,13 @@ async function buildSessionUpsertedEvent(
   const row = sessionsDb.getSessionById(sessionIdOrProviderSessionId)
     ?? sessionsDb.getSessionByProviderSessionId(sessionIdOrProviderSessionId);
   if (!row || row.isArchived) {
+    return null;
+  }
+
+  // Worker execution sessions are internal to a task; announcing them would put
+  // a hidden delegate in the sidebar. The task/worker UI reads them from the
+  // task view instead.
+  if (row.role === 'worker') {
     return null;
   }
 
@@ -63,15 +71,17 @@ async function buildSessionUpsertedEvent(
   };
 }
 
-function sendToConnectedClients(payloads: string[]): void {
-  if (payloads.length === 0) {
+function sendToConnectedClients(events: SessionUpsertedEvent[]): void {
+  if (events.length === 0) {
     return;
   }
 
   connectedClients.forEach((client) => {
     if (client.readyState === WS_OPEN_STATE) {
-      for (const payload of payloads) {
-        client.send(payload);
+      for (const event of events) {
+        if (credentialProfilesService.canAccessSession(client.userId ?? null, event.sessionId)) {
+          client.send(JSON.stringify(event));
+        }
       }
     }
   });
@@ -88,7 +98,7 @@ export async function broadcastSessionUpserted(
 ): Promise<void> {
   const event = await buildSessionUpsertedEvent(sessionIdOrProviderSessionId, reason);
   if (event) {
-    sendToConnectedClients([JSON.stringify(event)]);
+    sendToConnectedClients([event]);
   }
 }
 
@@ -99,16 +109,17 @@ export async function broadcastSessionUpserted(
  */
 export async function broadcastSessionUpsertedBatch(
   sessionIds: Iterable<string>,
+  reason?: SessionUpsertedEvent['reason'],
 ): Promise<void> {
-  const payloads: string[] = [];
+  const events: SessionUpsertedEvent[] = [];
   for (const sessionId of sessionIds) {
-    const event = await buildSessionUpsertedEvent(sessionId);
+    const event = await buildSessionUpsertedEvent(sessionId, reason);
     if (event) {
-      payloads.push(JSON.stringify(event));
+      events.push(event);
     }
   }
 
-  sendToConnectedClients(payloads);
+  sendToConnectedClients(events);
 }
 
 /** @internal Exported for the broadcast tests, which assert the payload shape directly. */

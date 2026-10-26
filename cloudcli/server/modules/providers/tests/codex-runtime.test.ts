@@ -3,10 +3,70 @@ import test from 'node:test';
 
 import { codexAppServer } from '@/modules/providers/list/codex/codex-app-server.client.js';
 import { codexRuntime } from '@/modules/providers/list/codex/codex-runtime.provider.js';
+import { CodexSessionsProvider } from '@/modules/providers/list/codex/codex-sessions.provider.js';
 import type { ProviderRuntimeContext } from '@/shared/index.js';
 
+test('Codex guidance addresses the active native thread and does not interrupt or start a second turn', async (t) => {
+  let finish!: () => void;
+  let threadReady!: () => void;
+  const ready = new Promise<void>((resolve) => { threadReady = resolve; });
+  const guidance: Array<[string, string]> = [];
+  t.mock.method(codexAppServer, 'steerTurn', async (threadId: string, content: string) => { guidance.push([threadId, content]); return true; });
+  t.mock.method(codexAppServer, 'runTurn', async (input: Parameters<typeof codexAppServer.runTurn>[0]) => {
+    input.onThread({ id: 'guided-native-thread' });
+    threadReady();
+    await new Promise<void>((resolve) => { finish = resolve; });
+  });
+  const run = codexRuntime.run('start work', { sessionId: 'guided-app-session' }, { send: () => {} }, {
+    resolveProviderSessionId: () => null, resolveResumeModel: async () => 'test-model',
+    getProviderModels: async () => ({ OPTIONS: [], DEFAULT: 'test-model' }),
+    normalizeMessage: () => [], isProviderInstalled: async () => true,
+  });
+  await ready;
+  assert.equal(await codexRuntime.steer('guided-app-session', 'keep the existing changes'), true);
+  assert.deepEqual(guidance, [['guided-native-thread', 'keep the existing changes']]);
+  assert.equal(await codexRuntime.steer('unknown-guidance-session', 'hello'), false);
+  finish();
+  await run;
+  assert.equal(await codexRuntime.steer('guided-app-session', 'late guidance'), false);
+});
+
+test('Codex async agent questions preserve selectable choices without pending approvals', async (t) => {
+  const messages: any[] = [];
+  const provider = new CodexSessionsProvider();
+  t.mock.method(codexAppServer, 'runTurn', async (input: Parameters<typeof codexAppServer.runTurn>[0]) => {
+    input.onThread({ id: 'async-question-thread' });
+    for (const type of ['agentMessage', 'AgentMessage', 'agent_message']) {
+      input.onNotification({ method: 'item/completed', params: { item: {
+        type, id: `question-${type}`, phase: 'final_answer', delivery: 'async',
+        ...(type === 'agentMessage' ? { text: 'Pick a target' } : { content: [{ type: 'Text', text: 'Pick a target' }] }),
+        questions: [{ title: 'Which target?', options: ['Phone', { label: 'Desktop', description: 'Larger display' }, null] }],
+      } } });
+    }
+  });
+  await codexRuntime.run('ask me asynchronously', { sessionId: 'async-question-app' }, {
+    isWebSocketWriter: true, send: (message) => messages.push(message),
+  }, {
+    resolveProviderSessionId: () => 'async-question-thread', resolveResumeModel: async () => 'test-model',
+    getProviderModels: async () => ({ OPTIONS: [], DEFAULT: 'test-model' }),
+    normalizeMessage: (raw, sessionId) => provider.normalizeMessage(raw, sessionId),
+    isProviderInstalled: async () => true,
+  });
+  const questions = messages.filter((message) => message.asyncQuestions);
+  assert.equal(questions.length, 3);
+  for (const message of questions) {
+    assert.equal(message.kind, 'text');
+    assert.equal(message.content, 'Pick a target');
+    assert.deepEqual(message.asyncQuestions, [{ question: 'Which target?', options: [
+      { label: 'Phone' }, { label: 'Desktop', description: 'Larger display' },
+    ], multiSelect: false }]);
+  }
+  assert.equal(messages.some((message) => message.kind === 'permission_request'), false);
+  assert.deepEqual(codexRuntime.permissions.listPending('async-question-app'), []);
+});
+
 for (const resumed of [false, true]) {
-  for (const permissionMode of [undefined, 'default', 'unknown', 'acceptEdits', 'bypassPermissions']) {
+  for (const permissionMode of [undefined, 'default', 'unknown', 'plan', 'acceptEdits', 'bypassPermissions']) {
     test(`Codex app-server ${resumed ? 'resumes' : 'starts'} with supported permissions (${permissionMode ?? 'omitted'})`, async (t) => {
       let capturedInput: Parameters<typeof codexAppServer.runTurn>[0] | undefined;
       const messages: any[] = [];
@@ -37,7 +97,7 @@ for (const resumed of [false, true]) {
       assert.equal(capturedInput.threadId, resumed ? 'native-thread' : null);
       assert.equal(capturedInput.model, 'test-model');
       assert.deepEqual(capturedInput.turnInput, [{ type: 'text', text: 'hey there', text_elements: [] }]);
-      assert.equal(capturedInput.sandboxMode, permissionMode === 'bypassPermissions' ? 'danger-full-access' : 'workspace-write');
+      assert.equal(capturedInput.sandboxMode, permissionMode === 'plan' ? 'read-only' : permissionMode === 'bypassPermissions' ? 'danger-full-access' : 'workspace-write');
       assert.equal(capturedInput.approvalPolicy, permissionMode === 'acceptEdits' || permissionMode === 'bypassPermissions' ? 'never' : 'on-request');
       assert.ok(messages.some((message) => message.kind === 'complete' && message.exitCode === 0));
       assert.equal(messages.some((message) => message.kind === 'session_created'), !resumed);
@@ -138,13 +198,14 @@ test('Codex questions survive pending replay and phone answers use native questi
 test('Codex cancellation retracts a pending approval and releases its server request', async (t) => {
   const messages: any[] = [];
   let approval: Promise<unknown> | undefined;
+  let stopped: Promise<boolean> | undefined;
   t.mock.method(codexAppServer, 'runTurn', async (input: Parameters<typeof codexAppServer.runTurn>[0]) => {
     input.onThread({ id: 'cancel-native-thread' });
     approval = input.onServerRequest({ id: 91, method: 'item/fileChange/requestApproval', params: {
       threadId: 'cancel-native-thread', grantRoot: '/workspace/file.ts',
     } });
     assert.equal(codexRuntime.permissions.listPending('app-cancel-session').length, 1);
-    assert.equal(codexRuntime.abort('app-cancel-session'), true);
+    stopped = codexRuntime.abort('app-cancel-session');
     assert.deepEqual(await approval, { decision: 'decline' });
   });
   await codexRuntime.run('edit a file', { sessionId: 'app-cancel-session' }, {
@@ -155,6 +216,7 @@ test('Codex cancellation retracts a pending approval and releases its server req
     normalizeMessage: () => [], isProviderInstalled: async () => true,
   });
   assert.deepEqual(codexRuntime.permissions.listPending('app-cancel-session'), []);
+  assert.equal(await stopped, true);
   assert.ok(messages.some((message) => message.kind === 'permission_cancelled'));
   // The terminal `complete` (aborted: true) is emitted by the chat gateway's
   // abort handler (see handleChatAbort); the runtime must not send a second one.

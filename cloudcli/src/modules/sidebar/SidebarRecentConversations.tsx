@@ -1,4 +1,4 @@
-import { Loader2, MessageSquare } from 'lucide-react';
+import { Loader2, MessageSquare, TriangleAlert } from 'lucide-react';
 import type { MouseEvent } from 'react';
 import type { TFunction } from 'i18next';
 
@@ -186,6 +186,14 @@ export default function SidebarRecentConversations({
                   </span>
                   <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[10px] leading-3 text-muted-foreground">
                     <span className="truncate">{conversation.projectDisplayName}</span>
+                    {conversation.transcriptMissing && (
+                      <>
+                        <span className="flex-shrink-0 text-muted-foreground/40">·</span>
+                        <Tooltip content={t('tooltips.missingTranscriptIndicator', { defaultValue: 'Conversation history is missing' })} position="top">
+                          <TriangleAlert className="h-3 w-3 flex-shrink-0 text-amber-500" />
+                        </Tooltip>
+                      </>
+                    )}
                     {isProcessing ? (
                       <>
                         <span className="flex-shrink-0 text-muted-foreground/40">·</span>
@@ -223,6 +231,14 @@ export default function SidebarRecentConversations({
                 // which is all a recents row knows about the session.
                 onFork={sessionActions.onForkSession
                   ? () => sessionActions.onForkSession?.({
+                    id: conversation.sessionId,
+                    summary: conversation.sessionTitle,
+                    __provider: conversation.provider,
+                    __projectId: conversation.projectId ?? undefined,
+                  })
+                  : undefined}
+                onHandoff={sessionActions.onHandoffSession
+                  ? () => sessionActions.onHandoffSession?.({
                     id: conversation.sessionId,
                     summary: conversation.sessionTitle,
                     __provider: conversation.provider,

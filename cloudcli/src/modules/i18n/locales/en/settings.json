@@ -107,6 +107,7 @@
   "mainTabs": {
     "label": "Settings",
     "agents": "Agents",
+    "quota": "Model quota",
     "appearance": "Appearance",
     "git": "Git",
     "apiTokens": "API & Tokens",
@@ -116,6 +117,53 @@
     "notifications": "Notifications",
     "plugins": "Plugins",
     "about": "About"
+  },
+  "quota": {
+    "title": "Account quota",
+    "description": "View current account quota windows and reset times.",
+    "refresh": "Refresh",
+    "loading": "Loading quota…",
+    "loadFailed": "Failed to load quota.",
+    "codexUnavailable": "Codex subscription quota is unavailable. Check CLI sign-in. API key accounts do not have subscription quota windows.",
+    "noLimits": "Codex returned no quota windows.",
+    "window": "Quota window",
+    "days_one": "{{count}} day",
+    "days_other": "{{count}} days",
+    "hours_one": "{{count}} hour",
+    "hours_other": "{{count}} hours",
+    "minutes_one": "{{count}} minute",
+    "minutes_other": "{{count}} minutes",
+    "remainingPercent": "{{percent}}% remaining",
+    "usedAndRemainingPercent": "Used {{used}}% · Remaining {{remaining}}%",
+    "resetsAt": "Resets at {{time}}",
+    "opencodeConnected": "Connected: {{providers}}",
+    "opencodeDisconnected": "No OpenCode account is connected.",
+    "opencodeDescription": "Connect OpenCode Go to view rolling, weekly, and monthly quota windows.",
+    "opencodeGoNotConnected": "OpenCode Go is not connected to this OpenCode instance.",
+    "opencodeGoUnavailable": "OpenCode Go quota is temporarily unavailable.",
+    "opencodeGoRolling": "Rolling quota",
+    "opencodeGoWeekly": "Weekly quota",
+    "opencodeGoMonthly": "Monthly quota",
+    "opencodeGoCredentialsUnavailable": "The Go API key was not found in OpenCode's credentials file or the OPENCODE_API_KEY environment variable.",
+    "opencodeGoUnauthorized": "OpenCode Go rejected the API key. Reconnect OpenCode Go in OpenCode.",
+    "opencodeGoNoSubscription": "This OpenCode account does not have an active Go subscription.",
+    "opencodeGoRequestUnavailable": "Could not read OpenCode Go quota. Check the network and retry.",
+    "resetCreditsTitle": "Reset cards",
+    "resetCreditsAvailable_one": "{{count}} available",
+    "resetCreditsAvailable_other": "{{count}} available",
+    "resetCreditsDescription": "Use a reset card to clear Codex's reached rate limit before it resets on its own.",
+    "resetCreditsUse": "Use reset card",
+    "resetCreditsConfirm": "Confirm use",
+    "resetCreditsCancel": "Cancel",
+    "resetCreditsUsing": "Using…",
+    "resetCreditsFailed": "Could not use the reset card.",
+    "resetCreditUntitled": "Reset card",
+    "resetCreditNoExpiry": "No expiry",
+    "resetCreditExpiresAt": "Expires {{time}}",
+    "resetCreditOutcomeReset": "Reset card applied. The rate limit was cleared.",
+    "resetCreditOutcomeNothingToReset": "Nothing to reset right now, so no card was spent.",
+    "resetCreditOutcomeNoCredit": "No reset card is available.",
+    "resetCreditOutcomeAlreadyRedeemed": "That reset card was already used."
   },
   "notifications": {
     "title": "Notifications",
@@ -325,10 +373,7 @@
       "description": "Learn how to use the external API to trigger Claude/Cursor sessions from your applications.",
       "viewLink": "View API Documentation →"
     },
-    "loading": "Loading...",
-    "version": {
-      "updateAvailable": "Update available: v{{version}}"
-    }
+    "loading": "Loading..."
   },
   "tasks": {
     "checking": "Checking TaskMaster installation...",

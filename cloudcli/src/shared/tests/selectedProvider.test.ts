@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 
 import { beforeEach, test } from 'vitest';
 
-import { readSelectedProvider, writeSelectedProvider } from '@/shared/selectedProvider';
+import { readSelectedProvider, readSidebarProvider, writeSelectedProvider, writeSidebarProvider } from '@/shared/selectedProvider';
 import { subscribeToUserPreferences, writeUserPreference, resetUserPreferences } from '@/shared/userSettings';
 
 /**
@@ -65,4 +65,19 @@ test('a change to an unrelated preference does not read as a provider switch', (
   unsubscribe();
 
   assert.equal(observed, 'codex');
+});
+
+test('an unset sidebar filter falls back to the active provider', () => {
+  writeSelectedProvider('opencode');
+  assert.equal(readSidebarProvider(), 'opencode');
+});
+
+test('the sidebar filter is independent from the active provider', () => {
+  // Browsing another agent's sessions is view-only: it must not change which
+  // agent the chat sends with.
+  writeSelectedProvider('claude');
+  writeSidebarProvider('codex');
+
+  assert.equal(readSidebarProvider(), 'codex');
+  assert.equal(readSelectedProvider(), 'claude');
 });

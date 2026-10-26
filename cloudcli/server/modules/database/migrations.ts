@@ -1,19 +1,30 @@
+import { randomUUID } from 'node:crypto';
+
 import { Database } from 'better-sqlite3';
 
 import {
   APP_CONFIG_TABLE_SCHEMA_SQL,
+  CHAT_RUNS_TABLE_SCHEMA_SQL,
   LAST_SCANNED_AT_SQL,
   NOTIFICATION_CHANNEL_ENDPOINTS_TABLE_SCHEMA_SQL,
   PROJECTS_TABLE_SCHEMA_SQL,
   PROVIDER_MODELS_TABLE_SCHEMA_SQL,
   PUSH_SUBSCRIPTIONS_TABLE_SCHEMA_SQL,
   SESSION_DRAFTS_TABLE_SCHEMA_SQL,
+  SESSION_READ_STATES_TABLE_SCHEMA_SQL,
   SUPERSEDED_PROVIDER_SESSIONS_TABLE_SCHEMA_SQL,
   SCHEDULED_MESSAGES_TABLE_SCHEMA_SQL,
   SESSIONS_TABLE_SCHEMA_SQL,
+  TASK_EVENTS_TABLE_SCHEMA_SQL,
+  TASK_HANDOFFS_TABLE_SCHEMA_SQL,
+  TASK_ROLE_REQUIREMENTS_TABLE_SCHEMA_SQL,
+  TASK_ROLES_TABLE_SCHEMA_SQL,
+  TASKS_TABLE_SCHEMA_SQL,
   USER_PREFERENCES_TABLE_SCHEMA_SQL,
   USER_NOTIFICATION_PREFERENCES_TABLE_SCHEMA_SQL,
   VAPID_KEYS_TABLE_SCHEMA_SQL,
+  WORK_ITEM_RUNS_TABLE_SCHEMA_SQL,
+  WORK_ITEMS_TABLE_SCHEMA_SQL,
 } from '@/modules/database/schema.js';
 
 const SQLITE_UUID_SQL = `
@@ -25,6 +36,7 @@ lower(hex(randomblob(6)))
 `;
 
 type TableInfoRow = {
+  notnull: number;
   name: string;
   pk: number;
 };
@@ -51,6 +63,40 @@ const tableExists = (db: Database, tableName: string): boolean =>
 
 const getTableInfo = (db: Database, tableName: string): TableInfoRow[] =>
   db.prepare(`PRAGMA table_info(${tableName})`).all() as TableInfoRow[];
+
+/**
+ * Rebuilds `provider_models` when an older install still carries the original
+ * provider CHECK constraint.
+ *
+ * The table only stores user-created models, so the rebuild copies every row
+ * verbatim while widening the allowed provider ids. Without it, saving a custom
+ * Gemini model on an upgraded database would fail the constraint even though a
+ * freshly created database accepts it.
+ */
+const rebuildProviderModelsForNewProviders = (db: Database): void => {
+  if (!tableExists(db, 'provider_models')) {
+    return;
+  }
+
+  const row = db
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'provider_models'")
+    .get() as { sql?: string } | undefined;
+  if (!row?.sql || (row.sql.includes("'gemini'") && row.sql.includes("'antigravity'"))) {
+    return;
+  }
+
+  console.log('Running migration: Widening provider_models provider constraint');
+  db.exec('ALTER TABLE provider_models RENAME TO provider_models__legacy');
+  db.exec('DROP INDEX IF EXISTS idx_provider_models_provider_order');
+  db.exec(PROVIDER_MODELS_TABLE_SCHEMA_SQL);
+  db.exec(`
+    INSERT INTO provider_models (id, provider, model_id, model_name, sort_order, created_at, updated_at)
+    SELECT id, provider, model_id, model_name, sort_order, created_at, updated_at
+    FROM provider_models__legacy
+  `);
+  db.exec('DROP TABLE provider_models__legacy');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_provider_models_provider_order ON provider_models(provider, sort_order, id)');
+};
 
 const migrateLegacySessionNames = (db: Database): void => {
   const hasLegacySessionNamesTable = tableExists(db, 'session_names');
@@ -440,6 +486,18 @@ const addForkedFromSessionIdColumn = (db: Database): void => {
 };
 
 /**
+ * Adds the column that records which session a handoff came from.
+ *
+ * The carried-over transcript itself is not stored: a handoff runs an automatic
+ * compression turn whose prompt is built on the fly, so only the source link is
+ * kept. Existing rows keep NULL — they never had a handoff.
+ */
+const addSessionHandoffColumn = (db: Database): void => {
+  const columnNames = getTableInfo(db, 'sessions').map((column) => column.name);
+  addColumnToTableIfNotExists(db, 'sessions', columnNames, 'handoff_from_session_id', 'TEXT');
+};
+
+/**
  * Adds the `model` column that records which model each session runs with.
  *
  * Left NULL for pre-existing rows on purpose: the model resolver falls back to
@@ -466,6 +524,20 @@ const addSessionEffortColumn = (db: Database): void => {
   addColumnToTableIfNotExists(db, 'sessions', columnNames, 'effort', 'TEXT');
 };
 
+/**
+ * Adds the `last_run_outcome` column that records why a session's most recent
+ * run did not succeed ('error' or 'interrupted').
+ *
+ * Existing rows stay NULL: an old session has no known outcome, and guessing
+ * one would show a resend affordance for a turn that may have completed fine.
+ */
+const addSessionLastRunOutcomeColumn = (db: Database): void => {
+  const sessionsTableInfo = getTableInfo(db, 'sessions');
+  const columnNames = sessionsTableInfo.map((column) => column.name);
+
+  addColumnToTableIfNotExists(db, 'sessions', columnNames, 'last_run_outcome', 'TEXT');
+};
+
 const ensureProjectsForSessionPaths = (db: Database): void => {
   if (!tableExists(db, 'sessions')) {
     return;
@@ -483,6 +555,148 @@ const ensureProjectsForSessionPaths = (db: Database): void => {
     WHERE project_path IS NOT NULL AND trim(project_path) <> ''
     ON CONFLICT(project_path) DO NOTHING
   `);
+};
+
+/**
+ * Creates the per-user read markers and seeds every pre-existing session as
+ * read exactly once.
+ *
+ * Without the one-time seed, the first client load after this feature ships
+ * would mark every historical conversation unread at once. The seed is guarded
+ * by an `app_config` flag rather than by the table being empty, so a genuinely
+ * unread session created later is not silently consumed by a restart.
+ */
+const initializeSessionReadStates = (db: Database): void => {
+  db.exec(SESSION_READ_STATES_TABLE_SCHEMA_SQL);
+  db.exec('CREATE INDEX IF NOT EXISTS idx_session_read_states_user ON session_read_states(user_id)');
+
+  const seeded = db
+    .prepare("SELECT value FROM app_config WHERE key = 'session_read_states_seeded'")
+    .get() as { value: string } | undefined;
+  if (seeded) {
+    return;
+  }
+
+  db.exec(`
+    INSERT INTO session_read_states (user_id, session_id, last_read_at)
+    SELECT
+      users.id,
+      sessions.session_id,
+      strftime('%Y-%m-%dT%H:%M:%fZ', COALESCE(sessions.updated_at, sessions.created_at, CURRENT_TIMESTAMP))
+    FROM users
+    CROSS JOIN sessions
+    WHERE true
+    ON CONFLICT(user_id, session_id) DO NOTHING
+  `);
+  db.prepare(
+    "INSERT INTO app_config (key, value) VALUES ('session_read_states_seeded', '1') ON CONFLICT(key) DO UPDATE SET value = '1'"
+  ).run();
+};
+
+/**
+ * Adds the task columns an execution session needs to join a task.
+ *
+ * Both are left NULL for existing rows on purpose: the backfill below assigns
+ * every pre-existing session its own task, and a guessed value here would race
+ * that. New sessions created by the app get their `task_id` at insert time.
+ */
+const addSessionTaskColumns = (db: Database): void => {
+  const columnNames = getTableInfo(db, 'sessions').map((column) => column.name);
+  addColumnToTableIfNotExists(db, 'sessions', columnNames, 'task_id', 'TEXT');
+  addColumnToTableIfNotExists(db, 'sessions', columnNames, 'role', 'TEXT');
+};
+
+/**
+ * Creates the task layering tables and migrates every existing session into its
+ * own task exactly once.
+ *
+ * The one-time backfill keeps the existing sidebar working untouched: each old
+ * conversation becomes a task containing exactly the session it already had, so
+ * history and entry points are unchanged. The `app_config` guard (rather than an
+ * empty-table check) means a later restart cannot re-run it and swallow tasks
+ * created after the migration.
+ */
+const initializeTasksSchema = (db: Database): void => {
+  db.exec(TASKS_TABLE_SCHEMA_SQL);
+  db.exec('CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status)');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_tasks_project_path ON tasks(project_path)');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_tasks_primary_session ON tasks(primary_session_id)');
+  db.exec(TASK_EVENTS_TABLE_SCHEMA_SQL);
+  db.exec('CREATE INDEX IF NOT EXISTS idx_task_events_task ON task_events(task_id, event_id)');
+  db.exec(TASK_HANDOFFS_TABLE_SCHEMA_SQL);
+  db.exec('CREATE INDEX IF NOT EXISTS idx_task_handoffs_task ON task_handoffs(task_id, handoff_id)');
+
+  const seeded = db
+    .prepare("SELECT value FROM app_config WHERE key = 'tasks_backfilled_v1'")
+    .get() as { value: string } | undefined;
+  if (seeded) {
+    return;
+  }
+
+  if (!tableExists(db, 'sessions')) {
+    return;
+  }
+
+  const unassignedSessions = db
+    .prepare(
+      `SELECT session_id, provider, custom_name, project_path, created_at, updated_at
+       FROM sessions
+       WHERE task_id IS NULL OR trim(task_id) = ''`
+    )
+    .all() as Array<{
+      session_id: string;
+      provider: string;
+      custom_name: string | null;
+      project_path: string | null;
+      created_at: string | null;
+      updated_at: string | null;
+    }>;
+
+  const insertTask = db.prepare(
+    `INSERT INTO tasks (task_id, title, project_path, primary_session_id, provider, status, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, 'active', COALESCE(?, CURRENT_TIMESTAMP), COALESCE(?, CURRENT_TIMESTAMP))`
+  );
+  const assignSession = db.prepare('UPDATE sessions SET task_id = ?, role = ? WHERE session_id = ?');
+
+  db.transaction(() => {
+    for (const session of unassignedSessions) {
+      const taskId = randomUUID();
+      const title = session.custom_name?.trim() || '未命名任务';
+      insertTask.run(
+        taskId,
+        title,
+        session.project_path,
+        session.session_id,
+        session.provider,
+        session.created_at,
+        session.updated_at,
+      );
+      assignSession.run(taskId, 'main', session.session_id);
+    }
+    db.prepare(
+      "INSERT INTO app_config (key, value) VALUES ('tasks_backfilled_v1', '1') ON CONFLICT(key) DO UPDATE SET value = '1'"
+    ).run();
+  })();
+
+  if (unassignedSessions.length > 0) {
+    console.log(`Running migration: Assigned ${unassignedSessions.length} existing session(s) to their own task`);
+  }
+};
+
+/**
+ * Creates the work-item delegation tables.
+ *
+ * Purely additive: this feature has no legacy rows to migrate, so the tables are
+ * simply ensured on every boot. Indexes are created here (not in the schema
+ * string) for the same reason the other feature tables are.
+ */
+const initializeWorkItemsSchema = (db: Database): void => {
+  db.exec(WORK_ITEMS_TABLE_SCHEMA_SQL);
+  addColumnToTableIfNotExists(db, 'work_items', getTableInfo(db, 'work_items').map((column) => column.name), 'role_id', 'TEXT');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_work_items_task ON work_items(task_id, created_at)');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_work_items_status ON work_items(status)');
+  db.exec(WORK_ITEM_RUNS_TABLE_SCHEMA_SQL);
+  db.exec('CREATE INDEX IF NOT EXISTS idx_work_item_runs_item ON work_item_runs(work_item_id, started_at)');
 };
 
 export const runMigrations = (db: Database) => {
@@ -513,6 +727,7 @@ export const runMigrations = (db: Database) => {
       CREATE INDEX IF NOT EXISTS idx_provider_models_provider_order
       ON provider_models(provider, sort_order, id)
     `);
+    rebuildProviderModelsForNewProviders(db);
     db.exec(USER_PREFERENCES_TABLE_SCHEMA_SQL);
     db.exec(SESSION_DRAFTS_TABLE_SCHEMA_SQL);
     db.exec(SUPERSEDED_PROVIDER_SESSIONS_TABLE_SCHEMA_SQL);
@@ -529,16 +744,69 @@ export const runMigrations = (db: Database) => {
       db, 'sessions', getTableInfo(db, 'sessions').map((column) => column.name),
       'open_code_server_id', 'TEXT',
     );
+    // Old titles have no provenance, so let OpenCode refresh cached names.
+    addColumnToTableIfNotExists(
+      db, 'sessions', getTableInfo(db, 'sessions').map((column) => column.name),
+      'is_name_customized', 'BOOLEAN NOT NULL DEFAULT 0',
+    );
     addSessionModelColumn(db);
     addSessionEffortColumn(db);
+    addSessionLastRunOutcomeColumn(db);
     addForkedFromSessionIdColumn(db);
+    addSessionHandoffColumn(db);
+    addSessionTaskColumns(db);
     ensureProjectsForSessionPaths(db);
     db.exec(SCHEDULED_MESSAGES_TABLE_SCHEMA_SQL);
+    // Created after the sessions table is final so its foreign key is valid on
+    // upgraded installs whose sessions table was rebuilt above.
+    db.exec(CHAT_RUNS_TABLE_SCHEMA_SQL);
+    db.exec('CREATE INDEX IF NOT EXISTS idx_chat_runs_status ON chat_runs(status)');
+    initializeSessionReadStates(db);
+    // Group every pre-existing conversation into its own task so the task
+    // layering can ship without changing what the sidebar already shows.
+    initializeTasksSchema(db);
+    addColumnToTableIfNotExists(db, 'tasks', getTableInfo(db, 'tasks').map((column) => column.name), 'selected_roles', "TEXT NOT NULL DEFAULT '[]'");
+    addColumnToTableIfNotExists(db, 'tasks', getTableInfo(db, 'tasks').map((column) => column.name), 'origin', "TEXT NOT NULL DEFAULT 'legacy'");
+    // Office tasks can pick a permission mode for their boss and writable worker turns.
+    addColumnToTableIfNotExists(db, 'tasks', getTableInfo(db, 'tasks').map((column) => column.name), 'permission_mode', 'TEXT');
+    // Earlier office tasks carried an explicit goal in task_created; lazily
+    // claimed legacy sessions recorded only a title. Preserve that distinction.
+    db.exec("UPDATE tasks SET origin = 'office' WHERE origin = 'legacy' AND task_id IN (SELECT task_id FROM task_events WHERE type = 'task_created' AND json_valid(payload) AND json_type(payload, '$.goal') = 'text')");
+    db.exec(TASK_ROLES_TABLE_SCHEMA_SQL);
+    for (const [name, definition] of [
+      ['user_id', 'INTEGER'],
+      ['preset_id', 'TEXT'],
+      ['animal_id', "TEXT NOT NULL DEFAULT 'cat'"],
+      ['accessory', "TEXT NOT NULL DEFAULT 'auto'"],
+      ['level', 'INTEGER NOT NULL DEFAULT 1'],
+      ['effort', 'TEXT'],
+      ['fast_mode', 'INTEGER NOT NULL DEFAULT 0'],
+      ['note', "TEXT NOT NULL DEFAULT ''"],
+      ['credential_id', 'TEXT'],
+      ['agent_override', 'INTEGER NOT NULL DEFAULT 1'],
+      ['agents', "TEXT NOT NULL DEFAULT '[]'"],
+    ] as const) addColumnToTableIfNotExists(db, 'task_roles', getTableInfo(db, 'task_roles').map((column) => column.name), name, definition);
+    // Older role tables required a provider; unconfigured roles now remain nullable.
+    if (getTableInfo(db, 'task_roles').find((column) => column.name === 'provider')?.notnull) {
+      db.exec('ALTER TABLE task_roles RENAME TO task_roles__assigned');
+      db.exec(TASK_ROLES_TABLE_SCHEMA_SQL);
+      db.exec(`INSERT INTO task_roles (role_id, project_id, user_id, name, responsibility, note, kind, preset_id, animal_id, accessory, level, provider, credential_id, agent_override, model, open_code_server_id, effort, fast_mode, created_at, updated_at)
+        SELECT role_id, project_id, user_id, name, responsibility, note, kind, preset_id, animal_id, accessory, level, provider, credential_id, agent_override, model, open_code_server_id, effort, fast_mode, created_at, updated_at FROM task_roles__assigned`);
+      db.exec('DROP TABLE task_roles__assigned');
+    }
+    db.exec('CREATE INDEX IF NOT EXISTS idx_task_roles_project ON task_roles(project_id, created_at)');
+    db.exec('CREATE INDEX IF NOT EXISTS idx_task_roles_user ON task_roles(user_id, created_at)');
+    // Per-agent requirements (global or per-project) applied to boss and worker prompts.
+    db.exec(TASK_ROLE_REQUIREMENTS_TABLE_SCHEMA_SQL);
+    db.exec('CREATE INDEX IF NOT EXISTS idx_task_role_requirements_role ON task_role_requirements(user_id, role_id)');
+    // Delegated work items and their execution runs (boss/worker concurrency).
+    initializeWorkItemsSchema(db);
 
     db.exec('CREATE INDEX IF NOT EXISTS idx_session_ids_lookup ON sessions(session_id)');
     db.exec('CREATE INDEX IF NOT EXISTS idx_sessions_provider_session_id ON sessions(provider_session_id)');
     db.exec('CREATE INDEX IF NOT EXISTS idx_sessions_project_path ON sessions(project_path)');
     db.exec('CREATE INDEX IF NOT EXISTS idx_sessions_forked_from ON sessions(forked_from_session_id)');
+    db.exec('CREATE INDEX IF NOT EXISTS idx_sessions_task_id ON sessions(task_id)');
     // The due-message poll runs on a timer; without this it table-scans.
     db.exec('CREATE INDEX IF NOT EXISTS idx_scheduled_messages_due ON scheduled_messages(status, scheduled_for)');
     db.exec('CREATE INDEX IF NOT EXISTS idx_scheduled_messages_session ON scheduled_messages(session_id)');

@@ -17,7 +17,9 @@ let databasePromise: Promise<IDBDatabase> | null = null;
 function openDatabase(): Promise<IDBDatabase> {
   if (!databasePromise) {
     databasePromise = new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open(DATABASE_NAME, 2);
+      // Older snapshots discarded Codex async question delivery metadata, so
+      // re-fetch them once to restore selectable historical questions.
+      const request = indexedDB.open(DATABASE_NAME, 5);
       request.onblocked = () => reject(new Error('Transcript cache upgrade blocked by another tab'));
       // Old snapshots were keyed only by session and cannot safely be reused
       // by a different signed-in account or provider.

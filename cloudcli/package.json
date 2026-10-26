@@ -151,8 +151,8 @@
     "@codemirror/theme-one-dark": "^6.1.2",
     "@iarna/toml": "^2.2.5",
     "@octokit/rest": "^22.0.0",
-    "@openai/codex": "0.158.0",
-    "@openai/codex-sdk": "0.158.0",
+    "@openai/codex": "0.160.0",
+    "@openai/codex-sdk": "0.160.0",
     "@opencode-ai/sdk": "^1.18.33",
     "@replit/codemirror-minimap": "^0.5.2",
     "@tailwindcss/typography": "^0.5.16",
@@ -202,6 +202,7 @@
     "remark-gfm": "^4.0.0",
     "remark-math": "^6.0.0",
     "tailwind-merge": "^3.3.1",
+    "undici": "^6.21.3",
     "web-push": "^3.6.7",
     "ws": "^8.14.2"
   },

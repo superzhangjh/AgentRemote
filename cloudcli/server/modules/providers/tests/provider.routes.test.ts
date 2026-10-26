@@ -10,6 +10,7 @@ import express, { type NextFunction, type Request, type Response } from 'express
 
 import { closeConnection, initializeDatabase, sessionsDb } from '@/modules/database/index.js';
 import providerRouter from '@/modules/providers/provider.routes.js';
+import { providerQuotaService } from '@/modules/providers/services/provider-quota.service.js';
 import { connectedClients } from '@/modules/websocket/index.js';
 import { AppError } from '@/shared/utils.js';
 
@@ -376,5 +377,43 @@ test('batch session deletion rejects an empty or malformed id list', async () =>
     const malformedPayload = await malformedResponse.json() as { error: { code: string } };
     assert.equal(malformedResponse.status, 400);
     assert.equal(malformedPayload.error.code, 'INVALID_SESSION_ID');
+  });
+});
+
+test('reset-card route forwards the idempotency key and returns the outcome', async (t) => {
+  const consume = t.mock.method(
+    providerQuotaService,
+    'consumeCodexResetCredit',
+    async () => ({ outcome: 'reset' as const }),
+  );
+
+  await withProviderServer(async (baseUrl) => {
+    const response = await fetch(`${baseUrl}/api/providers/quota/codex/reset-credit`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ idempotencyKey: 'attempt-1', creditId: 'card-1' }),
+    });
+    const payload = await response.json() as { data: { outcome: string } };
+
+    assert.equal(response.status, 200);
+    assert.equal(payload.data.outcome, 'reset');
+    assert.deepEqual(consume.mock.calls[0].arguments[0], {
+      idempotencyKey: 'attempt-1',
+      creditId: 'card-1',
+    });
+  });
+});
+
+test('reset-card route rejects a request without an idempotency key', async () => {
+  await withProviderServer(async (baseUrl) => {
+    const response = await fetch(`${baseUrl}/api/providers/quota/codex/reset-credit`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ creditId: 'card-1' }),
+    });
+    const payload = await response.json() as { error: { code: string } };
+
+    assert.equal(response.status, 400);
+    assert.equal(payload.error.code, 'CODEX_RESET_CREDIT_IDEMPOTENCY_KEY_REQUIRED');
   });
 });

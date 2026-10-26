@@ -102,6 +102,7 @@
     "attachFiles": "Dosya ekle",
     "attachImages": "Resim ekle",
     "send": "Gönder",
+    "sending": "Gönderiliyor…",
     "stop": "Durdur",
     "hintText": {
       "ctrlEnter": "Göndermek için Ctrl+Enter • Yeni satır için Shift+Enter • Mod değiştirmek için Tab • Slash komutları için /",
@@ -126,6 +127,8 @@
       "claude": "Claude'u {{model}} ile kullanmaya hazır. Mesajını aşağıya yazmaya başla.",
       "cursor": "Cursor'ı {{model}} ile kullanmaya hazır. Mesajını aşağıya yazmaya başla.",
       "codex": "Codex'i {{model}} ile kullanmaya hazır. Mesajını aşağıya yazmaya başla.",
+      "gemini": "Gemini'yi {{model}} ile kullanmaya hazır. Aşağıya mesajınızı yazmaya başlayın.",
+      "antigravity": "Antigravity'yi {{model}} ile kullanmaya hazır. Aşağıya mesajınızı yazmaya başlayın.",
       "default": "Başlamak için yukarıdan bir sağlayıcı seç"
     },
     "pressToSearch": "Oturumlarda, dosyalarda ve commit'lerde arama yapmak için <kbd>{{shortcut}}</kbd> tuşlarına bas"

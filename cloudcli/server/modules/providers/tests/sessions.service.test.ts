@@ -107,7 +107,7 @@ test('provider session id reports a missing app session', { concurrency: false }
 });
 
 test('recent sessions map project metadata and preserve database pagination', { concurrency: false }, async () => {
-  await withIsolatedDatabase(() => {
+  await withIsolatedDatabase(async () => {
     sessionsDb.createSession(
       'older-session',
       'claude',
@@ -127,7 +127,7 @@ test('recent sessions map project metadata and preserve database pagination', { 
     projectsDb.updateCustomProjectName('/tmp/recent-project', 'Recent Project');
 
     const project = projectsDb.getProjectPath('/tmp/recent-project');
-    const page = sessionsService.listRecentSessions(1, 0);
+    const page = await sessionsService.listRecentSessions(1, 0);
 
     assert.deepEqual(page, {
       conversations: [{
@@ -263,5 +263,40 @@ test('batch delete archives by default, force-deletes on request and skips missi
     assert.deepEqual(deleted.failures, []);
     assert.equal(sessionsDb.getSessionById('batch-archive'), null);
     assert.equal(sessionsDb.getSessionById('batch-force'), null);
+  });
+});
+
+test('handoff sessions record their source and pinned instance', { concurrency: false }, async () => {
+  await withIsolatedDatabase(() => {
+    sessionsDb.createHandoffSession({
+      sessionId: 'handoff-app',
+      provider: 'opencode',
+      projectPath: '/tmp/handoff-project',
+      customName: 'Previous work → OpenCode',
+      handoffFromSessionId: 'handoff-source',
+      openCodeServerId: 'agentremote',
+    });
+
+    const row = sessionsDb.getSessionById('handoff-app');
+    assert.equal(row?.handoff_from_session_id, 'handoff-source');
+    assert.equal(row?.open_code_server_id, 'agentremote');
+    // Marked app-customized so the OpenCode synchronizer does not replace the
+    // "<source> → <agent>" title with one generated from the injected context.
+    assert.equal(row?.is_name_customized, 1);
+  });
+});
+
+test('handing off a session with no conversation is refused', { concurrency: false }, async () => {
+  await withIsolatedDatabase(async () => {
+    sessionsDb.createAppSession('empty-handoff-source', 'claude', '/tmp/handoff-empty');
+
+    await assert.rejects(
+      () => sessionsService.handoffSessionById(
+        'empty-handoff-source',
+        { provider: 'codex' },
+        {} as never,
+      ),
+      (error: unknown) => (error as { code?: string }).code === 'HANDOFF_EMPTY_SESSION',
+    );
   });
 });

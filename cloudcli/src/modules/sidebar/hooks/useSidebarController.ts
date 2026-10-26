@@ -1,3 +1,4 @@
+import { showWebDialog } from '@/shared/ui/webDialog';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { TFunction } from 'i18next';
 
@@ -47,6 +48,14 @@ type BatchDeleteSessionsApiPayload = {
     results?: Array<{ sessionId: string }>;
     failures?: Array<{ sessionId: string; message: string }>;
   };
+};
+
+/** New session returned after a conversation is handed off to another agent. */
+type HandoffSessionResult = {
+  sessionId: string;
+  provider: LLMProvider;
+  projectPath: string;
+  sessionName: string;
 };
 
 type UseSidebarControllerArgs = {
@@ -108,7 +117,9 @@ export function useSidebarController({
   // project and session dialogs are portalled at the same z-index and would
   // otherwise stack. See PendingSidebarDeletion.
   const [pendingDeletion, setPendingDeletion] = useState<PendingSidebarDeletion | null>(null);
-  const [showVersionModal, setShowVersionModal] = useState(false);
+  // The session being handed off to another agent, or null when the picker is
+  // closed. One value for the same reason as pendingDeletion: a single dialog.
+  const [handoffSource, setHandoffSource] = useState<SessionWithProvider | null>(null);
   const [searchMode, setSearchMode] = useState<SidebarSearchMode>('projects');
   const [conversationResults, setConversationResults] = useState<ConversationSearchResults | null>(null);
   const [isSearching, setIsSearching] = useState(false);
@@ -609,7 +620,7 @@ export function useSidebarController({
           return next;
         });
         console.error('[Sidebar] Failed to toggle project star:', error);
-        alert(t('messages.updateProjectError'));
+        void showWebDialog(t('messages.updateProjectError'));
       }
     };
 
@@ -648,7 +659,7 @@ export function useSidebarController({
       await onLoadMoreSessions(projectId);
     } catch (error) {
       console.error('[Sidebar] Failed to load more sessions:', error);
-      alert(t('messages.refreshError'));
+      void showWebDialog(t('messages.refreshError'));
     } finally {
       setLoadingMoreProjects((previous) => {
         const next = new Set(previous);
@@ -874,11 +885,11 @@ export function useSidebarController({
           status: response.status,
           error: errorText,
         });
-        alert(t('messages.deleteSessionFailed'));
+        void showWebDialog(t('messages.deleteSessionFailed'));
       }
     } catch (error) {
       console.error('[Sidebar] Error deleting session:', error);
-      alert(t('messages.deleteSessionError'));
+      void showWebDialog(t('messages.deleteSessionError'));
     }
   }, [fetchArchivedSessions, onSessionDelete, pendingDeletion, t]);
 
@@ -921,7 +932,7 @@ export function useSidebarController({
           status: response.status,
           error: errorText,
         });
-        alert(t('messages.deleteSessionFailed'));
+        void showWebDialog(t('messages.deleteSessionFailed'));
         return;
       }
 
@@ -947,14 +958,14 @@ export function useSidebarController({
       await fetchArchivedSessions();
 
       if (failureCount > 0) {
-        alert(t('messages.batchDeleteSessionPartial', {
+        void showWebDialog(t('messages.batchDeleteSessionPartial', {
           count: failureCount,
           defaultValue: '{{count}} sessions could not be deleted.',
         }));
       }
     } catch (error) {
       console.error('[Sidebar] Error deleting sessions:', error);
-      alert(t('messages.deleteSessionError'));
+      void showWebDialog(t('messages.deleteSessionError'));
     } finally {
       setPendingDeletion(null);
     }
@@ -982,11 +993,11 @@ export function useSidebarController({
         const err = data.error;
         const message =
           typeof err === 'string' ? err : err && typeof err === 'object' && err.message ? err.message : t('messages.deleteProjectFailed');
-        alert(message);
+        void showWebDialog(message);
       }
     } catch (error) {
       console.error('Error deleting project:', error);
-      alert(t('messages.deleteProjectError'));
+      void showWebDialog(t('messages.deleteProjectError'));
     } finally {
       setDeletingProjects((prev) => {
         const next = new Set(prev);
@@ -1038,7 +1049,7 @@ export function useSidebarController({
           status: response.status,
           error: errorText,
         });
-        alert(t('messages.restoreProjectFailed', 'Failed to restore project. Please try again.'));
+        void showWebDialog(t('messages.restoreProjectFailed', 'Failed to restore project. Please try again.'));
         return;
       }
 
@@ -1048,7 +1059,7 @@ export function useSidebarController({
       ]);
     } catch (error) {
       console.error('[Sidebar] Error restoring project:', error);
-      alert(t('messages.restoreProjectError', 'Error restoring project. Please try again.'));
+      void showWebDialog(t('messages.restoreProjectError', 'Error restoring project. Please try again.'));
     }
   }, [fetchArchivedSessions, onRefresh, t]);
 
@@ -1061,7 +1072,7 @@ export function useSidebarController({
           status: response.status,
           error: errorText,
         });
-        alert(t('messages.restoreSessionFailed', 'Failed to restore session. Please try again.'));
+        void showWebDialog(t('messages.restoreSessionFailed', 'Failed to restore session. Please try again.'));
         return;
       }
 
@@ -1071,7 +1082,7 @@ export function useSidebarController({
       ]);
     } catch (error) {
       console.error('[Sidebar] Error restoring session:', error);
-      alert(t('messages.restoreSessionError', 'Error restoring session. Please try again.'));
+      void showWebDialog(t('messages.restoreSessionError', 'Error restoring session. Please try again.'));
     }
   }, [fetchArchivedSessions, onRefresh, t]);
 
@@ -1114,11 +1125,11 @@ export function useSidebarController({
           await onRefresh();
         } else {
           console.error('[Sidebar] Failed to rename session:', response.status);
-          alert(t('messages.renameSessionFailed'));
+          void showWebDialog(t('messages.renameSessionFailed'));
         }
       } catch (error) {
         console.error('[Sidebar] Error renaming session:', error);
-        alert(t('messages.renameSessionError'));
+        void showWebDialog(t('messages.renameSessionError'));
       } finally {
         setActiveRename(null);
       }
@@ -1150,11 +1161,36 @@ export function useSidebarController({
         } as ProjectSession);
       } catch (error) {
         console.error('[Sidebar] Error forking session:', error);
-        alert(t('messages.forkSessionError'));
+        void showWebDialog(t('messages.forkSessionError'));
       }
     },
     [onSessionSelect, t],
   );
+
+  /** Opens the agent picker for a conversation the user wants to continue elsewhere. */
+  const requestHandoffSession = useCallback((session: SessionWithProvider) => {
+    setHandoffSource(session);
+  }, []);
+
+  const cancelHandoff = useCallback(() => {
+    setHandoffSource(null);
+  }, []);
+
+  /**
+   * Opens the session a handoff created.
+   *
+   * The new row arrives over the websocket as a `session_upserted`; this only
+   * navigates to it, matching the fork path.
+   */
+  const completeHandoff = useCallback((result: HandoffSessionResult) => {
+    setHandoffSource(null);
+    onSessionSelect({
+      id: result.sessionId,
+      summary: result.sessionName,
+      __provider: result.provider,
+      __projectId: handoffSource?.__projectId,
+    } as ProjectSession);
+  }, [handoffSource, onSessionSelect]);
 
   const collapseSidebar = useCallback(() => {
     setSidebarVisible(false);
@@ -1176,7 +1212,6 @@ export function useSidebarController({
     deletingProjects,
     loadingMoreProjects,
     pendingDeletion,
-    showVersionModal,
     filteredProjects,
     runningSessionsCount,
     archivedProjects: filteredArchivedProjects,
@@ -1194,6 +1229,10 @@ export function useSidebarController({
     toggleProject,
     handleSessionClick,
     forkSession,
+    handoffSource,
+    requestHandoffSession,
+    cancelHandoff,
+    completeHandoff,
     toggleStarProject,
     isProjectStarred,
     getProjectSessions,
@@ -1235,6 +1274,5 @@ export function useSidebarController({
     }, []),
     setSearchFilter,
     setPendingDeletion,
-    setShowVersionModal,
   };
 }

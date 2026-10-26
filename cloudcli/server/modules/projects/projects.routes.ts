@@ -15,6 +15,13 @@ type AuthenticatedUser = {
   id?: number | string;
 };
 
+/** The numeric user id the auth middleware attached, or undefined when absent. */
+function readAuthenticatedUserId(request: express.Request): number | undefined {
+  const raw = (request as express.Request & { user?: AuthenticatedUser }).user?.id;
+  const numeric = Number(raw);
+  return Number.isInteger(numeric) && numeric > 0 ? numeric : undefined;
+}
+
 function readQueryStringValue(value: unknown): string {
   if (typeof value === 'string') {
     return value;
@@ -40,7 +47,7 @@ function readOptionalNumericQueryValue(value: unknown): number | null {
 function readProviderFilter(value: unknown): LLMProvider | undefined {
   const provider = readQueryStringValue(value).trim();
   if (!provider) return undefined;
-  if (provider === 'claude' || provider === 'cursor' || provider === 'codex' || provider === 'opencode') return provider;
+  if (provider === 'claude' || provider === 'cursor' || provider === 'codex' || provider === 'gemini' || provider === 'antigravity' || provider === 'opencode') return provider;
   throw new AppError(`Unsupported provider "${provider}".`, {
     code: 'UNSUPPORTED_PROVIDER',
     statusCode: 400,
@@ -98,6 +105,7 @@ router.get(
       sessionsLimit,
       sessionsOffset,
       provider: readProviderFilter(req.query.provider),
+      userId: readAuthenticatedUserId(req),
     });
     res.json(projects);
   }),
@@ -105,8 +113,10 @@ router.get(
 
 router.get(
   '/archived',
-  asyncHandler(async (_req, res) => {
-    const projects = await getArchivedProjectsWithSessions();
+  asyncHandler(async (req, res) => {
+    const projects = await getArchivedProjectsWithSessions({
+      userId: readAuthenticatedUserId(req),
+    });
     res.json(createApiSuccessResponse({ projects }));
   }),
 );
@@ -121,6 +131,7 @@ router.get(
       limit,
       offset,
       provider: readProviderFilter(req.query.provider),
+      userId: readAuthenticatedUserId(req),
     });
     res.json(sessionsPage);
   }),

@@ -1,0 +1,13 @@
+{
+  "taskId": "c8113d98-520d-4e98-85fa-224714dd3c04",
+  "logs": [
+    {
+      "path": "/api/projects/create-project",
+      "status": 200
+    },
+    {
+      "path": "/api/tasks/auto",
+      "status": 201
+    }
+  ]
+}

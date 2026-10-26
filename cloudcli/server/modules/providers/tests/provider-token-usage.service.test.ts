@@ -18,6 +18,7 @@ function createSessionRow(overrides: Record<string, unknown> = {}) {
     project_path: null,
     jsonl_path: null,
     custom_name: null,
+    is_name_customized: 0,
     model: null,
     effort: null,
     forked_from_session_id: null,
@@ -151,6 +152,16 @@ test('Cursor returns an explicit unsupported token usage result', async () => {
   assert.equal(result.unsupported, true);
   assert.equal(result.used, 0);
   assert.equal(result.total, 0);
+});
+
+test('live OpenCode context remains separate from cumulative task and role cost', async () => {
+  const service = createProviderTokenUsageService({ getSessionById: () => createSessionRow({ provider: 'opencode' }) });
+  service.recordLiveUsage('live-context-separate', { used: 40_000_000, contextUsed: 373_838, total: 1_000_000 });
+  const result = await service.getSessionTokenUsage('live-context-separate');
+  assert.equal(result.used, 40_000_000);
+  assert.equal(result.contextUsed, 373_838);
+  assert.equal(result.total, 1_000_000);
+  assert.equal(service.getLiveUsage('live-context-separate')?.used, 40_000_000);
 });
 
 test('token usage reports SESSION_NOT_FOUND for an unknown app session id', async () => {
@@ -347,4 +358,26 @@ test('Codex token usage falls back to the whole file when the tail has no token_
   } finally {
     await rm(tempDirectory, { recursive: true, force: true });
   }
+});
+
+test('live usage recorded from a run stream is returned without provider I/O', async () => {
+  let providerReads = 0;
+  const service = createProviderTokenUsageService({
+    getSessionById: (sessionId) => (sessionId === 'live-session'
+      ? createSessionRow({ session_id: 'live-session', provider: 'opencode', provider_session_id: 'oc-live' })
+      : null),
+    readOpenCodeUsage: async () => {
+      providerReads += 1;
+      throw new AppError('provider read must not happen', { code: 'UNEXPECTED_READ', statusCode: 500 });
+    },
+  });
+
+  service.recordLiveUsage('live-session', { used: 42, total: 1_000, inputTokens: 30, outputTokens: 12 });
+
+  const usage = await service.getSessionTokenUsage('live-session');
+  assert.equal(usage.used, 42);
+  assert.equal(usage.total, 1_000);
+  assert.deepEqual(usage.breakdown, { input: 30, output: 12 });
+  assert.equal(providerReads, 0);
+  assert.equal(service.getLiveUsage('live-session')?.used, 42);
 });

@@ -18,6 +18,8 @@
     "claude": "Claude",
     "cursor": "Cursor",
     "codex": "Codex",
+    "gemini": "{{model}}을(를) 사용하는 Gemini를 사용할 준비가 되었습니다. 아래에 메시지를 입력하세요.",
+    "antigravity": "{{model}}을(를) 사용하는 Antigravity를 사용할 준비가 되었습니다. 아래에 메시지를 입력하세요.",
     "opencode": "OpenCode"
   },
   "tools": {
@@ -111,6 +113,7 @@
     "attachFiles": "파일 첨부",
     "attachImages": "이미지 첨부",
     "send": "전송",
+    "sending": "전송 중…",
     "stop": "중지",
     "hintText": {
       "ctrlEnter": "Ctrl+Enter로 전송 • Shift+Enter로 줄바꿈 • Tab으로 모드 변경 • /로 슬래시 명령어",

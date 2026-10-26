@@ -1,0 +1,49 @@
+{
+  "status": "active",
+  "bossStatus": "idle",
+  "autoConfiguration": {
+    "requiredRoleIds": [],
+    "status": "running",
+    "mode": "team",
+    "error": null
+  },
+  "items": [
+    {
+      "id": "e5a72a45-92c1-4bac-a20f-7f45e22241e0",
+      "title": "消息@指派展示、自动分工开关图标与工作记录样式修复",
+      "status": "running",
+      "isRunning": true,
+      "sessionId": "30e3a02d-62e1-434e-b2bb-0bef4868b09f",
+      "dependencies": []
+    },
+    {
+      "id": "969c35d6-2686-48fa-92da-e88ce50925e7",
+      "title": "模型名精简、角色剩余额度与自动排队+引导按钮",
+      "status": "pending",
+      "isRunning": false,
+      "sessionId": null,
+      "dependencies": [
+        "e5a72a45-92c1-4bac-a20f-7f45e22241e0"
+      ]
+    },
+    {
+      "id": "ff2bd89a-6956-4385-b84f-e9dcf62f2d20",
+      "title": "排查并修复 opencode-go 额度查询不到的问题",
+      "status": "running",
+      "isRunning": true,
+      "sessionId": "00dc2032-cd1c-484b-be20-c0b52af2991e",
+      "dependencies": []
+    },
+    {
+      "id": "d25594cc-b94d-40b8-9d70-3292b77c23e6",
+      "title": "7 项优化回归验证",
+      "status": "pending",
+      "isRunning": false,
+      "sessionId": null,
+      "dependencies": [
+        "969c35d6-2686-48fa-92da-e88ce50925e7",
+        "ff2bd89a-6956-4385-b84f-e9dcf62f2d20"
+      ]
+    }
+  ]
+}

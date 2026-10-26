@@ -1,10 +1,10 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ReactNode } from 'react';
 
 import { IS_PLATFORM } from '@/shared/utils';
 import { api } from '@/shared/api';
-import { AUTH_SESSION_EXPIRED_EVENT, AUTH_TOKEN_REFRESHED_EVENT, getAuthTokenRefreshDelay, isValidRefreshedToken, storeAuthToken } from '@/shared/authToken';
+import { AUTH_SESSION_EXPIRED_EVENT, AUTH_TOKEN_REFRESHED_EVENT, clearAuthToken, getAuthTokenRefreshDelay, getStoredAuthToken, isValidRefreshedToken, storeAuthToken } from '@/shared/authToken';
 import { hydrateChatDrafts, resetChatDrafts } from '@/shared/chatDrafts';
 import { hydrateUserPreferences, resetUserPreferences } from '@/shared/userSettings';
 /** The signed-in account held by AuthContext - a required `username` plus an optional id and any additional fields the auth API returns - and should be read through `useAuth()` rather than re-derived from raw auth responses. */
@@ -13,8 +13,6 @@ type AuthUser = {
   username: string;
   [key: string]: unknown;
 };
-
-const AUTH_TOKEN_STORAGE_KEY = 'auth-token';
 
 const AUTH_ERROR_MESSAGES = {
   authStatusCheckFailed: 'errors.authStatusCheckFailed',
@@ -46,8 +44,9 @@ type OnboardingStatusPayload = {
 };
 
 type ApiErrorPayload = {
-  error?: string;
+  error?: string | { code?: string; message?: string; details?: unknown };
   message?: string;
+  details?: string;
 };
 
 type AuthContextValue = {
@@ -60,6 +59,7 @@ type AuthContextValue = {
   login: (username: string, password: string) => Promise<AuthActionResult>;
   register: (username: string, password: string) => Promise<AuthActionResult>;
   logout: () => void;
+  clearError: () => void;
   refreshOnboardingStatus: () => Promise<void>;
 };
 
@@ -75,24 +75,62 @@ async function parseJsonSafely<T>(response: Response): Promise<T | null> {
   }
 }
 
-function resolveApiErrorMessage(payload: ApiErrorPayload | null, fallback: string): string {
+function resolveApiErrorMessage(
+  payload: ApiErrorPayload | Record<string, unknown> | null,
+  fallback: string,
+  translate?: (key: string) => string,
+): string {
   if (!payload) {
     return fallback;
   }
 
-  return payload.error ?? payload.message ?? fallback;
+  const errorVal = (payload as Record<string, unknown>).error;
+  if (errorVal && typeof errorVal === 'object') {
+    const errorObj = errorVal as Record<string, unknown>;
+    if (errorObj.code === 'AUTH_INVALID_CREDENTIALS' && translate) {
+      return translate('login.errors.invalidCredentials');
+    }
+    if (typeof errorObj.message === 'string') {
+      return errorObj.message;
+    }
+  }
+
+  if (typeof errorVal === 'string') {
+    if ((errorVal === 'AUTH_INVALID_CREDENTIALS' || errorVal === 'Invalid username or password') && translate) {
+      return translate('login.errors.invalidCredentials');
+    }
+    return errorVal;
+  }
+
+  if (typeof payload.message === 'string') {
+    return payload.message;
+  }
+
+  if (typeof (payload as Record<string, unknown>).details === 'string') {
+    return (payload as Record<string, unknown>).details as string;
+  }
+
+  return fallback;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
-const readStoredToken = (): string | null => localStorage.getItem(AUTH_TOKEN_STORAGE_KEY);
+const readStoredToken = (): string | null => {
+  try {
+    // getStoredAuthToken prefers the in-memory token, so a WebView whose
+    // localStorage is read-only still keeps the session it just logged in.
+    return getStoredAuthToken();
+  } catch {
+    return null;
+  }
+};
 
 const persistToken = (token: string) => {
   storeAuthToken(token);
 };
 
 const clearStoredToken = () => {
-  localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
+  clearAuthToken();
 };
 
 export function useAuth(): AuthContextValue {
@@ -107,7 +145,13 @@ export function useAuth(): AuthContextValue {
 /** Used by App to expose the session, and its login/logout actions, to every module through useAuth. */
 export function AuthProvider({ children }: AuthProviderProps) {
   const { t } = useTranslation('auth');
+  // Translation changes must not restart authentication and unmount the workspace.
+  const translateRef = useRef(t);
+  translateRef.current = t;
   const [user, setUser] = useState<AuthUser | null>(null);
+  const userRef = useRef(user);
+  userRef.current = user;
+  const authCheckSeqRef = useRef(0);
   const [token, setToken] = useState<string | null>(() => readStoredToken());
   const [isLoading, setIsLoading] = useState(true);
   const [needsSetup, setNeedsSetup] = useState(false);
@@ -193,8 +237,11 @@ export function AuthProvider({ children }: AuthProviderProps) {
       }
     };
     const handleSessionExpired = () => {
+      const wasLoggedIn = Boolean(userRef.current);
       clearSession();
-      setError(t(AUTH_ERROR_MESSAGES.sessionExpired));
+      if (wasLoggedIn) {
+        setError(translateRef.current(AUTH_ERROR_MESSAGES.sessionExpired));
+      }
     };
 
     window.addEventListener(AUTH_TOKEN_REFRESHED_EVENT, handleTokenRefreshed);
@@ -203,15 +250,18 @@ export function AuthProvider({ children }: AuthProviderProps) {
       window.removeEventListener(AUTH_TOKEN_REFRESHED_EVENT, handleTokenRefreshed);
       window.removeEventListener(AUTH_SESSION_EXPIRED_EVENT, handleSessionExpired);
     };
-  }, [clearSession, t]);
+  }, [clearSession]);
 
   const checkAuthStatus = useCallback(async () => {
+    const checkSeq = ++authCheckSeqRef.current;
     try {
       setIsLoading(true);
       setError(null);
 
       const statusResponse = await api.auth.status();
       const statusPayload = await parseJsonSafely<AuthStatusPayload>(statusResponse);
+
+      if (authCheckSeqRef.current !== checkSeq) return;
 
       if (statusPayload?.needsSetup) {
         setNeedsSetup(true);
@@ -220,17 +270,22 @@ export function AuthProvider({ children }: AuthProviderProps) {
 
       setNeedsSetup(false);
 
-      if (!token) {
+      const storedToken = readStoredToken();
+      if (!storedToken) {
         return;
       }
 
       const userResponse = await api.auth.user();
+      if (authCheckSeqRef.current !== checkSeq) return;
+
       if (!userResponse.ok) {
         clearSession();
         return;
       }
 
       const userPayload = await parseJsonSafely<AuthUserPayload>(userResponse);
+      if (authCheckSeqRef.current !== checkSeq) return;
+
       if (!userPayload?.user) {
         clearSession();
         return;
@@ -239,12 +294,15 @@ export function AuthProvider({ children }: AuthProviderProps) {
       setUser(userPayload.user);
       await checkOnboardingStatus();
     } catch (caughtError) {
+      if (authCheckSeqRef.current !== checkSeq) return;
       console.error('[Auth] Auth status check failed:', caughtError);
-      setError(t(AUTH_ERROR_MESSAGES.authStatusCheckFailed));
+      setError(translateRef.current(AUTH_ERROR_MESSAGES.authStatusCheckFailed));
     } finally {
-      setIsLoading(false);
+      if (authCheckSeqRef.current === checkSeq) {
+        setIsLoading(false);
+      }
     }
-  }, [checkOnboardingStatus, clearSession, t, token]);
+  }, [checkOnboardingStatus, clearSession]);
 
   useEffect(() => {
     if (IS_PLATFORM) {
@@ -295,13 +353,14 @@ export function AuthProvider({ children }: AuthProviderProps) {
 
   const login = useCallback<AuthContextValue['login']>(
     async (username, password) => {
+      authCheckSeqRef.current++;
       try {
         setError(null);
         const response = await api.auth.login(username, password);
         const payload = await parseJsonSafely<AuthSessionPayload>(response);
 
         if (!response.ok || !payload?.token || !payload.user) {
-          const message = resolveApiErrorMessage(payload, t(AUTH_ERROR_MESSAGES.loginFailed));
+          const message = resolveApiErrorMessage(payload, translateRef.current(AUTH_ERROR_MESSAGES.loginFailed), translateRef.current);
           setError(message);
           return { success: false, error: message };
         }
@@ -312,22 +371,24 @@ export function AuthProvider({ children }: AuthProviderProps) {
         return { success: true };
       } catch (caughtError) {
         console.error('Login error:', caughtError);
-        setError(t(AUTH_ERROR_MESSAGES.networkError));
-        return { success: false, error: t(AUTH_ERROR_MESSAGES.networkError) };
+        const message = translateRef.current(AUTH_ERROR_MESSAGES.networkError);
+        setError(message);
+        return { success: false, error: message };
       }
     },
-    [checkOnboardingStatus, setSession, t],
+    [checkOnboardingStatus, setSession],
   );
 
   const register = useCallback<AuthContextValue['register']>(
     async (username, password) => {
+      authCheckSeqRef.current++;
       try {
         setError(null);
         const response = await api.auth.register(username, password);
         const payload = await parseJsonSafely<AuthSessionPayload>(response);
 
         if (!response.ok || !payload?.token || !payload.user) {
-          const message = resolveApiErrorMessage(payload, t(AUTH_ERROR_MESSAGES.registrationFailed));
+          const message = resolveApiErrorMessage(payload, translateRef.current(AUTH_ERROR_MESSAGES.registrationFailed), translateRef.current);
           setError(message);
           return { success: false, error: message };
         }
@@ -338,11 +399,12 @@ export function AuthProvider({ children }: AuthProviderProps) {
         return { success: true };
       } catch (caughtError) {
         console.error('Registration error:', caughtError);
-        setError(t(AUTH_ERROR_MESSAGES.networkError));
-        return { success: false, error: t(AUTH_ERROR_MESSAGES.networkError) };
+        const message = translateRef.current(AUTH_ERROR_MESSAGES.networkError);
+        setError(message);
+        return { success: false, error: message };
       }
     },
-    [checkOnboardingStatus, setSession, t],
+    [checkOnboardingStatus, setSession],
   );
 
   const logout = useCallback(() => {
@@ -350,6 +412,10 @@ export function AuthProvider({ children }: AuthProviderProps) {
     // revocation list, so clearing the session is the complete operation.
     clearSession();
   }, [clearSession]);
+
+  const clearError = useCallback(() => {
+    setError(null);
+  }, []);
 
   const contextValue = useMemo<AuthContextValue>(
     () => ({
@@ -362,9 +428,11 @@ export function AuthProvider({ children }: AuthProviderProps) {
       login,
       register,
       logout,
+      clearError,
       refreshOnboardingStatus,
     }),
     [
+      clearError,
       error,
       hasCompletedOnboarding,
       isLoading,

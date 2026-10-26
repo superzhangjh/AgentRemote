@@ -200,6 +200,18 @@ function buildShellCommand(
     return 'cursor-agent';
   }
 
+  if (provider === 'antigravity') {
+    // Antigravity's agent lives in the desktop app, not in a terminal CLI.
+    return 'open -a Antigravity';
+  }
+
+  if (provider === 'gemini') {
+    if (resumeSessionId) {
+      return `gemini --resume "${resumeSessionId}"`;
+    }
+    return 'gemini';
+  }
+
   if (provider === 'codex') {
     if (resumeSessionId) {
       if (os.platform() === 'win32') {
@@ -541,9 +553,13 @@ export function handleShellConnection(
               ? 'Cursor'
               : provider === 'codex'
                 ? 'Codex'
-                : provider === 'opencode'
-                    ? 'OpenCode'
-                  : 'Claude';
+                : provider === 'gemini'
+                  ? 'Gemini'
+                  : provider === 'antigravity'
+                    ? 'Antigravity'
+                  : provider === 'opencode'
+                      ? 'OpenCode'
+                      : 'Claude';
           welcomeMsg = hasSession && resumeSessionId
             ? `\x1b[36mResuming ${providerName} session ${resumeSessionId} in: ${projectPath}\x1b[0m\r\n`
             : `\x1b[36mStarting new ${providerName} session in: ${projectPath}\x1b[0m\r\n`;

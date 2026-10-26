@@ -102,6 +102,7 @@
     "attachFiles": "Allega file",
     "attachImages": "Allega immagini",
     "send": "Invia",
+    "sending": "Invio…",
     "stop": "Ferma",
     "hintText": {
       "ctrlEnter": "Ctrl+Invio per inviare • Shift+Invio per nuova riga • Tab per cambiare modalità • / per comandi",
@@ -126,6 +127,8 @@
       "claude": "Pronto a usare Claude con {{model}}. Inizia a digitare il tuo messaggio qui sotto.",
       "cursor": "Pronto a usare Cursor con {{model}}. Inizia a digitare il tuo messaggio qui sotto.",
       "codex": "Pronto a usare Codex con {{model}}. Inizia a digitare il tuo messaggio qui sotto.",
+      "gemini": "Pronto per usare Gemini con {{model}}. Inizia a digitare il tuo messaggio qui sotto.",
+      "antigravity": "Pronto per usare Antigravity con {{model}}. Inizia a digitare il tuo messaggio qui sotto.",
       "default": "Seleziona un provider sopra per iniziare"
     },
     "pressToSearch": "Premi <kbd>{{shortcut}}</kbd> per cercare sessioni, file e commit"

@@ -1,3 +1,4 @@
+import { showWebDialog } from '@/shared/ui/webDialog';
 import { useCallback, useMemo, useState } from 'react';
 
 import type { Project,PrdEditorFile } from '@/shared/types';
@@ -87,7 +88,7 @@ export default function PRDEditor({
       }
 
       if (result.status === 'failed') {
-        alert(result.message);
+        void showWebDialog(result.message);
       }
     },
     [content, fileName, savePrd],

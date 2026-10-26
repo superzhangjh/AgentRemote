@@ -14,6 +14,7 @@ import { SyntaxHighlighter } from '@/shared/syntaxHighlighter';
 import { usePaletteOps } from '@/modules/command-palette';
 import { buildSyntaxTheme } from '@/modules/chat/utils/syntaxHighlightTheme';
 import type { PrismStyleSheet } from '@/modules/chat/utils/syntaxHighlightTheme';
+import { MarkdownImage } from '@/modules/chat/transcript/MarkdownImage';
 
 type MarkdownProps = {
   children: React.ReactNode;
@@ -271,6 +272,7 @@ function MarkdownBodyRenderer({ children, breaks = false }: Omit<MarkdownProps, 
   const components = useMemo(
     () => ({
       ...markdownComponents,
+      img: ({ src, alt }: { src?: string; alt?: string }) => <MarkdownImage src={src} alt={alt} />,
       a: ({ href, children: linkChildren }: { href?: string; children?: React.ReactNode }) => {
         // Prefer the href when it is a real path; otherwise fall back to the
         // link text, since models often emit `[src/foo.ts]()` with an empty href.
@@ -278,6 +280,9 @@ function MarkdownBodyRenderer({ children, breaks = false }: Omit<MarkdownProps, 
         const fileRef = looksLikeFilePath(href) ? href : looksLikeFilePath(linkText) ? linkText : undefined;
 
         if (fileRef && !isExternalHref(href)) {
+          if (/\.(png|jpe?g|gif|webp|svg)$/i.test(fileRef)) {
+            return <MarkdownImage src={fileRef} alt={linkText} link />;
+          }
           return (
             <a
               href={href || fileRef}
@@ -326,7 +331,7 @@ function MarkdownBodyRenderer({ children, breaks = false }: Omit<MarkdownProps, 
  */
 export const MarkdownBody = memo(MarkdownBodyRenderer);
 
-/** Markdown in its own prose container. The form every non-streaming caller uses. */
+/** Used by chat and agent-office for persisted Markdown, including authenticated image preview. */
 export const Markdown = memo(function Markdown({ children, className, breaks }: MarkdownProps) {
   return (
     <div className={className}>

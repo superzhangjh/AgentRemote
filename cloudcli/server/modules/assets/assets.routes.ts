@@ -7,6 +7,7 @@ import {
   ensureImageAssetsDir,
   isAllowedImageMimeType,
   openStoredAttachmentAsset,
+  openLocalChatImage,
 } from '@/modules/assets/services/image-assets.service.js';
 
 const router = express.Router();
@@ -94,6 +95,23 @@ router.post('/files', (req, res) => {
  * Serves one stored image asset by filename. Only files directly inside the
  * global assets folder are reachable; traversal attempts resolve to null.
  */
+router.get('/local-image', async (req, res) => {
+  if (typeof req.query.path !== 'string') return res.status(400).json({ error: 'Image path required' });
+  const userId = Number((req as express.Request & { user?: { id?: number | string } }).user?.id);
+  if (!Number.isInteger(userId) || userId <= 0) return res.status(401).json({ error: 'Authentication required' });
+  const asset = await openLocalChatImage(req.query.path, undefined, userId);
+  if (asset.status !== 'found') return res.status(asset.status === 'invalid' ? 403 : 404).json({ error: 'Image unavailable' });
+  res.setHeader('Content-Type', asset.contentType);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Cache-Control', 'private, no-store');
+  res.setHeader('Content-Disposition', 'attachment');
+  asset.stream.on('error', () => {
+    if (!res.headersSent) res.status(500).end();
+    else res.destroy();
+  });
+  asset.stream.pipe(res);
+});
+
 router.get('/images/:filename', async (req, res) => {
   const asset = await openStoredAttachmentAsset(req.params.filename);
   if (asset.status === 'invalid') {

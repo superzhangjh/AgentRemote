@@ -2,7 +2,12 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 
 import { projectsDb, sessionsDb } from '@/modules/database/index.js';
-import { sessionSynchronizerService } from '@/modules/providers/index.js';
+import {
+  credentialProfilesService,
+  sessionReadService,
+  sessionSynchronizerService,
+  sessionTranscriptService,
+} from '@/modules/providers/index.js';
 import { WS_OPEN_STATE, connectedClients } from '@/modules/websocket/index.js';
 import type { LLMProvider, RealtimeClientConnection } from '@/shared/types.js';
 import { AppError } from '@/shared/utils.js';
@@ -13,11 +18,17 @@ type SessionSummary = {
   summary: string;
   messageCount: number;
   lastActivity: string;
+  /** Whether the session produced output after the requesting user last read it; drives the sidebar's green dot. */
+  hasUnread?: boolean;
+  /** Whether the provider transcript is gone, so opening the session shows nothing; drives the sidebar's missing-history marker. */
+  transcriptMissing?: boolean;
 };
 
 type SessionRepositoryRow = {
   provider: string;
   session_id: string;
+  provider_session_id?: string | null;
+  jsonl_path?: string | null;
   custom_name?: string | null;
   updated_at?: string | null;
   created_at?: string | null;
@@ -53,12 +64,16 @@ type GetProjectsWithSessionsOptions = {
   sessionsLimit?: number;
   sessionsOffset?: number;
   provider?: string;
+  /** Authenticated user whose read markers decide each session's `hasUnread`; omitted for internal callers that do not render the sidebar. */
+  userId?: number;
 };
 
 type SessionPaginationOptions = {
   limit?: number;
   offset?: number;
   provider?: string;
+  /** Authenticated user whose read markers decide each session's `hasUnread`. */
+  userId?: number;
 };
 
 type ProjectSessionsPageResult = {
@@ -120,21 +135,40 @@ function normalizeSessionPagination(options: SessionPaginationOptions = {}): { l
   };
 }
 
-function mapSessionRowToSummary(row: SessionRepositoryRow): SessionSummary {
+/** Narrows a repository row to the fields the transcript-availability check reads. */
+function toTranscriptCandidate(row: SessionRepositoryRow) {
+  return {
+    sessionId: row.session_id,
+    provider: row.provider,
+    providerSessionId: row.provider_session_id ?? null,
+    jsonlPath: row.jsonl_path ?? null,
+  };
+}
+
+function mapSessionRowToSummary(row: SessionRepositoryRow, missingTranscripts: Set<string>): SessionSummary {
   return {
     id: row.session_id,
     provider: row.provider,
     summary: row.custom_name || '',
     messageCount: 0,
     lastActivity: row.updated_at ?? row.created_at ?? new Date().toISOString(),
+    ...(missingTranscripts.has(row.session_id) ? { transcriptMissing: true } : {}),
   };
 }
 
-function readProjectSessionsIncludingArchived(projectPath: string): ProjectSessionsPageResult {
-  const rows = sessionsDb.getSessionsByProjectPathIncludingArchived(projectPath) as SessionRepositoryRow[];
+async function readProjectSessionsIncludingArchived(
+  projectPath: string,
+  options: Pick<SessionPaginationOptions, 'userId'> = {},
+): Promise<ProjectSessionsPageResult> {
+  const rows = (sessionsDb.getSessionsByProjectPathIncludingArchived(projectPath) as SessionRepositoryRow[])
+    .filter((row) => credentialProfilesService.canAccessSession(options.userId ?? null, row.session_id));
+  const missingTranscripts = await sessionTranscriptService.findMissingTranscripts(rows.map(toTranscriptCandidate));
+  const sessions = rows.map((row) => mapSessionRowToSummary(row, missingTranscripts));
 
   return {
-    sessions: rows.map(mapSessionRowToSummary),
+    sessions: options.userId === undefined
+      ? sessions
+      : sessionReadService.attachUnread(options.userId, sessions, (session) => session.id),
     total: rows.length,
     hasMore: false,
   };
@@ -143,21 +177,29 @@ function readProjectSessionsIncludingArchived(projectPath: string): ProjectSessi
 /**
  * Reads one paginated project session slice from the DB and groups rows by provider.
  */
-function readProjectSessionsPageByPath(
+async function readProjectSessionsPageByPath(
   projectPath: string,
   options: SessionPaginationOptions = {},
-): ProjectSessionsPageResult {
+): Promise<ProjectSessionsPageResult> {
   const pagination = normalizeSessionPagination(options);
-  const rows = sessionsDb.getSessionsByProjectPathPage(
+  const allRows = sessionsDb.getSessionsByProjectPathPage(
     projectPath,
-    pagination.limit,
-    pagination.offset,
+    sessionsDb.countSessionsByProjectPath(projectPath, options.provider),
+    0,
     options.provider,
   ) as SessionRepositoryRow[];
-  const total = sessionsDb.countSessionsByProjectPath(projectPath, options.provider);
+  // ponytail: filter before pagination so private rows cannot leak counts or
+  // create empty pages; move the owner filter into SQL if histories grow large.
+  const visibleRows = allRows.filter((row) => credentialProfilesService.canAccessSession(options.userId ?? null, row.session_id));
+  const total = visibleRows.length;
+  const rows = visibleRows.slice(pagination.offset, pagination.offset + pagination.limit);
+  const missingTranscripts = await sessionTranscriptService.findMissingTranscripts(rows.map(toTranscriptCandidate));
+  const sessions = rows.map((row) => mapSessionRowToSummary(row, missingTranscripts));
 
   return {
-    sessions: rows.map(mapSessionRowToSummary),
+    sessions: options.userId === undefined
+      ? sessions
+      : sessionReadService.attachUnread(options.userId, sessions, (session) => session.id),
     total,
     hasMore: pagination.offset + rows.length < total,
   };
@@ -220,10 +262,11 @@ export async function getProjectsWithSessions(
         ? row.custom_project_name
         : await generateDisplayName(path.basename(projectPath) || projectPath, projectPath);
 
-    const sessionsPage = readProjectSessionsPageByPath(projectPath, {
+    const sessionsPage = await readProjectSessionsPageByPath(projectPath, {
       limit: options.sessionsLimit,
       offset: options.sessionsOffset,
       provider: options.provider,
+      userId: options.userId,
     });
 
     projects.push({
@@ -256,7 +299,7 @@ export async function getProjectsWithSessions(
  * conversation history in the archive view regardless of each session's flag.
  */
 export async function getArchivedProjectsWithSessions(
-  options: Pick<GetProjectsWithSessionsOptions, 'skipSynchronization'> = {},
+  options: Pick<GetProjectsWithSessionsOptions, 'skipSynchronization' | 'userId'> = {},
 ): Promise<ArchivedProjectListItem[]> {
   if (!options.skipSynchronization) {
     await sessionSynchronizerService.synchronizeSessions();
@@ -272,7 +315,9 @@ export async function getArchivedProjectsWithSessions(
         ? row.custom_project_name
         : await generateDisplayName(path.basename(row.project_path) || row.project_path, row.project_path);
 
-    const sessionsPage = readProjectSessionsIncludingArchived(row.project_path);
+    const sessionsPage = await readProjectSessionsIncludingArchived(row.project_path, {
+      userId: options.userId,
+    });
 
     archivedProjects.push({
       projectId: row.project_id,
@@ -308,7 +353,7 @@ export async function getProjectSessionsPage(
     });
   }
 
-  const sessionsPage = readProjectSessionsPageByPath(projectRow.project_path, options);
+  const sessionsPage = await readProjectSessionsPageByPath(projectRow.project_path, options);
   return {
     projectId: projectRow.project_id,
     sessions: sessionsPage.sessions,

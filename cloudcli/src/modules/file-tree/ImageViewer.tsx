@@ -3,6 +3,7 @@ import { X } from 'lucide-react';
 
 import { Button } from '@/shared/ui';
 import { api } from '@/shared/api';
+import { useImageZoom } from '@/shared/hooks/useImageZoom';
 import type { FileTreeImageSelection } from '@/shared/types';
 
 type ImageViewerProps = {
@@ -15,6 +16,12 @@ export default function ImageViewer({ file, onClose }: ImageViewerProps) {
   const [imageUrl, setImageUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const { containerRef, imageRef, transform, handlers, isZoomed, resetZoom } = useImageZoom();
+
+  // A new file loaded into the same viewer starts from the unzoomed view.
+  useEffect(() => {
+    resetZoom();
+  }, [file.path, resetZoom]);
 
   useEffect(() => {
     let objectUrl: string | null = null;
@@ -68,7 +75,11 @@ export default function ImageViewer({ file, onClose }: ImageViewerProps) {
           </Button>
         </div>
 
-        <div className="flex min-h-[400px] items-center justify-center bg-gray-50 p-4 dark:bg-gray-900">
+        <div
+          ref={containerRef}
+          {...handlers}
+          className="flex min-h-[400px] touch-none items-center justify-center overflow-hidden bg-gray-50 p-4 dark:bg-gray-900"
+        >
           {loading && (
             <div className="text-center text-gray-500 dark:text-gray-400">
               <p>Loading image...</p>
@@ -76,9 +87,12 @@ export default function ImageViewer({ file, onClose }: ImageViewerProps) {
           )}
           {!loading && imageUrl && (
             <img
+              ref={imageRef}
               src={imageUrl}
               alt={file.name}
-              className="max-h-[70vh] max-w-full rounded-lg object-contain shadow-md"
+              draggable={false}
+              style={{ transform: `translate3d(${transform.x}px, ${transform.y}px, 0) scale(${transform.scale})` }}
+              className={`max-h-[70vh] max-w-full select-none rounded-lg object-contain shadow-md ${isZoomed ? 'cursor-grab' : 'cursor-zoom-in'}`}
             />
           )}
           {!loading && !imageUrl && (

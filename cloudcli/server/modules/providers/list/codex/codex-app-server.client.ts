@@ -1,6 +1,9 @@
 import { spawn } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { createRequire } from 'node:module';
+import os from 'node:os';
+import path from 'node:path';
 import readline from 'node:readline';
 
 import { AppError } from '@/shared/utils.js';
@@ -31,6 +34,9 @@ type AppServerConnection = {
   onMessage(listener: (message: JsonRpcMessage) => void): () => void;
 };
 
+// Guidance must use the very same connection and expected turn as its active writer.
+const activeTurnGuidance = new Map<string, (content: string) => Promise<boolean>>();
+
 /**
  * One fork of a Codex thread.
  *
@@ -51,6 +57,22 @@ export type CodexThreadFork = {
  * version this package depends on.
  */
 function resolveCodexLauncher(): string {
+  const versionsRoot = path.join(os.homedir(), '.agent-remote', 'codex-cli', 'versions');
+  try {
+    const pointer = JSON.parse(readFileSync(path.join(versionsRoot, '..', 'current.json'), 'utf8')) as {
+      launcher?: unknown;
+    };
+    if (typeof pointer.launcher === 'string') {
+      const launcher = path.resolve(pointer.launcher);
+      if (launcher.startsWith(`${versionsRoot}${path.sep}`) &&
+          launcher.endsWith(path.join('node_modules', '@openai', 'codex', 'bin', 'codex.js')) &&
+          existsSync(launcher)) {
+        return launcher;
+      }
+    }
+  } catch {
+    // Until the console installs a managed CLI, use the project's pinned one.
+  }
   const require_ = createRequire(import.meta.url);
   try {
     return require_.resolve('@openai/codex/bin/codex.js');
@@ -217,12 +239,41 @@ async function withAppServer<T>(
 
 /** Used by Codex runtime, model, and session providers for native app-server operations. */
 export const codexAppServer = {
+  /** Lets the model adapter refresh its cached catalog after a managed CLI switch. */
+  getLauncherPath(): string {
+    return resolveCodexLauncher();
+  },
+
   /** Reads the model catalogue supported by the installed Codex CLI. */
   async listModels(): Promise<unknown[]> {
     return withAppServer(async (connection) => {
       const result = await connection.request('model/list', {}) as { data?: unknown } | undefined;
       return Array.isArray(result?.data) ? result.data : [];
     });
+  },
+
+  /** Reads the current Codex account's primary and secondary rate-limit windows. */
+  async getAccountRateLimits(): Promise<unknown> {
+    return withAppServer((connection) => connection.request('account/rateLimits/read', {}));
+  },
+
+  /**
+   * Redeems one Codex rate-limit reset credit and returns the backend's raw
+   * `{ outcome }` response.
+   *
+   * `idempotencyKey` must identify a single logical attempt: retrying a failed
+   * attempt with the same key lets the backend recognize it instead of spending
+   * a second credit. `creditId` selects one specific credit; omitting it lets
+   * the backend pick the next available one.
+   */
+  async consumeAccountRateLimitResetCredit(input: {
+    idempotencyKey: string;
+    creditId?: string | null;
+  }): Promise<unknown> {
+    return withAppServer((connection) => connection.request('account/rateLimitResetCredit/consume', {
+      idempotencyKey: input.idempotencyKey,
+      ...(input.creditId ? { creditId: input.creditId } : {}),
+    }));
   },
 
   /**
@@ -237,7 +288,7 @@ export const codexAppServer = {
     model?: string;
     effort?: string;
     fastMode?: boolean;
-    sandboxMode: 'workspace-write' | 'danger-full-access';
+    sandboxMode: 'read-only' | 'workspace-write' | 'danger-full-access';
     approvalPolicy: 'on-request' | 'never';
     turnInput: unknown[];
     signal: AbortSignal;
@@ -342,6 +393,16 @@ export const codexAppServer = {
           });
         }
         input.onThread({ id: threadId, path });
+        const guide = async (content: string): Promise<boolean> => {
+          if (terminal || input.signal.aborted || !turnId) return false;
+          await connection.request('turn/steer', {
+            threadId,
+            expectedTurnId: turnId,
+            input: [{ type: 'text', text: content, text_elements: [] }],
+          });
+          return true;
+        };
+        activeTurnGuidance.set(threadId, guide);
 
         if (input.signal.aborted) {
           return;
@@ -370,10 +431,16 @@ export const codexAppServer = {
           throw terminalError;
         }
       } finally {
+        activeTurnGuidance.delete(threadId);
         unsubscribe();
         input.signal.removeEventListener('abort', abortHandler);
       }
     });
+  },
+
+  /** Codex runtime supplies guidance to its managed active thread. */
+  async steerTurn(threadId: string, content: string): Promise<boolean> {
+    return await activeTurnGuidance.get(threadId)?.(content) ?? false;
   },
 
   /** Reads Codex's native activity flag without hydrating the transcript. */

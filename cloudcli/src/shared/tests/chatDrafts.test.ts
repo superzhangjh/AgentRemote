@@ -17,11 +17,13 @@ const savedDrafts: SavedDraft[] = [];
 const deletedScopes: string[] = [];
 let serverDrafts: unknown[] = [];
 let draftsRequestFailed = false;
+let delayedDraftsResponse: Promise<Response> | null = null;
 
 vi.mock('@/shared/api', () => ({
   api: {
     user: {
       drafts: async () => {
+        if (delayedDraftsResponse) return delayedDraftsResponse;
         if (draftsRequestFailed) {
           throw new Error('offline');
         }
@@ -53,6 +55,7 @@ beforeEach(() => {
   deletedScopes.length = 0;
   serverDrafts = [];
   draftsRequestFailed = false;
+  delayedDraftsResponse = null;
   vi.useFakeTimers();
 });
 
@@ -144,6 +147,40 @@ test('hydrate does not overwrite a scope the user is typing into right now', asy
   await store.hydrateChatDrafts();
 
   assert.equal(store.readDraftText('session-a'), 'what I am writing');
+});
+
+test('slow hydration preserves newer edits after their save debounce has flushed', async () => {
+  let finish: (response: Response) => void = () => {};
+  delayedDraftsResponse = new Promise((resolve) => { finish = resolve; });
+  const store = await loadStore();
+  const hydration = store.hydrateChatDrafts();
+  store.writeDraftText('office:task-a', 'newer local draft');
+  await vi.advanceTimersByTimeAsync(1_500);
+  assert.equal(savedDrafts.at(-1)?.text, 'newer local draft');
+  finish(new Response(JSON.stringify({ drafts: [{ scope: 'office:task-a', text: 'stale server copy' }] })));
+  await hydration;
+  assert.equal(store.readDraftText('office:task-a'), 'newer local draft');
+});
+
+test('slow hydration cannot restore a locally cleared draft or an account that signed out', async () => {
+  let finish: (response: Response) => void = () => {};
+  const store = await loadStore();
+  store.writeDraftText('office:task-a', 'already sent');
+  await vi.advanceTimersByTimeAsync(1_500);
+  delayedDraftsResponse = new Promise((resolve) => { finish = resolve; });
+  const hydration = store.hydrateChatDrafts();
+  store.writeDraftText('office:task-a', '');
+  await vi.advanceTimersByTimeAsync(1_500);
+  finish(new Response(JSON.stringify({ drafts: [{ scope: 'office:task-a', text: 'already sent' }] })));
+  await hydration;
+  assert.equal(store.readDraftText('office:task-a'), '');
+
+  delayedDraftsResponse = new Promise((resolve) => { finish = resolve; });
+  const privateHydration = store.hydrateChatDrafts();
+  store.resetChatDrafts();
+  finish(new Response(JSON.stringify({ drafts: [{ scope: 'office:task-a', text: 'previous user' }] })));
+  await privateHydration;
+  assert.equal(store.readDraftText('office:task-a'), '');
 });
 
 test('a failed hydrate keeps the mirrored draft rather than blanking the composer', async () => {

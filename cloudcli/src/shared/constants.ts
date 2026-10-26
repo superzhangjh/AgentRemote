@@ -28,6 +28,13 @@ export const CLOUDCLI_WORDMARK_FONT_FAMILY =
 
 // ---------------------------
 
+//----------------- THEME CHROME ------------
+
+/** Matches the CSS background tokens for browser and native status-bar metadata, including the light office workspace. */
+export const UI_THEME_COLORS = { light: '#f3f6fc', dark: '#10151e', office: '#f4f7fc' } as const;
+
+// ---------------------------
+
 //----------------- APPLICATION VERSION ------------
 
 /**
@@ -128,6 +135,8 @@ export const MCP_PROVIDER_NAMES: Record<McpProvider, string> = {
   claude: 'Claude',
   cursor: 'Cursor',
   codex: 'Codex',
+  gemini: 'Gemini',
+  antigravity: 'Antigravity',
   opencode: 'OpenCode',
 };
 
@@ -136,6 +145,8 @@ export const MCP_SUPPORTED_SCOPES: Record<McpProvider, McpScope[]> = {
   claude: ['user', 'project', 'local'],
   cursor: ['user', 'project'],
   codex: ['user', 'project'],
+  gemini: ['user', 'project'],
+  antigravity: ['user'],
   opencode: ['user', 'project'],
 };
 
@@ -144,6 +155,8 @@ export const MCP_SUPPORTED_TRANSPORTS: Record<McpProvider, McpTransport[]> = {
   claude: ['stdio', 'http', 'sse'],
   cursor: ['stdio', 'http'],
   codex: ['stdio', 'http'],
+  gemini: ['stdio', 'http'],
+  antigravity: ['stdio', 'http'],
   opencode: ['stdio', 'http'],
 };
 
@@ -155,6 +168,8 @@ export const MCP_SUPPORTS_WORKING_DIRECTORY: Record<McpProvider, boolean> = {
   claude: false,
   cursor: false,
   codex: true,
+  gemini: true,
+  antigravity: false,
   opencode: false,
 };
 
@@ -225,5 +240,7 @@ export const PROVIDER_PERMISSION_PREFERENCE_KEYS: Record<LLMProvider, UserPrefer
   claude: 'claudePermissions',
   cursor: 'cursorPermissions',
   codex: 'codexPermissions',
+  gemini: 'geminiPermissions',
+  antigravity: 'antigravityPermissions',
   opencode: 'opencodePermissions',
 };

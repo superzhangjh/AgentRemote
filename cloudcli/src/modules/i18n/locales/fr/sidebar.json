@@ -117,7 +117,6 @@
     "forkSessionError": "Impossible de dupliquer cette session. Veuillez réessayer."
   },
   "version": {
-    "updateAvailable": "Mise à jour disponible",
     "restartRequired": "Mise à jour installée — redémarrez le serveur pour l'appliquer"
   },
   "search": {
