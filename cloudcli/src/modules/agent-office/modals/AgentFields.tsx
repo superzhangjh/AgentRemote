@@ -111,9 +111,11 @@ export function AgentFields({ provider, model, serverId, credentialId, effort, f
 
 
 /** Used by role and global settings to edit the scheduler's parallel worker limits. */
-export function AgentConcurrencyFields({ core, maximum, disabled, roleId, onChange, onReady }: {
+export function AgentConcurrencyFields({ core, maximum, disabled, roleId, inherited = false, onChange, onReady }: {
   roleId?: string;
   core: number; maximum: number; disabled: boolean;
+  /** True when the displayed role values come from the global default rather than an override. */
+  inherited?: boolean;
   onChange: (core: number, maximum: number) => void;
   onReady: (ready: boolean) => void;
 }) {
@@ -138,13 +140,16 @@ export function AgentConcurrencyFields({ core, maximum, disabled, roleId, onChan
   }, [roleId]);
   const valid = [core, maximum].every((value) => Number.isInteger(value) && value >= 1 && value <= 64) && core <= maximum;
   useEffect(() => { onReady(valid); }, [valid, onReady]);
-  return <fieldset className="office-agent-concurrency" disabled={disabled}>
-    <legend>工作并发</legend>
+  const upperBound = Number.isInteger(maximum) && maximum >= 1 && maximum <= 64 ? maximum : '待设置';
+  return <fieldset className="office-agent-concurrency" disabled={disabled} data-inherited={inherited || undefined}>
+    <legend>{inherited ? '工作并发 · 跟随全局' : '工作并发'}</legend>
     <div className="office-agent-concurrency-inputs">
       <label>工作核心数量<input type="number" min={1} max={64} step={1} value={Number.isNaN(core) ? '' : core} aria-describedby={hintId} aria-invalid={!valid} onChange={(event) => onChange(event.target.valueAsNumber, maximum)} /></label>
       <label>最大并发数量<input type="number" min={1} max={64} step={1} value={Number.isNaN(maximum) ? '' : maximum} aria-describedby={hintId} aria-invalid={!valid} onChange={(event) => onChange(core, event.target.valueAsNumber)} /></label>
     </div>
     <p id={hintId} role={valid ? undefined : 'alert'}> {valid ? '优先安排工作核心，繁忙时可扩展至最大并发；仍受全局调度上限约束。' : '请输入 1–64 的整数，工作核心数量不能超过最大并发数量。'}</p>
-    <p>{roleId ? '角色当前运行数' : '团队当前运行数'}：{running ?? '暂不可用'}{roleId ? ' / 角色上限' : '；默认角色上限'} {Number.isInteger(maximum) && maximum >= 1 && maximum <= 64 ? maximum : '待设置'}</p>
+    <p>{roleId
+      ? `角色当前运行数：${running ?? '暂不可用'} / ${inherited ? '继承全局上限' : '角色上限'} ${upperBound}`
+      : `团队当前运行数：${running ?? '暂不可用'} / 单角色默认上限 ${upperBound}`}</p>
   </fieldset>;
 }

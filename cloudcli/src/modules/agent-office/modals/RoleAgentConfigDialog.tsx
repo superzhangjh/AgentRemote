@@ -71,7 +71,9 @@ export function RoleAgentConfigDialog({
     if (!open) return;
     const isInheriting = Boolean(!role.agentOverride && role.builtin);
     setUseDefault(isInheriting);
-    setLimits({ core: role.workCoreCount ?? 1, maximum: role.maxConcurrency ?? 3 });
+    setLimits(isInheriting
+      ? { core: defaultAgent?.workCoreCount ?? role.workCoreCount ?? 1, maximum: defaultAgent?.maxConcurrency ?? role.maxConcurrency ?? 3 }
+      : { core: role.workCoreCount ?? 1, maximum: role.maxConcurrency ?? 3 });
 
     // Initial chain
     const initialConfigs: RoleAgentConfig[] =
@@ -105,7 +107,9 @@ export function RoleAgentConfigDialog({
 
   const handleToggleDefault = (inherit: boolean) => {
     setUseDefault(inherit);
-    if (inherit) setLimits({ core: role.workCoreCount ?? 1, maximum: role.maxConcurrency ?? 3 });
+    setLimits(inherit
+      ? { core: defaultAgent?.workCoreCount ?? role.workCoreCount ?? 1, maximum: defaultAgent?.maxConcurrency ?? role.maxConcurrency ?? 3 }
+      : { core: role.workCoreCount ?? 1, maximum: role.maxConcurrency ?? 3 });
     if (inherit && defaultAgent) {
       const defaultChain: RoleAgentConfig[] =
         Array.isArray(defaultAgent.agents) && defaultAgent.agents.length > 0
@@ -183,7 +187,7 @@ export function RoleAgentConfigDialog({
                   disabled={saving}
                   onChange={(e) => handleToggleDefault(e.target.checked)}
                 />
-                <span><strong>跟随全局 Agent 配置</strong><small>{useDefault ? '全局模型与备用顺序更新时，该角色自动跟随。' : '当前为独立配置，只影响这个角色。'}</small></span>
+                <span><strong>跟随全局 Agent 配置</strong><small>{useDefault ? '全局 Agent、并发和备用顺序更新时，该角色自动跟随。' : '当前为独立配置，只影响这个角色。'}</small></span>
                 <span className="office-agent-config-mode">{useDefault ? '已跟随' : '独立配置'}</span>
               </label>
           )}
@@ -198,8 +202,8 @@ export function RoleAgentConfigDialog({
             onReady={setReady}
           />
 
-          <p className="office-agent-config-follow-note">{useDefault ? '并发使用当前角色生效值；全局并发继承尚未接通。' : '并发为角色独立配置。'}</p>
-          <AgentConcurrencyFields roleId={role.roleId} core={limits.core} maximum={limits.maximum} disabled={saving || useDefault} onChange={(core, maximum) => setLimits({ core, maximum })} onReady={setLimitsReady} />
+          <p className="office-agent-config-follow-note">{useDefault ? '并发继承全局默认配置；关闭跟随后可单独设置。' : '并发为角色独立配置，仍受全局调度上限约束。'}</p>
+          <AgentConcurrencyFields roleId={role.roleId} core={limits.core} maximum={limits.maximum} inherited={useDefault} disabled={saving || useDefault} onChange={(core, maximum) => setLimits({ core, maximum })} onReady={setLimitsReady} />
           {error && <div className="office-error" role="alert">{error}</div>}
         </div>
 
