@@ -6,6 +6,7 @@ import type { ReactNode } from 'react';
 import type * as ChatModule from '@/modules/chat';
 import { AgentOfficeRoute } from '@/modules/agent-office';
 import { useAgentOffice } from '@/modules/agent-office/hooks/useAgentOffice';
+import { readCachedHistory, readCachedTask, readCachedTaskList, writeCachedHistory, writeCachedTask, writeCachedTaskList } from '@/modules/agent-office/utils/officeLocalCache';
 import { api } from '@/shared/api';
 import { hydrateChatDrafts, readDraftText, resetChatDrafts } from '@/shared/chatDrafts';
 import type { CredentialProfile, TaskHistoryMessage, TaskRoleTemplate, TaskView, WorkItemView } from '@/shared/types';
@@ -1305,4 +1306,78 @@ test.each([1280, 390])('QA: %s px has no global status bar and every status belo
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+test('QA: the cached task list paints before a slow list refresh finishes', async () => {
+  writeCachedTaskList('active', [task]);
+  let finishList: (response: Response) => void = () => {};
+  vi.mocked(api.tasks.list).mockImplementation(() => new Promise((resolve) => { finishList = resolve; }));
+
+  const view = renderHook(() => useAgentOffice(undefined, false));
+
+  expect(view.result.current.tasks.map((entry) => entry.taskId)).toEqual(['task-a']);
+  expect(view.result.current.loading).toBe(false);
+
+  finishList(new Response(JSON.stringify({ success: true, data: [task, secondTask] }), { status: 200 }));
+  await waitFor(() => expect(view.result.current.tasks).toHaveLength(2));
+});
+
+test('QA: opening a task reads cached snapshot and transcript before the network answers', async () => {
+  writeCachedTask(task);
+  writeCachedHistory('task-a', history);
+  let finishDetail: (response: Response) => void = () => {};
+  let finishHistory: (response: Response) => void = () => {};
+  vi.mocked(api.tasks.detail).mockImplementation(() => new Promise((resolve) => { finishDetail = resolve; }));
+  vi.mocked(api.tasks.history).mockImplementation(() => new Promise((resolve) => { finishHistory = resolve; }));
+
+  const view = renderHook(() => useAgentOffice('task-a', false));
+
+  expect(view.result.current.task?.taskId).toBe('task-a');
+  expect(view.result.current.history.messages.map((message) => message.id)).toEqual(['old-message', 'new-message']);
+  expect(view.result.current.loading).toBe(false);
+  expect(view.result.current.historyLoading).toBe(false);
+
+  finishDetail(new Response(JSON.stringify({ success: true, data: task }), { status: 200 }));
+  finishHistory(new Response(JSON.stringify({ success: true, data: { messages: history, errors: [] } }), { status: 200 }));
+  await waitFor(() => expect(view.result.current.connectionError).toBeNull());
+});
+
+test('QA: a successful refresh persists the task list, snapshot and merged transcript', async () => {
+  const list = renderHook(() => useAgentOffice(undefined, false));
+  await waitFor(() => expect(list.result.current.tasks).toHaveLength(2));
+  expect(readCachedTaskList('active')?.map((entry) => entry.taskId)).toEqual(['task-a', 'task-b']);
+
+  const detail = renderHook(() => useAgentOffice('task-a', false));
+  await waitFor(() => expect(detail.result.current.history.messages).toHaveLength(2));
+  expect(readCachedTask('task-a')?.title).toBe('登录模块');
+  expect(readCachedHistory('task-a')?.map((message) => message.id)).toEqual(['old-message', 'new-message']);
+});
+
+test('QA: an offline task visit keeps cached content readable instead of blanking', async () => {
+  writeCachedTask(task);
+  writeCachedHistory('task-a', history);
+  vi.mocked(api.tasks.detail).mockRejectedValue(new Error('离线'));
+  vi.mocked(api.tasks.history).mockRejectedValue(new Error('离线'));
+
+  const view = renderHook(() => useAgentOffice('task-a', false));
+  await waitFor(() => expect(view.result.current.connectionError).toBe('离线'));
+
+  expect(view.result.current.task?.taskId).toBe('task-a');
+  expect(view.result.current.history.messages).toHaveLength(2);
+  expect(view.result.current.loading).toBe(false);
+  expect(view.result.current.historyLoading).toBe(false);
+});
+
+test('QA: a deleted task reported as 404 clears its cached snapshot and transcript', async () => {
+  writeCachedTask(task);
+  writeCachedHistory('task-a', history);
+  const notFound = () => Promise.resolve(new Response(JSON.stringify({ success: false, error: { code: 'TASK_NOT_FOUND', message: '任务不存在' } }), { status: 404 }));
+  vi.mocked(api.tasks.detail).mockImplementation(notFound);
+  vi.mocked(api.tasks.history).mockImplementation(notFound);
+
+  const view = renderHook(() => useAgentOffice('task-a', false));
+  await waitFor(() => expect(view.result.current.connectionError).toBe('任务不存在'));
+
+  expect(readCachedTask('task-a')).toBeNull();
+  expect(readCachedHistory('task-a')).toBeNull();
 });

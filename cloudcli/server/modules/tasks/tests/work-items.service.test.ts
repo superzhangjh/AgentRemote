@@ -322,6 +322,9 @@ test('a failed item retries on another provider', async () => {
     await settle();
 
     assert.equal(service.getWorkItem(item.workItemId).status, 'failed');
+    const pause = tasksDb.listEvents(taskId).find((event) => event.type === 'scheduler_paused' && (JSON.parse(event.payload) as { reason?: string }).reason === 'work_item_failed');
+    assert.ok(pause, 'a failed worker pauses automatic scheduling for manual recovery');
+    assert.equal((await service.dispatchTask(taskId, { automatic: true })).started.length, 0);
 
     const retried = await service.retryWorkItem(item.workItemId, { provider: 'codex' });
     assert.equal(retried.provider, 'codex');
