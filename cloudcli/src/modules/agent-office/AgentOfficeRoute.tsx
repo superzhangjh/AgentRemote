@@ -1560,7 +1560,7 @@ function OfficeWorkspace() {
                           return <button type="button" className="office-team-row" data-state={waiting ? 'waiting' : person.running ? 'running' : item?.status ?? 'idle'} key={person.id} aria-label={`查看角色：${person.name}`} onClick={() => setSelected(person.id)}>
                             <AnimalAvatar animalId={person.role?.animalId ?? (person.id === 'boss' ? 'lion' : 'cat')} role={person.role} size={24} agent={agentKindFor({ provider, credentialId, credentials: office.credentials })} />
                             <span className="office-team-row-name"><strong>{person.name}</strong><small>{state}{item?.goal ? ` · ${item.goal}` : person.id === 'boss' ? ' · 统筹与整合' : ''}</small></span>
-                            <RoleFatigueBadge credentialId={credentialId} provider={provider} model={item?.model ?? execution?.model ?? person.role?.model} serverId={item?.openCodeServerId ?? person.role?.openCodeServerId} />
+                            <RoleFatigueBadge credentialId={credentialId} provider={provider} serverId={item?.openCodeServerId ?? person.role?.openCodeServerId} />
                           </button>;
                         })}
                 </div>

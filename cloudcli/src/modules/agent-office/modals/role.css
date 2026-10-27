@@ -102,6 +102,7 @@
 .office-role-usage-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .office-role-usage-heading > strong { font-size: 13px; }
 .office-role-usage-heading > span { padding: 3px 8px; border-radius: 999px; background: var(--office-soft); color: var(--office-accent); font-size: 11px; font-weight: 600; }
+.office-role-usage-source { color: var(--office-muted); font-size: 11px; }
 .office-role-usage-summary[data-state=tired] .office-role-usage-heading > span { background: #fff4df; color: #876230; }
 .office-role-usage-summary[data-state=exhausted] .office-role-usage-heading > span { background: #fdf0f0; color: #a53f3f; }
 .office-role-usage-summary[data-state=unknown] .office-role-usage-heading > span { background: #eef2f7; color: var(--office-muted); }

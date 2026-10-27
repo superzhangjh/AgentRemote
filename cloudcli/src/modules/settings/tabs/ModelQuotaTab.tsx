@@ -312,40 +312,51 @@ export default function ModelQuotaTab() {
 
         <section className="rounded-xl border border-border bg-card p-4">
           <h4 className="mb-3 font-medium text-foreground">OpenCode</h4>
-          {quota?.opencode.connected ? (
-            <p className="mb-2 text-sm text-foreground">
-              {t('quota.opencodeConnected', { providers: quota.opencode.providers.join(', ') })}
-            </p>
+          {loading && !quota ? (
+            // The first snapshot carries the connection state, so claiming the
+            // account is disconnected before it arrives would look like a
+            // failed quota read on a slow host.
+            <p className="text-sm text-muted-foreground">{t('quota.loading')}</p>
+          ) : error ? (
+            <p className="text-sm text-destructive">{error}</p>
           ) : (
-            <p className="mb-2 text-sm text-muted-foreground">{t('quota.opencodeDisconnected')}</p>
-          )}
-          <p className="text-sm text-muted-foreground">{t('quota.opencodeDescription')}</p>
-          {quota?.opencode.connected && (
-            <div className="mt-4 space-y-4">
-              {!quota.opencode.providers.includes('opencode-go') ? (
-                <p className="text-sm text-muted-foreground">{t('quota.opencodeGoNotConnected')}</p>
-              ) : quota.opencode.goAccounts.length === 0 ? (
-                <p className="text-sm text-muted-foreground">{t('quota.opencodeGoUnavailable')}</p>
-              ) : quota.opencode.goAccounts.map((account, index) => (
-                <div key={`${account.label}-${index}`} className="space-y-3 border-t border-border pt-4">
-                  <h5 className="text-sm font-medium text-foreground">{account.label}</h5>
-                  {account.status === 'available' ? (
-                    account.windows.map((window) => (
-                      <QuotaWindowRow
-                        key={window.id}
-                        window={{ usedPercent: window.usedPercent, windowDurationMins: null, resetsAt: window.resetsAt }}
-                        label={t(OPENCODE_GO_WINDOW_LABEL_KEYS[window.id])}
-                        t={t}
-                      />
-                    ))
-                  ) : (
-                    <p className="text-sm text-muted-foreground">
-                      {t(OPENCODE_GO_STATUS_KEYS[account.status])}
-                    </p>
-                  )}
+            <>
+              {quota?.opencode.connected ? (
+                <p className="mb-2 text-sm text-foreground">
+                  {t('quota.opencodeConnected', { providers: quota.opencode.providers.join(', ') })}
+                </p>
+              ) : (
+                <p className="mb-2 text-sm text-muted-foreground">{t('quota.opencodeDisconnected')}</p>
+              )}
+              <p className="text-sm text-muted-foreground">{t('quota.opencodeDescription')}</p>
+              {quota?.opencode.connected && (
+                <div className="mt-4 space-y-4">
+                  {!quota.opencode.providers.includes('opencode-go') ? (
+                    <p className="text-sm text-muted-foreground">{t('quota.opencodeGoNotConnected')}</p>
+                  ) : quota.opencode.goAccounts.length === 0 ? (
+                    <p className="text-sm text-muted-foreground">{t('quota.opencodeGoUnavailable')}</p>
+                  ) : quota.opencode.goAccounts.map((account, index) => (
+                    <div key={`${account.label}-${index}`} className="space-y-3 border-t border-border pt-4">
+                      <h5 className="text-sm font-medium text-foreground">{account.label}</h5>
+                      {account.status === 'available' ? (
+                        account.windows.map((window) => (
+                          <QuotaWindowRow
+                            key={window.id}
+                            window={{ usedPercent: window.usedPercent, windowDurationMins: null, resetsAt: window.resetsAt }}
+                            label={t(OPENCODE_GO_WINDOW_LABEL_KEYS[window.id])}
+                            t={t}
+                          />
+                        ))
+                      ) : (
+                        <p className="text-sm text-muted-foreground">
+                          {t(OPENCODE_GO_STATUS_KEYS[account.status])}
+                        </p>
+                      )}
+                    </div>
+                  ))}
                 </div>
-              ))}
-            </div>
+              )}
+            </>
           )}
         </section>
       </div>

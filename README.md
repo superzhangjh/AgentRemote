@@ -60,6 +60,7 @@ The self-hosted HTTP port should be used only on a trusted local network or priv
 
 - 新建对话可选择项目与目标，或在任意空对话里等待复用;旧 Agent 对话从独立入口打开，原有远程操作继续可用。
 - 交付、验收、审批等过程信息以气泡卡片嵌入群聊消息流；可验收、整合、重试或查看员工工作台详情。
+- 员工工作台可设置**职能优先级**：按设计、开发、排障、验证、审查、文档、调研、运维排序，Boss 拆单与派工时优先匹配靠前的职能；它与 Agent 回退优先级相互独立。
 - **员工工作志**抽屉自动按标签沉淀每组的交付记录，作为可持续检索、可引用回输入框复用的技术手册；记录同时镜像到本机 Obsidian 库（默认 `~/.cloudcli/obsidian-vault`，可在工作志里改路径），并可连接 [ai-memory](https://github.com/akitaonrails/ai-memory)（环境变量 `AI_MEMORY_SERVER_URL` / `AI_MEMORY_AUTH_TOKEN`，不可用时自动降级且不阻塞调度）。
 - 员工在独立 Git worktree 中执行。可停止、重试、返工、查看差异和处理审批；中断任务不会自动重复执行文件修改。
 - 图片通过登录后的本地资源接口加载，支持手机与 Mac 预览；归档任务及员工工作目录的图片仍可查看。

@@ -3,10 +3,10 @@ import express from 'express';
 import type { ProviderRuntimeGateway } from '@/modules/websocket/index.js';
 import type { OfficeMemoryService } from '@/modules/office-memory/index.js';
 import { officeMemoryService } from '@/modules/office-memory/index.js';
-import { ROLE_ANIMALS, ROLE_PRESETS } from '@/modules/tasks/role-presets.js';
+import { ROLE_ANIMALS, ROLE_PRESETS, isTaskDiscipline } from '@/modules/tasks/role-presets.js';
 import { validateTaskAttachments } from '@/modules/tasks/services/task-attachments.service.js';
 import type { GatewayEnvelope } from '@/modules/tasks/services/gateway-protocol.service.js';
-import type { LLMProvider, RoleAgentConfig } from '@/shared/types.js';
+import type { LLMProvider, RoleAgentConfig, TaskDiscipline } from '@/shared/types.js';
 import { AppError, asyncHandler, createApiSuccessResponse, readTaskPermissionMode } from '@/shared/utils.js';
 
 /** The providers a task can switch its main agent to, or a work item can run on. */
@@ -164,6 +164,18 @@ function parseRoleAgents(value: unknown): RoleAgentConfig[] | undefined {
   });
 }
 
+/**
+ * Parses an ordered discipline priority list. Unknown identifiers, duplicates
+ * and more than five entries are rejected rather than silently reordered.
+ */
+function parseDisciplines(value: unknown): TaskDiscipline[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.length > 5 || value.some((entry) => !isTaskDiscipline(entry)) || new Set(value).size !== value.length) {
+    throw new AppError('职能优先级无效。', { code: 'INVALID_TASK_ROLE', statusCode: 400 });
+  }
+  return value as TaskDiscipline[];
+}
+
 function parseRolePayload(body: Record<string, unknown>, creating: boolean) {
   const name = readOptionalString(body.name);
   const presetId = body.presetId === null ? null : readOptionalString(body.presetId);
@@ -197,6 +209,7 @@ function parseRolePayload(body: Record<string, unknown>, creating: boolean) {
     effort: body.effort === null ? null : readOptionalString(body.effort),
     fastMode: body.fastMode as boolean | undefined,
     projectId: readOptionalString(body.projectId),
+    disciplines: parseDisciplines(body.disciplines),
     agents: parseRoleAgents(body.agents),
   };
 }

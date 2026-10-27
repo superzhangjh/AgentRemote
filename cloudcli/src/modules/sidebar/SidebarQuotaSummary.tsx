@@ -44,8 +44,12 @@ type ProviderQuotaEntry = {
 /** Agents whose account exposes a quota endpoint; the others show no pill. */
 const QUOTA_PROVIDERS: LLMProvider[] = ['codex', 'opencode'];
 
-/** A silent refresh that has not answered by now gives up and flips the pill. */
-const QUOTA_REQUEST_TIMEOUT_MS = 10_000;
+/**
+ * A silent refresh that has not answered by now gives up and flips the pill.
+ * The server reads Codex and every OpenCode account in one request, which can
+ * take >10s on a cold cache or over a LAN, so the budget leaves room for it.
+ */
+const QUOTA_REQUEST_TIMEOUT_MS = 15_000;
 
 /**
  * Window lengths for OpenCode Go, which reports only an id. Rolling is the

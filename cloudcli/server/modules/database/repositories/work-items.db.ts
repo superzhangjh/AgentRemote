@@ -12,6 +12,8 @@ export type WorkItemRow = {
   /** JSON-encoded array of work_item_id this item depends on. */
   dependencies: string;
   result_format: string | null;
+  /** Planned work discipline; NULL on items created before disciplines existed. */
+  discipline: string | null;
   /** 1 when the worker may write the repository and therefore gets a worktree. */
   can_modify_repo: number;
   /** pending | running | delivered | accepted | failed | cancelled | interrupted */
@@ -48,7 +50,7 @@ export type WorkItemRunRow = {
 };
 
 const WORK_ITEM_COLUMNS =
-  'work_item_id, task_id, role_id, title, goal, acceptance, scope, dependencies, result_format, can_modify_repo, status, assignee_session_id, provider, model, worktree_path, branch, delivery_summary, delivery_files, delivery_tests, delivery_risks, delivery_blockers, run_attempts, created_at, updated_at';
+  'work_item_id, task_id, role_id, title, goal, acceptance, scope, dependencies, result_format, discipline, can_modify_repo, status, assignee_session_id, provider, model, worktree_path, branch, delivery_summary, delivery_files, delivery_tests, delivery_risks, delivery_blockers, run_attempts, created_at, updated_at';
 
 const RUN_COLUMNS =
   'run_id, work_item_id, session_id, provider, status, tokens_used, cost_estimate, usage_unknown, error, started_at, finished_at';
@@ -65,6 +67,7 @@ export const workItemsDb = {
     scope?: string | null;
     dependencies?: string[];
     resultFormat?: string | null;
+    discipline?: string | null;
     canModifyRepo?: boolean;
     provider?: string | null;
     model?: string | null;
@@ -72,8 +75,8 @@ export const workItemsDb = {
     getConnection()
       .prepare(
         `INSERT INTO work_items
-           (work_item_id, task_id, role_id, title, goal, acceptance, scope, dependencies, result_format, can_modify_repo, status, provider, model, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`
+           (work_item_id, task_id, role_id, title, goal, acceptance, scope, dependencies, result_format, discipline, can_modify_repo, status, provider, model, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`
       )
       .run(
         input.workItemId,
@@ -85,6 +88,7 @@ export const workItemsDb = {
         input.scope ?? null,
         JSON.stringify(input.dependencies ?? []),
         input.resultFormat ?? null,
+        input.discipline ?? null,
         input.canModifyRepo === false ? 0 : 1,
         input.provider ?? null,
         input.model ?? null,

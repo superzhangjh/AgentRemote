@@ -444,6 +444,23 @@ test('stop also guards a finalizer already waiting for transcript I/O', async ()
   });
 });
 
+test('a late successful turn after a transient failure is published instead of rerun', async () => {
+  await withFixture(async ({ taskId, service, completeTurn, deliveryFor }) => {
+    const item = service.createWorkItem(taskId, { title: '迟到的完成', canModifyRepo: false });
+    await service.dispatchTask(taskId);
+    const sessionId = service.getWorkItem(item.workItemId).assigneeSessionId!;
+    deliveryFor(sessionId, '摘要：完成\n验证结果：通过');
+    completeTurn(sessionId, 'fetch failed');
+    await settle();
+    assert.equal(service.getWorkItem(item.workItemId).status, 'failed');
+    assert.equal(await service.adoptLateSuccess(item.workItemId), true);
+    const delivered = service.getWorkItem(item.workItemId);
+    assert.equal(delivered.status, 'delivered');
+    assert.match(delivered.delivery?.summary ?? '', /通过/);
+    assert.ok(tasksDb.listEvents(taskId).some((event) => event.type === 'work_item_delivered' && (JSON.parse(event.payload) as { lateSuccess?: boolean }).lateSuccess === true));
+  }, { hasSuccessfulTurn: async () => true });
+});
+
 test('restart recovery marks live-looking items interrupted without replaying them', async () => {
   await withFixture(async ({ taskId, service, sessions }) => {
     service.createWorkItem(taskId, { title: 'A' });
@@ -570,6 +587,24 @@ test('limits remain configured across deliveries and cannot exceed the service l
   });
 });
 
+test('discipline priority decides which ready item starts first without bypassing dependencies', async () => {
+  await withFixture(async ({ taskId, service }) => {
+    tasksDb.setSelectedRoles(taskId, [{
+      roleId: 'role-designer', name: '设计师', responsibility: '设计并验证接口', note: '', kind: 'worker', presetId: 'designer',
+      animalId: 'rabbit', provider: 'claude', credentialId: null, model: null, openCodeServerId: null, effort: null, fastMode: false,
+      disciplines: ['design', 'implement', 'verify'], createdAt: '', updatedAt: '',
+    }]);
+    const implement = service.createWorkItem(taskId, { title: '实现接口', roleId: 'role-designer', discipline: 'implement', canModifyRepo: false });
+    const design = service.createWorkItem(taskId, { title: '设计方案', roleId: 'role-designer', discipline: 'design', canModifyRepo: false });
+    const verify = service.createWorkItem(taskId, { title: '验证方案', roleId: 'role-designer', discipline: 'verify', canModifyRepo: false, dependencies: [design.workItemId] });
+
+    const started = await service.dispatchTask(taskId, { maxConcurrency: 1 });
+    assert.deepEqual(started.started, [design.workItemId], 'design outranks implement even though implement was planned first');
+    assert.equal(service.getWorkItem(implement.workItemId).status, 'pending');
+    assert.equal(service.getWorkItem(verify.workItemId).status, 'pending', 'a dependency keeps higher-priority work waiting');
+  });
+});
+
 test('global capacity resumes explicitly queued work in a second project', async () => {
   await withFixture(async ({ taskId, service, completeTurn }) => {
     tasksDb.createTask({ taskId: 'task-other', title: '其他项目', projectPath: '/another/project', provider: 'codex' });
@@ -677,6 +712,25 @@ test('integration cannot complete before review, merge and actual validation pas
     assert.equal(service.getWorkItem(item.workItemId).status, 'accepted');
     assert.ok(tasksDb.listEvents(taskId).some((event) => event.type === 'integration_verifying'));
     assert.equal(tasksDb.getTaskById(taskId)?.status, 'active');
+    deliveryFor('boss-session', JSON.stringify({ status: 'passed', tests: [{ command: 'npm test', result: 'passed' }] }));
+    completeTurn('boss-session');
+    await settle();
+    assert.equal(tasksDb.getTaskById(taskId)?.status, 'completed');
+  });
+});
+
+test('an already accepted delivery retries integration without asking for another review', async () => {
+  await withFixture(async ({ taskId, service, completeTurn, deliveryFor }) => {
+    const item = service.createWorkItem(taskId, { title: 'A' });
+    await service.dispatchTask(taskId);
+    completeTurn(service.getWorkItem(item.workItemId).assigneeSessionId!);
+    await settle();
+    service.acceptWorkItem(item.workItemId);
+    const reviewCount = tasksDb.listEvents(taskId).filter((event) => event.type === 'integration_reviewing').length;
+    await service.integrateTask(taskId);
+    await settle();
+    assert.ok(tasksDb.listEvents(taskId).some((event) => event.type === 'integration_merging'));
+    assert.equal(tasksDb.listEvents(taskId).filter((event) => event.type === 'integration_reviewing').length, reviewCount + 1);
     deliveryFor('boss-session', JSON.stringify({ status: 'passed', tests: [{ command: 'npm test', result: 'passed' }] }));
     completeTurn('boss-session');
     await settle();

@@ -17,8 +17,8 @@ import {
   runDetachedChatTurn,
 } from '@/modules/websocket/index.js';
 import type { ProviderRuntimeGateway } from '@/modules/websocket/index.js';
-import type { LLMProvider, MergeWorktreeResult, NormalizedMessage, WorktreeServices, WorkItemView, WorkItemDelivery, WorkItemStatus, TaskCostView, TaskRoleTemplate } from '@/shared/types.js';
-import { readTaskRoleSnapshot } from '@/modules/tasks/role-presets.js';
+import type { LLMProvider, MergeWorktreeResult, NormalizedMessage, WorktreeServices, WorkItemView, WorkItemDelivery, WorkItemStatus, TaskCostView, TaskDiscipline, TaskRoleTemplate } from '@/shared/types.js';
+import { isTaskDiscipline, readTaskRoleSnapshot, roleDisciplineRank, taskDisciplineName } from '@/modules/tasks/role-presets.js';
 import { readTaskAttachments, validateTaskAttachments } from '@/modules/tasks/services/task-attachments.service.js';
 import type { ChatAttachmentDescriptor } from '@/shared/image-attachments.js';
 import {
@@ -37,6 +37,12 @@ const SATISFIED_DEPENDENCY_STATUSES = new Set(['delivered', 'accepted']);
 
 /** Statuses a work item can be retried from. */
 const RETRYABLE_STATUSES = new Set(['failed', 'cancelled', 'interrupted', 'delivered']);
+
+/** How many owner coordination turns one work item may consume before waiting for the user. */
+const COORDINATION_MAX_ATTEMPTS = 2;
+
+/** Prefix the owner uses to report that a human decision or permission is genuinely required. */
+const COORDINATION_BLOCKED_PREFIX = /^BLOCKED\s*[:：]\s*/i;
 
 /** One execution attempt as the frontend renders it. */
 type WorkItemRunView = {
@@ -289,7 +295,10 @@ const defaultDependencies: WorkItemsServiceDependencies = {
   ),
   isSessionActive: (sessionId) =>
     chatRunRegistry.isProcessing(sessionId) || isExternalSessionBusy(sessionId),
-  isProjectActive: (projectPath, excludeSessionId) => sessionsDb.getAllSessions().some((session) => session.project_path === projectPath && session.session_id !== excludeSessionId && session.role !== 'worker' && (chatRunRegistry.isProcessing(session.session_id) || isExternalSessionBusy(session.session_id))),
+  // Only office-managed sessions can gate another task's integration. Ad-hoc
+  // desktop/CLI chats in the same folder are not part of the task graph; the
+  // merge itself still refuses a dirty target checkout before touching files.
+  isProjectActive: (projectPath, excludeSessionId) => sessionsDb.getAllSessions().some((session) => session.project_path === projectPath && session.session_id !== excludeSessionId && session.task_id != null && session.role !== 'worker' && (chatRunRegistry.isProcessing(session.session_id) || isExternalSessionBusy(session.session_id))),
   abortSession: (provider, sessionId) => {
     void provider;
     return Promise.resolve(false);
@@ -355,6 +364,7 @@ function toView(item: WorkItemRow, isRunning: boolean): WorkItemView {
     resultFormat: item.result_format,
     canModifyRepo: item.can_modify_repo !== 0,
     status: item.status as WorkItemStatus,
+    discipline: isTaskDiscipline(item.discipline) ? item.discipline : null,
     assigneeSessionId: item.assignee_session_id,
     provider: (item.provider as LLMProvider | null) ?? null,
     model: item.model,
@@ -395,6 +405,10 @@ function buildWorkerPrompt(input: {
   runPath: string;
   isolatedWorktree: boolean;
   requirements: string[];
+  /** Discipline planned for this work item; null on legacy items. */
+  discipline: TaskDiscipline | null;
+  /** The assigned role's ordered focus, highest first. */
+  roleDisciplines: TaskDiscipline[];
 }): string {
   const { workItem } = input;
   const lines: string[] = [];
@@ -402,6 +416,11 @@ function buildWorkerPrompt(input: {
   lines.push(`任务：${input.taskTitle}`);
   lines.push(`任务目标：${input.taskGoal?.trim() || '（未记录）'}`);
   lines.push(`工作单：${workItem.title?.trim() || workItem.work_item_id}`);
+  if (input.discipline) lines.push(`工作职能：${taskDisciplineName(input.discipline)}`);
+  if (input.roleDisciplines.length > 1) {
+    lines.push(`执行侧重：${input.roleDisciplines.map((discipline) => taskDisciplineName(discipline)).join(' → ')}`);
+    if (input.discipline) lines.push(`请先完成${taskDisciplineName(input.discipline)}这一项，再进入后续职能。`);
+  }
   lines.push(`目标：${workItem.goal?.trim() || '（未提供）'}`);
   lines.push(`验收标准：${workItem.acceptance?.trim() || '（未提供）'}`);
   lines.push(`允许修改范围：${workItem.scope?.trim() || '未限定（请保持最小改动）'}`);
@@ -479,6 +498,8 @@ type WorkPlanEntry = {
   key?: string;
   title: string;
   roleId?: string;
+  /** Standardized discipline the item belongs to; used for assignment and dispatch order. */
+  discipline?: TaskDiscipline;
   goal?: string;
   acceptance?: string;
   scope?: string;
@@ -504,12 +525,28 @@ function parsePlanEntry(value: unknown): WorkPlanEntry | null {
     ...(typeof record.key === 'string' && record.key.trim() ? { key: record.key.trim() } : {}),
     title,
     ...(typeof record.roleId === 'string' ? { roleId: record.roleId.trim() } : {}),
+    // An unknown discipline must not fail the whole plan; the role's first
+    // priority and the original plan order still provide a deterministic rule.
+    ...(isTaskDiscipline(record.discipline) ? { discipline: record.discipline } : {}),
     ...(typeof record.goal === 'string' ? { goal: record.goal } : {}),
     ...(typeof record.acceptance === 'string' ? { acceptance: record.acceptance } : {}),
     ...(typeof record.scope === 'string' ? { scope: record.scope } : {}),
     ...(record.canModifyRepo === false ? { canModifyRepo: false } : {}),
     ...(dependsOn && dependsOn.length > 0 ? { dependsOn } : {}),
   };
+}
+
+/**
+ * Resolves the discipline a planned item runs under.
+ *
+ * A planned value the role did not claim falls back to the role's first
+ * priority, so dispatch order stays deterministic instead of dropping the item
+ * into the unranked bucket. Legacy entries keep their explicit value.
+ */
+function plannedDiscipline(entry: WorkPlanEntry, role: TaskRoleTemplate | undefined): TaskDiscipline | null {
+  const preferred = role?.disciplines ?? [];
+  if (entry.discipline && (preferred.length === 0 || preferred.includes(entry.discipline))) return entry.discipline;
+  return preferred[0] ?? entry.discipline ?? null;
 }
 
 /**
@@ -573,11 +610,13 @@ function extractAutomaticPlan(text: string): { mode: 'solo' | 'team'; roleId?: s
 const AUTOMATIC_PLAN_INSTRUCTION = [
   '先读取项目现状并分析用户目标，再决定一个执行角色独立完成，还是需要多个不同职责协作。不要固定团队人数，不要为了协作而拆单。',
   '当目标同时涉及界面设计、多个功能模块修改、后端问题调查或回归验证时，采用团队模式，将独立范围分别分配给相应职责；单一问题或普通聊天才采用单角色。',
+  '每张工作单必须带 discipline，取值为：design（设计）、implement（开发）、diagnose（排障）、verify（验证）、review（审查）、document（文档）、research（调研）、operate（运维）。优先交给目录中 disciplines 排在最前的角色；角色没有该职能时，使用它排在最前的职能。',
+  '当职能优先级要求先后（例如设计必须先于开发）时，用 dependsOn 明确先后；不要为了排序把所有工作单串成一条依赖链。',
   '本轮仅规划，禁止修改文件、执行实现或派出其他Agent。系统会自动执行你确认的计划。',
   '只返回一个 JSON 对象，不要输出解释或 Markdown。',
-  'summary 是给用户看的简短公开评估：说明任务范围、为何选择单人或团队，以及分工依据。只写可核实的结论，不输出内部思维过程。',
+  'summary 是给用户看的简短公开评估：说明任务范围、为何选择单人或团队、执行侧重（例如“设计 → 开发 → 验证”）以及分工依据。只写可核实的结论，不输出内部思维过程。',
   '简单任务：{"mode":"solo","summary":"面向用户的任务范围与执行方案评估","roleId":"从角色目录选择一个非boss角色的roleId","workItems":[]}。',
-  '协作任务：{"mode":"team","summary":"面向用户的任务范围与分工依据评估","workItems":[{"key":"唯一短ID","roleId":"目录中worker角色的roleId","title":"工作单标题","goal":"具体目标","acceptance":"可验证验收条件","scope":"文件或模块范围","canModifyRepo":true,"dependsOn":[]}]}。',
+  '协作任务：{"mode":"team","summary":"面向用户的任务范围、执行侧重与分工依据评估","workItems":[{"key":"唯一短ID","roleId":"目录中worker角色的roleId","discipline":"design","title":"工作单标题","goal":"具体目标","acceptance":"可验证验收条件","scope":"文件或模块范围","canModifyRepo":true,"dependsOn":[]}]}。',
   '团队工作单最多6个，可以多张工作单分配同一角色。修改文件的并行工作单必须按模块分开，不能遗漏最终验证。',
   '依赖只列必须先完成的工作单key；所有角色必须来自提供的目录，不能自行编造ID。',
 ].join('\n');
@@ -585,11 +624,13 @@ const AUTOMATIC_PLAN_INSTRUCTION = [
 /** The instruction the boss receives to turn a task into work items. */
 const PLAN_INSTRUCTION = [
   '你是这个任务的负责人。默认拆成 3 张职责明确且可并行执行的工作单；必要时可为 1 到 6 张。只有确实需要先交付成果时设置依赖，避免所有测试都等待全部开发。',
+  '每张工作单带 discipline，取值为：design（设计）、implement（开发）、diagnose（排障）、verify（验证）、review（审查）、document（文档）、research（调研）、operate（运维）。按角色的职能优先级分配；需要先后时用 dependsOn 表达，例如设计先于开发。',
   '只输出一个 JSON 对象：{"summary":"面向用户的任务范围与分工依据评估","workItems":[工作单]}，不要输出对象外的解释文字或 Markdown 代码块。',
-  'summary 是给用户看的简短公开评估：说明任务范围、为何选择这些分工及其依据。只写可核实的结论，不输出内部思维过程。',
+  'summary 是给用户看的简短公开评估：说明任务范围、执行侧重（例如“设计 → 开发 → 验证”）、为何选择这些分工及其依据。只写可核实的结论，不输出内部思维过程。',
   'workItems 数组每个元素字段：',
   'key：本次计划内的短标识（字符串，唯一）；',
   'title：工作单标题；',
+  'discipline：该工作单所属的标准职能；',
   'goal：这一张工作单要达成的目标；',
   'acceptance：可验证的完成条件；',
   'scope：允许修改的模块或文件范围；',
@@ -613,6 +654,7 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
   const planningTasks = new Set<string>();
   const integratingTasks = new Set<string>();
   const switchingWorkItems = new Set<string>();
+  const coordinatingWorkItems = new Set<string>();
   const stoppingWorkItems = new Map<string, Promise<void>>();
   const requestedPasses = new Set<string>();
   const recoveringWorkers = new Set<string>();
@@ -905,6 +947,8 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
         runPath,
         isolatedWorktree: canModifyRepo,
         requirements,
+        discipline: isTaskDiscipline(item.discipline) ? item.discipline : null,
+        roleDisciplines: selectedRole?.disciplines ?? [],
       });
       // Recent records from the same project let a worker continue, rather than
       // duplicate, conclusions the team already reached. The hint is advisory:
@@ -1137,7 +1181,7 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
         if (!tasksDb.listEvents(taskId).some((event) => event.type === 'employee_joined' && (JSON.parse(event.payload) as { roleId?: string }).roleId === selected.roleId)) recordEvent({ taskId, executionId: created.sessionId, type: 'employee_joined', payload: { roleId: selected.roleId, name: selected.name, animalId: selected.animalId, accessory: selected.accessory ?? 'auto', level: selected.level ?? 1 } });
       })();
       const runEventId = recordEvent({ taskId, executionId: created.sessionId, type: 'auto_execution_started', payload: { mode: 'solo', role: selected } });
-      void Promise.resolve().then(() => dependencies.dispatchTurn({ sessionId: created.sessionId, userId: task.user_id, content: `===== 自动执行任务 =====\n用户目标：${stripCollaborationPrefix(automatic.goal ?? task.goal ?? '')}\n角色：${role.name}\n职责：${role.responsibility}\n请根据项目现状完成目标和必要的测试，交付实际结果。`, options: { attachments: automatic.attachments ?? readTaskAttachments(taskId), permissionMode: readTaskPermissionMode(task.permission_mode) ?? DEFAULT_TASK_PERMISSION_MODE, ...(target.model ? { model: target.model } : {}), ...(role.effort ? { effort: role.effort } : {}), ...(role.fastMode ? { fastMode: true } : {}) }, resumable: false }, { runtime: dependencies.runtime })).then((outcome) => {
+      void Promise.resolve().then(() => dependencies.dispatchTurn({ sessionId: created.sessionId, userId: task.user_id, content: `===== 自动执行任务 =====\n用户目标：${stripCollaborationPrefix(automatic.goal ?? task.goal ?? '')}\n角色：${role.name}\n职责：${role.responsibility}${role.disciplines?.length ? `\n执行侧重：${role.disciplines.map((discipline) => taskDisciplineName(discipline)).join(' → ')}。请先完成前面的成果，再进入后续工作。` : ''}\n请根据项目现状完成目标和必要的测试，交付实际结果。`, options: { attachments: automatic.attachments ?? readTaskAttachments(taskId), permissionMode: readTaskPermissionMode(task.permission_mode) ?? DEFAULT_TASK_PERMISSION_MODE, ...(target.model ? { model: target.model } : {}), ...(role.effort ? { effort: role.effort } : {}), ...(role.fastMode ? { fastMode: true } : {}) }, resumable: false }, { runtime: dependencies.runtime })).then((outcome) => {
         if (tasksDb.getTaskById(taskId)?.primary_session_id !== created.sessionId || tasksDb.listEvents(taskId).some((event) => event.event_id > runEventId && ['scheduler_paused', 'execution_stop_requested', 'agent_switch'].includes(event.type))) return;
         const error = outcome.error ?? (outcome.started ? null : '执行未启动');
         recordEvent({ taskId, executionId: created.sessionId, type: error ? 'auto_execution_failed' : 'auto_execution_completed', payload: { error } });
@@ -1197,7 +1241,7 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
         const role = chosenRoles[index];
         const rawGoal = entry.goal ?? task.goal ?? '';
         const cleanGoal = stripCollaborationPrefix(rawGoal);
-        workItemsDb.createWorkItem({ workItemId: ids[index], taskId, roleId: role?.roleId, title: entry.title, goal: role ? `${cleanGoal}\n职责：${role.responsibility}` : (cleanGoal || null), acceptance: entry.acceptance ?? null, scope: entry.scope ?? null, dependencies: deps[index] as string[], resultFormat: null, canModifyRepo: entry.canModifyRepo !== false, provider: role?.provider, model: role?.model });
+        workItemsDb.createWorkItem({ workItemId: ids[index], taskId, roleId: role?.roleId, title: entry.title, goal: role ? `${cleanGoal}\n职责：${role.responsibility}` : (cleanGoal || null), acceptance: entry.acceptance ?? null, scope: entry.scope ?? null, dependencies: deps[index] as string[], resultFormat: null, discipline: plannedDiscipline(entry, role), canModifyRepo: entry.canModifyRepo !== false, provider: role?.provider, model: role?.model });
         if (role?.openCodeServerId) recordEvent({ taskId, workItemId: ids[index], type: 'work_item_created', payload: { title: entry.title, openCodeServerId: role.openCodeServerId } });
         if (automatic?.attachments?.length) recordEvent({ taskId, workItemId: ids[index], type: 'work_item_attachments', payload: { attachments: automatic.attachments } });
       }
@@ -1237,7 +1281,22 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
       const running = items.filter((item) => item.status === 'running');
       const state = getSchedulerState(taskId);
       const cap = state.maxConcurrency;
-      const slots = Math.max(0, Math.min(cap - running.length, dependencies.maxConcurrentWorkers() - workItemsDb.listRunningWorkItems().length - starting.size));
+      const globallyRunning = workItemsDb.listRunningWorkItems();
+      // A task that is already running must leave one global slot for a task
+      // that has runnable work but no running worker. Without this reservation a
+      // busy task refills its own freed slot synchronously and a queued task can
+      // be starved even though every task is healthy.
+      const runningByTask = new Map<string, number>();
+      for (const item of globallyRunning) runningByTask.set(item.task_id, (runningByTask.get(item.task_id) ?? 0) + 1);
+      const reserveForStarvedTask = running.length > 0 && tasksDb.listTasks({ origin: 'office' }).some((row) => {
+        if (row.task_id === taskId || row.status === 'archived' || row.status === 'completed') return false;
+        if ((runningByTask.get(row.task_id) ?? 0) > 0) return false;
+        const otherItems = currentPlanItems(row.task_id);
+        if (!otherItems.some((item) => item.status === 'pending')) return false;
+        const otherById = new Map(otherItems.map((item) => [item.work_item_id, item]));
+        return otherItems.some((item) => item.status === 'pending' && dependenciesSatisfied(item, otherById));
+      }) ? 1 : 0;
+      const slots = Math.max(0, Math.min(cap - running.length, dependencies.maxConcurrentWorkers() - globallyRunning.length - starting.size - reserveForStarvedTask));
 
       const runnable: WorkItemRow[] = [];
       const blocked: string[] = [];
@@ -1251,6 +1310,16 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
           blocked.push(item.work_item_id);
         }
       }
+
+      // Discipline priority decides which ready items claim the limited slots.
+      // Dependencies still gate startability, and plan order breaks ties, so a
+      // low-priority item is delayed rather than starved or allowed to jump a
+      // dependency.
+      const roleById = new Map(readTaskRoleSnapshot(task.selected_roles).map((role) => [role.roleId, role]));
+      const planOrder = new Map(items.map((item, index) => [item.work_item_id, index]));
+      runnable.sort((left, right) =>
+        roleDisciplineRank(roleById.get(left.role_id ?? ''), left.discipline) - roleDisciplineRank(roleById.get(right.role_id ?? ''), right.discipline)
+        || (planOrder.get(left.work_item_id) ?? 0) - (planOrder.get(right.work_item_id) ?? 0));
 
       const started: string[] = [];
       for (const item of runnable.slice(0, slots)) {
@@ -1318,6 +1387,7 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
         scope?: string;
         dependencies?: string[];
         resultFormat?: string;
+        discipline?: TaskDiscipline;
         canModifyRepo?: boolean;
         provider?: LLMProvider;
         model?: string;
@@ -1359,6 +1429,7 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
         scope: input.scope ?? null,
         dependencies,
         resultFormat: input.resultFormat ?? null,
+        discipline: input.discipline ?? null,
         canModifyRepo: input.canModifyRepo !== false,
         provider: input.provider ?? null,
         model: input.model ?? null,
@@ -1367,7 +1438,7 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
         taskId,
         workItemId,
         type: 'work_item_created',
-        payload: { title: input.title, dependencies, openCodeServerId: input.openCodeServerId ?? null, ...(input.credentialId !== undefined ? { credentialId: input.credentialId } : {}) },
+        payload: { title: input.title, dependencies, discipline: input.discipline ?? null, openCodeServerId: input.openCodeServerId ?? null, ...(input.credentialId !== undefined ? { credentialId: input.credentialId } : {}) },
       });
       return this.getWorkItem(workItemId);
     },
@@ -1448,8 +1519,8 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
         '',
         '===== 指令 =====',
         input.automaticRoles ? AUTOMATIC_PLAN_INSTRUCTION : PLAN_INSTRUCTION,
-        ...(input.followup ? ['本轮只处理最新用户要求；已有交付和文件成果必须保留，不要重复原任务。可以继续使用已参与角色，只为新工作增加必要员工。', `已有工作单：${JSON.stringify(workItemsDb.listWorkItems(taskId).map((item) => ({ title: item.title, status: item.status, summary: item.delivery_summary })))}`] : []),
-        ...(input.automaticRoles ? [`===== 角色目录 =====\n${JSON.stringify(input.automaticRoles.map((role) => ({ roleId: role.roleId, name: role.name, kind: role.kind, responsibility: role.responsibility, provider: role.provider })))}`] : []),
+        ...(input.followup ? ['本轮只处理最新用户要求；已有交付和文件成果必须保留，不要重复原任务。可以继续使用已参与角色，只为新工作增加必要员工。', `已有工作单：${JSON.stringify(workItemsDb.listWorkItems(taskId).map((item) => ({ title: item.title, discipline: item.discipline, status: item.status, summary: item.delivery_summary })))}`] : []),
+        ...(input.automaticRoles ? [`===== 角色目录 =====\n${JSON.stringify(input.automaticRoles.map((role) => ({ roleId: role.roleId, name: role.name, kind: role.kind, responsibility: role.responsibility, provider: role.provider, disciplines: role.disciplines ?? [] })))}`] : []),
       ].join('\n');
 
       const startEventId = recordEvent({ taskId, executionId: bossSessionId, type: input.automaticRoles ? 'auto_configuration_started' : 'work_planning_started', payload: {} });
@@ -1611,6 +1682,152 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
       return this.getWorkItem(workItemId);
     },
 
+    /**
+     * Asks the task owner (Boss) to coordinate a work item whose automatic
+     * retries are exhausted.
+     *
+     * The owner inspects the failed item's isolated workspace and its delivered
+     * dependencies, resolves blockers such as a merge conflict, and then the
+     * scheduler retries the same item. A reply beginning with BLOCKED means a
+     * human decision or extra permission is genuinely required, so nothing is
+     * retried. The turn is detached so maintenance keeps recovering other tasks
+     * while the owner works.
+     */
+    async coordinateFailedWorkItem(
+      workItemId: string,
+      input: { userId?: number | null } = {},
+    ): Promise<{ started: boolean; error: string | null }> {
+      const item = workItemsDb.getWorkItem(workItemId);
+      if (!item) throw new AppError(`Work item "${workItemId}" was not found.`, { code: 'WORK_ITEM_NOT_FOUND', statusCode: 404 });
+      if (item.status !== 'failed') return { started: false, error: null };
+      const task = tasksDb.getTaskById(item.task_id);
+      if (!task) throw new AppError(`Task "${item.task_id}" was not found.`, { code: 'TASK_NOT_FOUND', statusCode: 404 });
+      const bossSessionId = task.primary_session_id;
+      if (!bossSessionId) return { started: false, error: '这个任务还没有主 Agent，无法协调。' };
+      if (coordinatingWorkItems.has(workItemId)) return { started: false, error: null };
+      if (dependencies.isSessionActive(bossSessionId)) throw new AppError('负责人正在执行，稍后自动协调。', { code: 'TASK_AGENT_BUSY', statusCode: 409 });
+
+      const events = tasksDb.listEvents(item.task_id);
+      const attempts = events.filter((event) => event.work_item_id === workItemId && event.type === 'work_item_coordination_started').length;
+      if (attempts >= COORDINATION_MAX_ATTEMPTS) return { started: false, error: '负责人协调次数已达上限。' };
+      const latestOutcome = [...events].reverse().find((event) => event.work_item_id === workItemId && ['work_item_coordination_blocked', 'work_item_coordination_completed', 'work_item_coordination_failed'].includes(event.type));
+      if (latestOutcome?.type === 'work_item_coordination_blocked') return { started: false, error: null };
+
+      const failureEvent = [...events].reverse().find((event) => event.work_item_id === workItemId && ['work_item_failed', 'work_item_recovery_failed'].includes(event.type));
+      const failure = failureEvent ? readObjectRecord(JSON.parse(failureEvent.payload)) : null;
+      const failureMessage = String(failure?.message ?? failure?.error ?? item.delivery_blockers ?? '未知错误');
+      const dependencyLines = parseDependencies(item.dependencies)
+        .map((dependencyId) => workItemsDb.getWorkItem(dependencyId))
+        .filter((dependency): dependency is WorkItemRow => Boolean(dependency))
+        .map((dependency) => `- ${dependency.title?.trim() || dependency.work_item_id}（${dependency.status}）工作区：${dependency.worktree_path ?? '无'}；分支：${dependency.branch ?? '无'}`);
+
+      const content = [
+        '===== 负责人协调 =====',
+        `任务：${task.title?.trim() || task.task_id}`,
+        `任务目标：${task.goal ?? '未记录'}`,
+        `失败工作单：${item.title?.trim() || item.work_item_id}（${item.work_item_id}）`,
+        `失败原因：${failureMessage}`,
+        `工作单工作区：${item.worktree_path ?? '无'}；分支：${item.branch ?? '无'}`,
+        ...(dependencyLines.length ? ['依赖交付：', ...dependencyLines] : []),
+        '你是本任务的负责人。现在不是验收，而是协调处理失败工单：',
+        '1. 先检查失败工作单工作区与依赖交付的实际状态，直接在该工作单的隔离工作区解除阻塞。典型做法是在该工作区执行 git merge <依赖分支>，解决冲突（优先采用依赖交付中的最新实现，同时保留本工作区中依赖未包含的必要改动）并提交；禁止修改主工作区。',
+        '2. 不要重新规划整个任务，也不要创建新工作单。',
+        '3. 处理完成后只回复一行：DONE: <处理摘要>。',
+        '4. 如果必须由用户做决策或授予额外权限，不要改动任何文件，只回复：BLOCKED: <需要用户决定的问题>。',
+      ].join('\n');
+
+      coordinatingWorkItems.add(workItemId);
+      recordEvent({ taskId: item.task_id, executionId: bossSessionId, workItemId, type: 'work_item_coordination_started', payload: { message: failureMessage, runAttempts: item.run_attempts, worktreePath: item.worktree_path, branch: item.branch } });
+      void dependencies.dispatchTurn(
+        {
+          sessionId: bossSessionId,
+          userId: input.userId ?? task.user_id ?? null,
+          content,
+          options: { permissionMode: readTaskPermissionMode(task.permission_mode) ?? DEFAULT_TASK_PERMISSION_MODE },
+          resumable: false,
+        },
+        { runtime: dependencies.runtime },
+      ).then(async (result) => {
+        if (result.error || !result.started) throw new Error(result.error ?? '负责人协调未启动');
+        const history = await dependencies.fetchHistory(bossSessionId, { limit: null });
+        const text = (lastAssistantText(history.messages) ?? '').trim();
+        if (COORDINATION_BLOCKED_PREFIX.test(text)) {
+          recordEvent({ taskId: item.task_id, executionId: bossSessionId, workItemId, type: 'work_item_coordination_blocked', payload: { reason: text.replace(COORDINATION_BLOCKED_PREFIX, '').trim() } });
+          return;
+        }
+        recordEvent({ taskId: item.task_id, executionId: bossSessionId, workItemId, type: 'work_item_coordination_completed', payload: { summary: text } });
+        if (workItemsDb.getWorkItem(workItemId)?.status !== 'failed') return;
+        await this.retryWorkItem(workItemId, { feedback: '负责人已协调处理失败原因，请先检查工作区中负责人留下的修复，再继续完成本工作单。' });
+      }).catch((error: unknown) => {
+        recordEvent({ taskId: item.task_id, executionId: bossSessionId, workItemId, type: 'work_item_coordination_failed', payload: { error: error instanceof Error ? error.message : String(error) } });
+      }).finally(() => coordinatingWorkItems.delete(workItemId));
+      return { started: true, error: null };
+    },
+
+    /**
+     * Adopts a provider turn that finished successfully after its run had
+     * already been reported as failed (a transient stream reset can do this).
+     * The workspace usually contains the completed work, so retrying from
+     * scratch would waste it and could re-apply edits. Returns true when the
+     * item was published as delivered instead.
+     */
+    async adoptLateSuccess(workItemId: string): Promise<boolean> {
+      const item = workItemsDb.getWorkItem(workItemId);
+      if (!item || item.status !== 'failed' || !item.assignee_session_id) return false;
+      if (dependencies.isSessionActive(item.assignee_session_id)) return false;
+      const run = workItemsDb.getLatestRun(workItemId);
+      if (!run || !['failed', 'aborted', 'interrupted'].includes(run.status)) return false;
+      const startedAfter = Date.parse(run.started_at.endsWith('Z') ? run.started_at : `${run.started_at.replace(' ', 'T')}Z`);
+      const successful = await dependencies.hasSuccessfulTurn(item.assignee_session_id, startedAfter).catch(() => false);
+      if (!successful) return false;
+      const history = await dependencies.fetchHistory(item.assignee_session_id, { limit: null }).catch(() => null);
+      const summary = history ? lastAssistantText(history.messages) : null;
+      if (!summary?.trim()) return false;
+      // History and usage reads await provider I/O; a stop or retry may have won.
+      const current = workItemsDb.getWorkItem(workItemId);
+      if (!current || current.status !== 'failed' || current.assignee_session_id !== item.assignee_session_id || workItemsDb.getLatestRun(workItemId)?.run_id !== run.run_id) return false;
+
+      let files: string | null = null;
+      let commit: string | null = null;
+      if (current.worktree_path) {
+        files = await dependencies.readChangedFiles(current.worktree_path).catch(() => null);
+        if (current.can_modify_repo) {
+          try {
+            commit = await dependencies.checkpointWorkspace(current.worktree_path, current.title ?? workItemId);
+            const changes = await dependencies.readDiff(tasksDb.getTaskById(current.task_id)?.project_path ?? '', current.worktree_path, workspaceBase(current.task_id, workItemId));
+            files = changes.files.map((file) => `${file.status} ${file.path}`).join('\n');
+          } catch {
+            return false;
+          }
+        }
+      }
+      let tokensUsed = 0;
+      let usageUnknown = false;
+      try {
+        const usage = await dependencies.getSessionTokenUsage(item.assignee_session_id);
+        tokensUsed = usage.used;
+        usageUnknown = Boolean(usage.unsupported);
+      } catch {
+        usageUnknown = true;
+      }
+      if (workItemsDb.getWorkItem(workItemId)?.status !== 'failed' || workItemsDb.getLatestRun(workItemId)?.run_id !== run.run_id) return false;
+
+      workItemsDb.finishRun({ runId: run.run_id, status: 'completed', tokensUsed, usageUnknown, error: null });
+      workItemsDb.updateWorkItemDelivery({
+        workItemId,
+        status: 'delivered',
+        summary,
+        files,
+        tests: extractDeliverySection(summary, ['验证结果', '测试结果', 'Tests', 'Verification']),
+        risks: extractDeliverySection(summary, ['风险与阻塞', '风险', 'Risks', 'Blockers']),
+        blockers: null,
+      });
+      recordEvent({ taskId: current.task_id, executionId: item.assignee_session_id, workItemId, type: 'work_item_delivered', payload: { error: null, tokensUsed, usageUnknown, commit, lateSuccess: true } });
+      void publishWorkRecord(current, { summary, files, commit, tokensUsed, sessionId: item.assignee_session_id });
+      if (!getSchedulerState(current.task_id).paused) void dispatchTask(current.task_id, { automatic: true }).catch(() => undefined);
+      return true;
+    },
+
     /** Switches an employee without ever allowing the old and new writer to overlap. */
     async switchWorkItem(workItemId: string, options: { provider: LLMProvider; model?: string; openCodeServerId?: string; credentialId?: string | null; requestId?: string }): Promise<WorkItemView> {
       const initial = this.getWorkItem(workItemId);
@@ -1700,7 +1917,10 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
         });
       }
       if (mergingProjects.has(task.project_path)) throw new AppError('项目正在整合另一份交付，请稍候。', { code: 'PROJECT_MERGE_BUSY', statusCode: 409 });
-      if (dependencies.isProjectActive(task.project_path)) throw new AppError('项目主工作区仍有 Agent 执行，请等待完成。', { code: 'PROJECT_AGENT_BUSY', statusCode: 409 });
+      // The task's own Boss just finished reviewing and is excluded: the review
+      // prompt forbids modifying the main workspace, and its turn may still be
+      // finalizing when the merge starts. Other non-worker sessions still block.
+      if (dependencies.isProjectActive(task.project_path, task.primary_session_id ?? undefined)) throw new AppError('项目主工作区仍有 Agent 执行，请等待完成。', { code: 'PROJECT_AGENT_BUSY', statusCode: 409 });
       const previouslyMerged = tasksDb.listEvents(item.task_id).find((event) => event.type === 'work_item_merged' && event.work_item_id === workItemId && (JSON.parse(event.payload) as { attempt?: number }).attempt === item.run_attempts);
       if (previouslyMerged) return JSON.parse(previouslyMerged.payload).result as MergeWorktreeResult;
       mergingProjects.add(task.project_path);
@@ -1790,50 +2010,18 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
       lines.push('===== 本轮的指令 =====');
       lines.push('请读取各交付工作区审查范围、验收条件和测试结果。本轮禁止修改主工作区、合并、提交。只返回 JSON：{"approvedWorkItems":[验收通过的工作单ID],"rework":[{"workItemId":"ID","feedback":"明确返工要求"}],"summary":"具体交付与验收结论"}。所有工作单都必须明确评估，不能因为员工声称完成就跳过审查。只读分析任务应核对交付内容与任务验收要求，不要求运行无关构建，也不得声称未运行的命令已通过。需要合并的改动由系统下一步执行。');
 
-      integratingTasks.add(taskId);
-      const integrationEventId = recordEvent({ taskId, executionId: bossSessionId, type: 'integration_reviewing', payload: { items: items.length } });
-      const assertStillActive = () => {
-        const current = tasksDb.getTaskById(taskId);
-        const cancelled = current?.primary_session_id !== bossSessionId || current?.status === 'archived' || tasksDb.listEvents(taskId).some((event) => event.event_id > integrationEventId && (event.type === 'scheduler_paused' || event.type === 'agent_switch' || (event.type === 'execution_stop_requested' && event.execution_id === bossSessionId)));
-        if (cancelled) throw new AppError('整合已取消。', { code: 'INTEGRATION_CANCELLED', statusCode: 409 });
+      const handleIntegrationError = (error: unknown) => {
+        if (tasksDb.getTaskById(taskId)?.status !== 'archived') tasksDb.setTaskStatus(taskId, 'active');
+        recordEvent({ taskId, executionId: bossSessionId, type: error instanceof AppError && error.code === 'INTEGRATION_CANCELLED' ? 'integration_cancelled' : 'integration_failed', payload: { error: error instanceof Error ? error.message : String(error) } });
       };
-      void dependencies.dispatchTurn(
-        {
-          sessionId: bossSessionId,
-          userId: input.userId ?? null,
-          content: lines.join('\n'),
-          // The review prompt still forbids modifying the main workspace, but the
-          // task's permission mode decides whether the turn may pause for approval.
-          options: { permissionMode: readTaskPermissionMode(task.permission_mode) ?? DEFAULT_TASK_PERMISSION_MODE },
-          resumable: false,
-        },
-        { runtime: dependencies.runtime },
-      ).then(async (result) => {
-        assertStillActive();
-        if (result.error || !result.started) throw new Error(result.error ?? 'Boss 审查未启动');
-        const history = await dependencies.fetchHistory(bossSessionId, { limit: null });
-        assertStillActive();
-        const text = lastAssistantText(history.messages) ?? '';
-        const review = JSON.parse(text.replace(/^\s*```(?:json)?\s*/i, '').replace(/\s*```\s*$/, '')) as { approvedWorkItems?: string[]; rework?: Array<{ workItemId: string; feedback: string }>; summary?: string };
-        const ids = new Set(items.map((item) => item.work_item_id));
-        if (!Array.isArray(review.approvedWorkItems) || review.approvedWorkItems.some((id) => !ids.has(id))) throw new Error('Boss 验收报告格式无效');
-        if (review.rework?.length) {
-          for (const requested of review.rework) {
-            const item = items.find((entry) => entry.work_item_id === requested.workItemId);
-            if (!item || !requested.feedback?.trim()) throw new Error('Boss 返工报告格式无效');
-            workItemsDb.updateWorkItemDelivery({ workItemId: item.work_item_id, status: 'delivered', summary: item.delivery_summary, files: item.delivery_files, tests: item.delivery_tests, risks: item.delivery_risks, blockers: requested.feedback });
-            recordEvent({ taskId, workItemId: item.work_item_id, type: 'work_item_changes_requested', payload: { feedback: requested.feedback } });
-          }
-          recordEvent({ taskId, executionId: bossSessionId, type: 'integration_rework_required', payload: review });
-          return;
-        }
-        if (new Set(review.approvedWorkItems).size !== items.length) throw new Error('Boss 尚未验收全部工作单');
-        for (const item of items) if (item.status === 'delivered') this.acceptWorkItem(item.work_item_id);
-        if (items.every((item) => !item.can_modify_repo)) {
-          tasksDb.setTaskStatus(taskId, 'completed');
-          recordEvent({ taskId, executionId: bossSessionId, type: 'integration_completed', payload: { status: 'passed', verificationMode: 'delivery_review', commandsRun: false, tests: [], summary: review.summary ?? '只读交付内容已逐项审查并验收；未运行构建或测试命令。' } });
-          return;
-        }
+
+      /** Merges accepted deliveries and runs the project-level validation. */
+      const mergeAndVerify = async (referenceEventId: number): Promise<void> => {
+        const assertStillActive = () => {
+          const current = tasksDb.getTaskById(taskId);
+          const cancelled = current?.primary_session_id !== bossSessionId || current?.status === 'archived' || tasksDb.listEvents(taskId).some((event) => event.event_id > referenceEventId && (event.type === 'scheduler_paused' || event.type === 'agent_switch' || (event.type === 'execution_stop_requested' && event.execution_id === bossSessionId)));
+          if (cancelled) throw new AppError('整合已取消。', { code: 'INTEGRATION_CANCELLED', statusCode: 409 });
+        };
         recordEvent({ taskId, executionId: bossSessionId, type: 'integration_merging', payload: {} });
         for (const item of items) {
           assertStillActive();
@@ -1850,16 +2038,78 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
         if (report.status !== 'passed' || !Array.isArray(report.tests) || !report.tests.length || report.tests.some((check) => !check.command || check.result !== 'passed')) throw new Error('整合后的验证未通过');
         tasksDb.setTaskStatus(taskId, 'completed');
         recordEvent({ taskId, executionId: bossSessionId, type: 'integration_completed', payload: report });
-      }).catch((error: unknown) => {
-        if (tasksDb.getTaskById(taskId)?.status !== 'archived') tasksDb.setTaskStatus(taskId, 'active');
-        recordEvent({ taskId, executionId: bossSessionId, type: error instanceof AppError && error.code === 'INTEGRATION_CANCELLED' ? 'integration_cancelled' : 'integration_failed', payload: { error: error instanceof Error ? error.message : String(error) } });
-      }).finally(() => integratingTasks.delete(taskId));
+      };
+
+      integratingTasks.add(taskId);
+      // Once every delivery was accepted, a retry must not ask the owner to
+      // review the same work again (and must not fail on an already-accepted
+      // set). Go straight back to merging and validation.
+      if (items.every((item) => item.status === 'accepted')) {
+        const referenceEventId = recordEvent({ taskId, executionId: bossSessionId, type: 'integration_reviewing', payload: { items: items.length, reusedAcceptance: true } });
+        if (items.every((item) => !item.can_modify_repo)) {
+          tasksDb.setTaskStatus(taskId, 'completed');
+          recordEvent({ taskId, executionId: bossSessionId, type: 'integration_completed', payload: { status: 'passed', verificationMode: 'delivery_review', commandsRun: false, tests: [], summary: '只读交付内容已逐项审查并验收；未运行构建或测试命令。' } });
+          integratingTasks.delete(taskId);
+          return { started: true, error: null };
+        }
+        void mergeAndVerify(referenceEventId).catch(handleIntegrationError).finally(() => integratingTasks.delete(taskId));
+        return { started: true, error: null };
+      }
+
+      const integrationEventId = recordEvent({ taskId, executionId: bossSessionId, type: 'integration_reviewing', payload: { items: items.length } });
+      void dependencies.dispatchTurn(
+        {
+          sessionId: bossSessionId,
+          userId: input.userId ?? null,
+          content: lines.join('\n'),
+          // The review prompt still forbids modifying the main workspace, but the
+          // task's permission mode decides whether the turn may pause for approval.
+          options: { permissionMode: readTaskPermissionMode(task.permission_mode) ?? DEFAULT_TASK_PERMISSION_MODE },
+          resumable: false,
+        },
+        { runtime: dependencies.runtime },
+      ).then(async (result) => {
+        const assertStillActive = () => {
+          const current = tasksDb.getTaskById(taskId);
+          const cancelled = current?.primary_session_id !== bossSessionId || current?.status === 'archived' || tasksDb.listEvents(taskId).some((event) => event.event_id > integrationEventId && (event.type === 'scheduler_paused' || event.type === 'agent_switch' || (event.type === 'execution_stop_requested' && event.execution_id === bossSessionId)));
+          if (cancelled) throw new AppError('整合已取消。', { code: 'INTEGRATION_CANCELLED', statusCode: 409 });
+        };
+        assertStillActive();
+        if (result.error || !result.started) throw new Error(result.error ?? 'Boss 审查未启动');
+        const history = await dependencies.fetchHistory(bossSessionId, { limit: null });
+        assertStillActive();
+        const text = lastAssistantText(history.messages) ?? '';
+        const review = JSON.parse(text.replace(/^\s*```(?:json)?\s*/i, '').replace(/\s*```\s*$/, '')) as { approvedWorkItems?: string[]; rework?: Array<{ workItemId: string; feedback: string }>; summary?: string };
+        const ids = new Set(items.map((item) => item.work_item_id));
+        if (!Array.isArray(review.approvedWorkItems) || review.approvedWorkItems.some((id) => !ids.has(id))) throw new Error('Boss 验收报告格式无效');
+        if (review.rework?.length) {
+          for (const requested of review.rework) {
+            const item = items.find((entry) => entry.work_item_id === requested.workItemId);
+            if (!item || !requested.feedback?.trim()) throw new Error('Boss 返工报告格式无效');
+            // Mark it failed rather than delivered: the lead-owned recovery pass
+            // picks it up and retries with the review feedback, so a requested
+            // rework can never stall the task waiting for a manual click.
+            workItemsDb.updateWorkItemDelivery({ workItemId: item.work_item_id, status: 'failed', summary: item.delivery_summary, files: item.delivery_files, tests: item.delivery_tests, risks: item.delivery_risks, blockers: requested.feedback });
+            recordEvent({ taskId, workItemId: item.work_item_id, type: 'work_item_changes_requested', payload: { feedback: requested.feedback } });
+          }
+          recordEvent({ taskId, executionId: bossSessionId, type: 'integration_rework_required', payload: review });
+          return;
+        }
+        if (new Set(review.approvedWorkItems).size !== items.length) throw new Error('Boss 尚未验收全部工作单');
+        for (const item of items) if (item.status === 'delivered') this.acceptWorkItem(item.work_item_id);
+        if (items.every((item) => !item.can_modify_repo)) {
+          tasksDb.setTaskStatus(taskId, 'completed');
+          recordEvent({ taskId, executionId: bossSessionId, type: 'integration_completed', payload: { status: 'passed', verificationMode: 'delivery_review', commandsRun: false, tests: [], summary: review.summary ?? '只读交付内容已逐项审查并验收；未运行构建或测试命令。' } });
+          return;
+        }
+        await mergeAndVerify(integrationEventId);
+      }).catch(handleIntegrationError).finally(() => integratingTasks.delete(taskId));
       return { started: true, error: null };
     },
 
     /** Tasks uses this guard before deleting metadata while async setup or integration is pending. */
     isTaskBusy(taskId: string): boolean {
-      return planningTasks.has(taskId) || integratingTasks.has(taskId) || [...starting, ...switchingWorkItems].some((id) => workItemsDb.getWorkItem(id)?.task_id === taskId);
+      return planningTasks.has(taskId) || integratingTasks.has(taskId) || [...starting, ...switchingWorkItems, ...coordinatingWorkItems].some((id) => workItemsDb.getWorkItem(id)?.task_id === taskId);
     },
 
     /** Tasks must cancel pending plan/integration transitions even between native turns. */

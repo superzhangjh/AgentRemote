@@ -413,6 +413,37 @@ test('role defaults and built-in overrides are validated, inherited and scoped b
   });
 });
 
+test('role discipline priorities validate, default from presets and reach active task snapshots', async () => {
+  await withTasksServer(async (baseUrl) => {
+    const headers = { 'content-type': 'application/json', 'x-test-user': 'yes' };
+    assert.equal((await fetch(`${baseUrl}/api/tasks/default-agent`, { method: 'PATCH', headers, body: JSON.stringify({ provider: 'codex', model: 'discipline-model' }) })).status, 200);
+    const roles = (await fetch(`${baseUrl}/api/tasks/roles`, { headers }).then((response) => response.json()) as { data: Array<{ roleId: string; presetId: string | null; kind: string; disciplines: string[] }> }).data;
+    const boss = roles.find((role) => role.kind === 'boss')!;
+    const backend = roles.find((role) => role.presetId === 'backend')!;
+    assert.deepEqual(backend.disciplines, ['implement', 'diagnose', 'verify'], 'built-in jobs expose their preset order');
+    const project = projectsDb.createProjectPath('/tmp/discipline-project', '职能项目').project!;
+    const taskResponse = await fetch(`${baseUrl}/api/tasks`, { method: 'POST', headers, body: JSON.stringify({ projectId: project.project_id, goal: '实现并排查接口', roleIds: [boss.roleId, backend.roleId] }) });
+    assert.equal(taskResponse.status, 201);
+
+    const saved = await fetch(`${baseUrl}/api/tasks/roles/${backend.roleId}`, { method: 'PATCH', headers, body: JSON.stringify({ disciplines: ['diagnose', 'implement'] }) });
+    assert.equal(saved.status, 200);
+    assert.deepEqual((await saved.json() as { data: { disciplines: string[] } }).data.disciplines, ['diagnose', 'implement']);
+    assert.deepEqual((await fetch(`${baseUrl}/api/tasks/roles`, { headers }).then((response) => response.json()) as { data: Array<{ roleId: string; disciplines: string[] }> }).data.find((role) => role.roleId === backend.roleId)?.disciplines, ['diagnose', 'implement']);
+    const taskId = (await taskResponse.json() as { data: { taskId: string } }).data.taskId;
+    const snapshot = (await fetch(`${baseUrl}/api/tasks/${taskId}`, { headers }).then((response) => response.json()) as { data: { selectedRoles: Array<{ roleId: string; disciplines: string[] }> } }).data;
+    assert.deepEqual(snapshot.selectedRoles.find((role) => role.roleId === backend.roleId)?.disciplines, ['diagnose', 'implement'], 'active task snapshots follow the edit');
+
+    for (const disciplines of [['typo'], ['design', 'design'], ['design', 'implement', 'diagnose', 'verify', 'review', 'research']]) {
+      const invalid = await fetch(`${baseUrl}/api/tasks/roles/${backend.roleId}`, { method: 'PATCH', headers, body: JSON.stringify({ disciplines }) });
+      assert.equal(invalid.status, 400, `${disciplines.join('/')} must be rejected`);
+    }
+    const custom = await fetch(`${baseUrl}/api/tasks/roles`, { method: 'POST', headers, body: JSON.stringify({ presetId: null, name: '排障专员', kind: 'worker', responsibility: '定位并修复缺陷', provider: 'codex', disciplines: ['diagnose', 'verify'] }) });
+    assert.equal(custom.status, 201);
+    assert.deepEqual((await custom.json() as { data: { disciplines: string[] } }).data.disciplines, ['diagnose', 'verify']);
+    assert.deepEqual((await fetch(`${baseUrl}/api/tasks/${taskId}`, { headers }).then((response) => response.json()) as { data: { selectedRoles: Array<{ roleId: string; disciplines: string[] }> } }).data.selectedRoles.find((role) => role.roleId === backend.roleId)?.disciplines, ['diagnose', 'implement'], 'rejected or unrelated edits cannot rewrite the snapshot');
+  });
+});
+
 test('task Skill endpoints export a redacted document and protect task ownership', async () => {
   await withTasksServer(async (baseUrl) => {
     const headers = { 'content-type': 'application/json', 'x-test-user': 'yes' };

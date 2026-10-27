@@ -1558,6 +1558,8 @@ export type WorkItemView = {
   resultFormat: string | null;
   canModifyRepo: boolean;
   status: WorkItemStatus;
+  /** Planned work discipline; null for work items created before discipline priorities existed. */
+  discipline?: TaskDiscipline | null;
   assigneeSessionId: string | null;
   provider: LLMProvider | null;
   model: string | null;
@@ -1634,6 +1636,15 @@ export type OfficeMemorySettings = {
 
 //----------------- GLOBAL ROLE TEMPLATES ------------
 /**
+ * Standardized work disciplines a role can claim.
+ *
+ * A discipline is the kind of work (design, implementation, diagnosis, and so
+ * on), not the free-text responsibility. Roles order the disciplines they
+ * prefer; planning and dispatch use that order to choose who does what first.
+ */
+export type TaskDiscipline = 'design' | 'implement' | 'diagnose' | 'verify' | 'review' | 'document' | 'research' | 'operate';
+
+/**
  * One Agent in a role's ordered fallback chain.
  *
  * The first chain entry mirrors the role's scalar provider fields; later entries
@@ -1667,6 +1678,12 @@ export type TaskRoleTemplate = {
   kind: 'boss' | 'worker' | 'solo';
   presetId: string | null;
   animalId: string;
+  /**
+   * Ordered work disciplines, highest priority first. Planning assigns matching
+   * work to this role first and dispatch starts its higher-priority items first.
+   * An empty list means no discipline preference.
+   */
+  disciplines?: TaskDiscipline[];
   /** Cosmetic role outfit; auto derives its appearance from the job preset. */
   accessory?: 'auto' | 'none' | 'leader' | 'engineer' | 'designer' | 'reviewer';
   /** Cosmetic background tier, independent of permissions and execution capability. */

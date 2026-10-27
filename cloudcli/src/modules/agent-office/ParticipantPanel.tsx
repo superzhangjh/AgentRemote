@@ -11,6 +11,7 @@ import { Markdown } from '@/modules/chat';
 import { roleDisplayName } from '@/shared/utils';
 import type { AgentRequirement, CredentialProfile, TaskApproval, TaskDefaultAgent, TaskView, WorkItemChangesView, WorkItemRunView, WorkItemView } from '@/shared/types';
 import { RoleAgentConfigDialog } from '@/modules/agent-office/modals/RoleAgentConfigDialog';
+import { RoleDisciplinePriority, DisciplineChip } from '@/modules/agent-office/RoleDisciplinePriority';
 import '@/modules/agent-office/approval.css';
 
 /** The role workbench's tabbed sections, replacing the previous linear layout. */
@@ -141,11 +142,17 @@ export function ParticipantPanel({
               <strong>{stateLabel}</strong>
               {personApprovals.length > 0 && <button onClick={onShowApprovals ?? onClose}>在对话中处理审批 · {personApprovals.length}</button>}
             </div>
-            <h3>当前负责</h3>
+            <h3>当前负责<DisciplineChip discipline={worker?.discipline} /></h3>
             <p>{worker?.goal ?? task.goal ?? role?.responsibility ?? '负责本任务的协调、审查与整合'}</p>
             {worker?.acceptance && <><h3>交付要求</h3><p>{worker.acceptance}</p></>}
 
-            {role && (
+            {role && <>
+              <RoleDisciplinePriority
+                key={`${role.roleId}:${(role.disciplines ?? []).join(',')}`}
+                role={role}
+                disabled={disabled}
+                onSave={(disciplines) => act(() => api.tasks.updateRole(role.roleId, { disciplines }), '职能优先级已保存，将用于本任务的拆单与派工')}
+              />
               <div className="office-role-chain-section" style={{ marginTop: '16px', padding: '12px', background: 'var(--surface-color, rgba(0,0,0,0.03))', borderRadius: '8px', border: '1px solid var(--border-color, rgba(0,0,0,0.08))' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <strong>Agent 优先级链条</strong>
@@ -184,7 +191,7 @@ export function ParticipantPanel({
                   ))}
                 </div>
               </div>
-            )}
+            </>}
           </section>
           {executionId && external.includes(executionId) && <div className="office-alert">此执行由外部客户端发起，请在发起客户端处理审批。</div>}
         </>}
@@ -208,7 +215,7 @@ export function ParticipantPanel({
         {tab === 'delivery' && (worker?.delivery ? <section className="office-delivery"><h3>交付结果 · {worker.status === 'accepted' ? '已验收' : '待验收'}</h3><Markdown>{worker.delivery.summary ?? '未返回摘要'}</Markdown><details><summary>验证、风险与交付操作</summary><h4>改动文件</h4><pre>{worker.delivery.files || '无记录'}</pre><h4>验证结果</h4><pre>{worker.delivery.tests || '未记录验证结果'}</pre><h4>风险 / 阻塞</h4><pre>{[worker.delivery.risks, worker.delivery.blockers].filter(Boolean).join('\n') || '无记录'}</pre><div className="office-actions"><button disabled={disabled || worker.status !== 'delivered'} onClick={() => { void act(() => api.tasks.acceptWorkItem(worker.workItemId), '此工作单已验收；任务仍需整合验证'); }}>验收工作单</button><button disabled={disabled || worker.status !== 'accepted' || !worker.canModifyRepo} onClick={() => { void act(() => api.tasks.mergeWorkItem(worker.workItemId), '员工改动整合请求已完成，请检查结果'); }}>整合改动</button><button disabled={disabled || worker.isRunning} onClick={onRework}>要求返工</button></div></details></section> : <p className="office-empty">尚无交付结果。</p>)}
         {tab === 'advanced' && <section className="office-workbench-advanced" aria-label="高级信息">
           <h3>高级信息 · 用量、差异与执行记录</h3>
-          <RoleFatigueBadge credentialId={credentialId} provider={provider} model={model} serverId={worker?.openCodeServerId} />
+          <RoleFatigueBadge credentialId={credentialId} provider={provider} serverId={worker?.openCodeServerId} />
           <dl className="office-facts"><dt>整个任务用量</dt><dd>{task.cost.tokensUsed.toLocaleString()} tokens{task.cost.anyUsageUnknown ? ' · 部分用量未知' : ''}</dd><dt>运行通道</dt><dd>{provider ?? '未配置'}</dd>{worker && <><dt>责任范围</dt><dd>{worker.scope ?? '未提供'}</dd><dt>工作区</dt><dd>{worker.canModifyRepo ? worker.worktreePath ?? '开始执行时创建独立 worktree' : '只读检查'}</dd><dt>依赖</dt><dd>{worker.dependencies.map((id) => task.workItems.find((entry) => entry.workItemId === id)?.title ?? id).join('、') || '无'}</dd><dt>尝试次数</dt><dd>{worker.runAttempts}</dd></>}</dl>
           {worker && <>
             {worker.status === 'pending' && worker.runAttempts === 0 && <div className="office-actions"><button disabled={disabled} onClick={onEdit}>编辑职责与依赖</button><button disabled={disabled} onClick={() => { void (async () => { if (await act(() => api.tasks.deleteWorkItem(worker.workItemId), '工作单已移除')) onClose(); })(); }}>移除工作单</button></div>}
