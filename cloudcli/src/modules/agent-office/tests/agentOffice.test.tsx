@@ -1228,3 +1228,33 @@ test('concurrent work items sharing a role retain separate inline stop actions',
   fireEvent.click(within(second).getByRole('button', { name: '停止' }));
   await waitFor(() => expect(stop).toHaveBeenCalledWith('work-b'));
 });
+
+test.each([1280, 390])('QA: %s px has no global status bar and every status belongs to its author', async (width) => {
+  vi.stubGlobal('innerWidth', width);
+  vi.mocked(api.tasks.detail).mockImplementation(() => ok({ ...task, bossStatus: 'running', workItems: [], autoConfiguration: { status: 'planning', mode: 'team', error: null } }));
+  vi.mocked(api.tasks.history).mockImplementation(() => ok({ messages: [
+    { ...history[1], id: 'request', role: 'user', content: '开始处理', timestamp: '2026-10-10T00:01:00Z' },
+    { ...history[1], id: 'planning', kind: 'status', authorRoleId: 'role-boss', authorName: '负责人', content: '正在评估目标并分配人员', timestamp: '2026-10-10T00:01:01Z' },
+  ], errors: [] }));
+  try {
+    const { container } = open();
+    const status = (await screen.findAllByText('正在评估目标并分配人员'))[0];
+    const statusRow = status.closest('.office-chat-row') as HTMLElement;
+    expect(statusRow.getAttribute('data-role-kind')).toBe('boss');
+    expect(within(statusRow).getByText('负责人')).toBeTruthy();
+    expect(within(statusRow).getByLabelText('执行中的 Agent').textContent).toContain('正在分析需求并安排角色');
+    expect(container.querySelector('.office-chat-row.user')?.contains(statusRow)).toBe(false);
+    // The top region only carries alerts/notices; it stays empty during a normal run.
+    expect(container.querySelector('.office-status-region')?.textContent).toBe('');
+    expect(container.querySelector('[aria-label="任务状态栏"], [aria-label="运行状态"], .office-run-status-bar, .office-global-status-bar')).toBeNull();
+    const tabs = screen.getByRole('navigation', { name: '协作工作区' });
+    const tabButtons = within(tabs).getAllByRole('button');
+    expect(tabButtons.map((button) => button.textContent?.replace(/\d+$/, ''))).toEqual(['讨论', '动态', '团队']);
+    fireEvent.click(within(tabs).getByRole('button', { name: /^团队/ }));
+    expect(container.querySelector('.office-discussion-workspace')?.getAttribute('data-panel')).toBe('team');
+    expect(container.querySelector('.office-team-workspace .office-team-row')).not.toBeNull();
+    expect(container.textContent).not.toMatch(/obsidian/i);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

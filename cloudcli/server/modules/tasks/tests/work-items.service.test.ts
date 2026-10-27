@@ -872,3 +872,57 @@ test('real Git seed failures clean up temporary patches and leave the workspace 
     }
   });
 });
+
+/** QA fixture role: enough fields for the scheduler snapshot and dispatch path. */
+function schedulerRole(roleId: string, workCoreCount: number, maxConcurrency: number) {
+  return {
+    roleId,
+    projectId: null,
+    presetId: roleId,
+    name: roleId,
+    responsibility: '并发回归',
+    note: '',
+    kind: 'worker',
+    provider: 'claude',
+    credentialId: null,
+    model: null,
+    openCodeServerId: null,
+    effort: null,
+    fastMode: false,
+    agents: [],
+    animalId: 'cat',
+    accessory: 'auto',
+    level: 1,
+    workCoreCount,
+    maxConcurrency,
+    createdAt: '',
+    updatedAt: '',
+  };
+}
+
+test('QA: a role starts up to its maximum concurrency, not just one agent at a time', async () => {
+  await withFixture(async ({ taskId, service, sessions }) => {
+    tasksDb.setSelectedRoles(taskId, [schedulerRole('role-parallel', 2, 3)]);
+    const items = Array.from({ length: 5 }, (_, index) => service.createWorkItem(taskId, { title: `并行-${index + 1}`, roleId: 'role-parallel', canModifyRepo: false }));
+
+    const dispatch = await service.dispatchTask(taskId, { maxConcurrency: 8 });
+    assert.equal(dispatch.started.length, 3, 'the role maximum caps a single role at three workers');
+    assert.equal(sessions.length, 3);
+    assert.deepEqual(items.slice(0, 3).map((item) => service.getWorkItem(item.workItemId).status), ['running', 'running', 'running']);
+    assert.equal(service.getWorkItem(items[3].workItemId).status, 'pending');
+  }, { maxConcurrentWorkers: () => 8 });
+});
+
+test('QA: independent roles run at the same time while the global cap still applies', async () => {
+  await withFixture(async ({ taskId, service, sessions }) => {
+    tasksDb.setSelectedRoles(taskId, [schedulerRole('role-a', 1, 4), schedulerRole('role-b', 1, 4)]);
+    for (let index = 0; index < 3; index += 1) service.createWorkItem(taskId, { title: `A-${index}`, roleId: 'role-a', canModifyRepo: false });
+    for (let index = 0; index < 3; index += 1) service.createWorkItem(taskId, { title: `B-${index}`, roleId: 'role-b', canModifyRepo: false });
+
+    const dispatch = await service.dispatchTask(taskId, { maxConcurrency: 8 });
+    assert.equal(dispatch.started.length, 3, 'the server default global cap remains three workers');
+    assert.equal(sessions.length, 3);
+    const running = service.listWorkItems(taskId).filter((item) => item.status === 'running');
+    assert.deepEqual([...new Set(running.map((item) => item.roleId))].sort(), ['role-a', 'role-b'], 'both roles must start together');
+  });
+});
