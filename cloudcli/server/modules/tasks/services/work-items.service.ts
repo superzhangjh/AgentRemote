@@ -44,6 +44,24 @@ const COORDINATION_MAX_ATTEMPTS = 2;
 /** Prefix the owner uses to report that a human decision or permission is genuinely required. */
 const COORDINATION_BLOCKED_PREFIX = /^BLOCKED\s*[:：]\s*/i;
 
+/** A dirty shared checkout requires the user's decision, even when an older event lost its error code. */
+function isDirtyIntegrationFailure(message: string, code?: string): boolean {
+  return code === 'WORKTREE_TARGET_DIRTY' || /WORKTREE_TARGET_DIRTY|uncommitted changes|主工作区.*未提交|主工作区.*未保存/i.test(message);
+}
+
+/** Accepts structured owner replies while retaining the original BLOCKED: <reason> protocol. */
+function coordinationDecision(text: string, impact: string, suggestedActions: string[]) {
+  const raw = text.replace(COORDINATION_BLOCKED_PREFIX, '').trim();
+  let report: Record<string, unknown> | null = null;
+  try { report = readObjectRecord(JSON.parse(raw)); } catch { /* Legacy owner replies are plain text. */ }
+  return {
+    reason: typeof report?.reason === 'string' && report.reason.trim() ? report.reason.trim() : raw || '负责人需要你确认下一步。',
+    impact: typeof report?.impact === 'string' && report.impact.trim() ? report.impact.trim() : impact,
+    suggestedActions: Array.isArray(report?.suggestedActions) && report.suggestedActions.some((action) => typeof action === 'string' && action.trim()) ? report.suggestedActions.filter((action): action is string => typeof action === 'string' && Boolean(action.trim())).slice(0, 5) : suggestedActions,
+    requiresDecision: true,
+  };
+}
+
 /** One execution attempt as the frontend renders it. */
 type WorkItemRunView = {
   runId: string;
@@ -653,6 +671,7 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
   const mergingProjects = new Set<string>();
   const planningTasks = new Set<string>();
   const integratingTasks = new Set<string>();
+  const coordinatingIntegrations = new Set<string>();
   const switchingWorkItems = new Set<string>();
   const coordinatingWorkItems = new Set<string>();
   const stoppingWorkItems = new Map<string, Promise<void>>();
@@ -664,6 +683,22 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
     if (!task) throw new AppError('Task was not found.', { code: 'TASK_NOT_FOUND', statusCode: 404 });
     if (task.status === 'archived') throw new AppError('请先恢复归档任务。', { code: 'TASK_ARCHIVED', statusCode: 409 });
     return task;
+  };
+
+  const recordDecision = (input: { taskId: string; executionId?: string | null; workItemId?: string | null; reason: string; impact: string; suggestedActions: string[]; failureEventId?: number; code?: string }) => {
+    const type = input.workItemId ? 'work_item_coordination_blocked' : 'integration_coordination_blocked';
+    const latest = [...tasksDb.listEvents(input.taskId)].reverse().find((event) => event.work_item_id === (input.workItemId ?? null) && (event.type.startsWith(input.workItemId ? 'work_item_coordination_' : 'integration_coordination_') || event.type === 'work_plan_created'));
+    if (latest?.type === type && input.failureEventId !== undefined && (JSON.parse(latest.payload) as { failureEventId?: number }).failureEventId === input.failureEventId) return;
+    recordEvent({ taskId: input.taskId, executionId: input.executionId ?? undefined, workItemId: input.workItemId ?? undefined, type, payload: { reason: input.reason, impact: input.impact, suggestedActions: input.suggestedActions, requiresDecision: true, ...(input.failureEventId !== undefined ? { failureEventId: input.failureEventId } : {}), ...(input.code ? { code: input.code } : {}) } });
+  };
+
+  const pendingDecision = (taskId: string, eventId: number) => {
+    const task = requireWritableTask(taskId);
+    const events = tasksDb.listEvents(taskId);
+    const request = events.find((event) => event.event_id === eventId && ['integration_coordination_blocked', 'work_item_coordination_blocked'].includes(event.type));
+    const obsolete = request && events.some((event) => event.event_id > request.event_id && (event.type === 'work_plan_created' || (event.work_item_id === request.work_item_id && (request.work_item_id ? ['work_item_coordination_started', 'work_item_coordination_blocked', 'work_item_coordination_completed', 'work_item_retried', 'work_item_started', 'work_item_delivered', 'work_item_accepted'] : ['integration_coordination_started', 'integration_coordination_blocked', 'integration_coordination_completed', 'integration_reviewing', 'integration_completed']).includes(event.type))));
+    if (!request || obsolete || task.status === 'completed' || (request.work_item_id && !currentPlanItems(taskId).some((item) => item.work_item_id === request.work_item_id))) throw new AppError('这个待处理问题已过期，请刷新后查看最新状态。', { code: 'TASK_DECISION_EXPIRED', statusCode: 409 });
+    return { eventId: request.event_id, workItemId: request.work_item_id, payload: readObjectRecord(JSON.parse(request.payload)) ?? {} };
   };
 
   const getSchedulerState = (taskId: string) => {
@@ -1957,6 +1992,67 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
     },
 
     /**
+     * Asks the task owner to resolve an integration merge conflict in the main
+     * checkout. Used when every delivery is accepted but independently built
+     * branches conflict with each other or with the project's current work.
+     */
+    async coordinateIntegrationFailure(taskId: string, input: { userId?: number | null } = {}): Promise<{ started: boolean; error: string | null }> {
+      const task = tasksDb.getTaskById(taskId);
+      if (!task) throw new AppError(`Task "${taskId}" was not found.`, { code: 'TASK_NOT_FOUND', statusCode: 404 });
+      const bossSessionId = task.primary_session_id;
+      if (!bossSessionId) return { started: false, error: '这个任务还没有主 Agent，无法协调。' };
+      if (coordinatingIntegrations.has(taskId) || integratingTasks.has(taskId) || dependencies.isSessionActive(bossSessionId)) return { started: false, error: null };
+      const events = tasksDb.listEvents(taskId);
+      const attempts = events.filter((event) => event.type === 'integration_coordination_started').length;
+      if (attempts >= 2) return { started: false, error: '整合协调次数已达上限。' };
+      const latestFailure = [...events].reverse().find((event) => event.type === 'integration_failed');
+      if (!latestFailure) return { started: false, error: null };
+      const latestOutcome = [...events].reverse().find((event) => ['integration_coordination_completed', 'integration_coordination_blocked', 'integration_coordination_failed'].includes(event.type));
+      if (latestOutcome && latestOutcome.event_id > latestFailure.event_id) return { started: false, error: null };
+      const items = currentPlanItems(taskId).filter((item) => item.status === 'accepted' && item.worktree_path);
+      if (!items.length) return { started: false, error: null };
+      const failure = readObjectRecord(JSON.parse(latestFailure.payload));
+      const failureMessage = String(failure?.error ?? '整合合并失败');
+      const branchLines = items.map((item) => `- ${item.title?.trim() || item.work_item_id}：分支 ${item.branch ?? '无'}；工作区 ${item.worktree_path}`);
+      const content = [
+        '===== 负责人处理整合冲突 =====',
+        `任务：${task.title?.trim() || taskId}`,
+        `任务目标：${task.goal ?? '未记录'}`,
+        `主工作区：${task.project_path ?? '未记录'}`,
+        `整合失败原因：${failureMessage}`,
+        '需要合入的已验收交付：',
+        ...branchLines,
+        '你是本任务的负责人。所有工作单已验收，但主工作区合并发生冲突。请直接在主工作区按依赖顺序逐个执行 git merge <分支>，解决冲突，保留双方意图、最新实现和自动恢复语义，禁止用旧实现覆盖已验收能力。冲突解决后提交，并运行必要的定向测试。',
+        '完成后只回复一行：DONE: <处理摘要>。如果必须由用户决定保留哪一版实现，不要改动主工作区，只回复：BLOCKED: <需要用户决定的问题>。',
+      ].join('\n');
+
+      coordinatingIntegrations.add(taskId);
+      recordEvent({ taskId, executionId: bossSessionId, type: 'integration_coordination_started', payload: { message: failureMessage, items: items.map((item) => item.work_item_id) } });
+      void dependencies.dispatchTurn(
+        {
+          sessionId: bossSessionId,
+          userId: input.userId ?? task.user_id ?? null,
+          content,
+          options: { permissionMode: readTaskPermissionMode(task.permission_mode) ?? DEFAULT_TASK_PERMISSION_MODE },
+          resumable: false,
+        },
+        { runtime: dependencies.runtime },
+      ).then(async (result) => {
+        if (result.error || !result.started) throw new Error(result.error ?? '负责人整合协调未启动');
+        const history = await dependencies.fetchHistory(bossSessionId, { limit: null });
+        const text = (lastAssistantText(history.messages) ?? '').trim();
+        if (COORDINATION_BLOCKED_PREFIX.test(text)) {
+          recordEvent({ taskId, executionId: bossSessionId, type: 'integration_coordination_blocked', payload: { reason: text.replace(COORDINATION_BLOCKED_PREFIX, '').trim() } });
+          return;
+        }
+        recordEvent({ taskId, executionId: bossSessionId, type: 'integration_coordination_completed', payload: { summary: text } });
+      }).catch((error: unknown) => {
+        recordEvent({ taskId, executionId: bossSessionId, type: 'integration_coordination_failed', payload: { error: error instanceof Error ? error.message : String(error) } });
+      }).finally(() => coordinatingIntegrations.delete(taskId));
+      return { started: true, error: null };
+    },
+
+    /**
      * Sends the accumulated deliveries to the boss session so it can integrate
      * them and answer the user. The boss does not occupy a worker slot.
      */
@@ -2109,12 +2205,12 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
 
     /** Tasks uses this guard before deleting metadata while async setup or integration is pending. */
     isTaskBusy(taskId: string): boolean {
-      return planningTasks.has(taskId) || integratingTasks.has(taskId) || [...starting, ...switchingWorkItems, ...coordinatingWorkItems].some((id) => workItemsDb.getWorkItem(id)?.task_id === taskId);
+      return planningTasks.has(taskId) || integratingTasks.has(taskId) || coordinatingIntegrations.has(taskId) || [...starting, ...switchingWorkItems, ...coordinatingWorkItems].some((id) => workItemsDb.getWorkItem(id)?.task_id === taskId);
     },
 
     /** Tasks must cancel pending plan/integration transitions even between native turns. */
     isMainBusy(taskId: string): boolean {
-      return planningTasks.has(taskId) || integratingTasks.has(taskId);
+      return planningTasks.has(taskId) || integratingTasks.has(taskId) || coordinatingIntegrations.has(taskId);
     },
 
     /** Aggregated token usage for a task's delegated runs. */

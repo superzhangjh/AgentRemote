@@ -1332,8 +1332,17 @@ export function createTasksService(overrides: { prepareTarget?: typeof sessionsS
         const lastIntegration = [...scopedTimeline].reverse().find((entry) => ['integration_reviewing', 'integration_merging', 'integration_verifying', 'integration_completed', 'integration_failed', 'integration_cancelled', 'integration_rework_required'].includes(entry.type));
         const failuresSinceDelivery = scopedTimeline.filter((entry) => entry.type === 'integration_failed' && (!lastDelivery || entry.eventId > lastDelivery.eventId) && !String(entry.payload.error ?? '').includes('项目主工作区仍有 Agent 执行')).length;
         const staleIntegration = !lastIntegration || lastIntegration.eventId < (lastDelivery?.eventId ?? 0);
-        const retryIntegration = lastIntegration?.type === 'integration_failed' && failuresSinceDelivery < AUTO_INTEGRATION_MAX_ATTEMPTS;
-        if ((staleIntegration || retryIntegration) && this.recoveryDue(`integrate:${row.task_id}`)) {
+        const latestIntegrationFailure = lastIntegration?.type === 'integration_failed' ? lastIntegration : undefined;
+        const integrationFailureMessage = String(latestIntegrationFailure?.payload.error ?? '');
+        const projectBusyFailure = integrationFailureMessage.includes('项目主工作区仍有 Agent 执行');
+        const lastIntegrationCoordination = [...scopedTimeline].reverse().find((entry) => ['integration_coordination_started', 'integration_coordination_completed', 'integration_coordination_blocked', 'integration_coordination_failed'].includes(entry.type));
+        const integrationCoordinationCount = scopedTimeline.filter((entry) => entry.type === 'integration_coordination_started').length;
+        const integrationBlocked = lastIntegrationCoordination?.type === 'integration_coordination_blocked' && Boolean(latestIntegrationFailure) && lastIntegrationCoordination.eventId > (latestIntegrationFailure?.eventId ?? 0);
+        const needsIntegrationCoordination = Boolean(latestIntegrationFailure) && !projectBusyFailure && !integrationBlocked && (!lastIntegrationCoordination || lastIntegrationCoordination.eventId < (latestIntegrationFailure?.eventId ?? 0)) && integrationCoordinationCount < 2;
+        const retryIntegration = Boolean(latestIntegrationFailure) && failuresSinceDelivery < AUTO_INTEGRATION_MAX_ATTEMPTS;
+        if (needsIntegrationCoordination && this.recoveryDue(`coordinate-integration:${row.task_id}`)) {
+          try { const result = await scheduler.coordinateIntegrationFailure(row.task_id, { userId: row.user_id }); if (result.started) recovered += 1; } catch { /* The owner may already be busy. */ }
+        } else if (!integrationBlocked && (staleIntegration || retryIntegration) && this.recoveryDue(`integrate:${row.task_id}`)) {
           try { const result = await scheduler.integrateTask(row.task_id, { userId: row.user_id }); if (result.started) recovered += 1; } catch { /* Busy integrations retry on a later pass. */ }
         }
       }
