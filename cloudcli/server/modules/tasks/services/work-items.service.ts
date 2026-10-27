@@ -1790,7 +1790,7 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
         if (result.error || !result.started) throw new Error(result.error ?? '负责人协调未启动');
         const history = await dependencies.fetchHistory(bossSessionId, { limit: null });
         const text = (lastAssistantText(history.messages) ?? '').trim();
-        if (COORDINATION_BLOCKED_PREFIX.test(text)) {
+        if (!/^DONE\s*[:：]/i.test(text)) {
           recordDecision({ taskId: item.task_id, executionId: bossSessionId, workItemId, ...coordinationDecision(text, '这张工作单及依赖它的后续工作等待你的决定，已有成果保留。', ['请根据我的决定继续处理这张工作单。', '暂缓这张工作单，保留已有成果，等待我处理。']), failureEventId: failureEvent?.event_id });
           return;
         }
@@ -2128,7 +2128,10 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
 
       const handleIntegrationError = (error: unknown) => {
         if (tasksDb.getTaskById(taskId)?.status !== 'archived') tasksDb.setTaskStatus(taskId, 'active');
-        recordEvent({ taskId, executionId: bossSessionId, type: error instanceof AppError && error.code === 'INTEGRATION_CANCELLED' ? 'integration_cancelled' : 'integration_failed', payload: { error: error instanceof Error ? error.message : String(error) } });
+        const message = error instanceof Error ? error.message : String(error);
+        const code = error instanceof AppError ? error.code : undefined;
+        const failureEventId = recordEvent({ taskId, executionId: bossSessionId, type: code === 'INTEGRATION_CANCELLED' ? 'integration_cancelled' : 'integration_failed', payload: { error: message, ...(code ? { code } : {}) } });
+        if (isDirtyIntegrationFailure(message, code)) recordDecision({ taskId, executionId: bossSessionId, reason: `主工作区有未提交的改动，无法安全合入已验收的交付。原始错误：${message}`, impact: '开发成果已保留，最终整合暂停；系统不会提交、暂存或覆盖这些已有改动。', suggestedActions: ['我会先处理主工作区的未提交改动，处理后再继续整合。', '先说明主工作区现有改动与本次交付的关系，等我确认处理方式。', '暂缓整合，保留所有已验收成果，等待我处理。'], failureEventId, code: 'WORKTREE_TARGET_DIRTY' });
       };
 
       /** Merges accepted deliveries and runs the project-level validation. */
