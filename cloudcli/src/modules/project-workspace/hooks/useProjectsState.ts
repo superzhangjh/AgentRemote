@@ -12,8 +12,9 @@ import type { ServerEvent,
   IsSessionProcessing } from '@/shared/types';
 import { mergeProjectSelectionMetadata } from '@/modules/project-workspace/utils/projectSelectionMetadata';
 import { readCachedProjects, writeCachedProjects } from '@/modules/project-workspace/utils/projectsLocalCache';
-import { readSelectedProvider } from '@/shared/selectedProvider';
+import { readSelectedProvider, readSidebarProvider, writeSelectedProvider, writeSidebarProvider } from '@/shared/selectedProvider';
 import { subscribeToUserPreferences } from '@/shared/userSettings';
+import { registerNativeBackHandler } from '@/shared/utils';
 
 type UseProjectsStateArgs = {
   sessionId?: string;
@@ -206,6 +207,30 @@ const mergeProjectSessionPage = (
   return mergedProject;
 };
 
+/**
+ * Clears the local `hasUnread` flag for one session after the user views it, so
+ * the seed effect cannot repaint the green dot from a payload fetched before the
+ * read marker was written. Returns the same list when nothing changed to avoid
+ * needless re-renders and cache writes.
+ */
+const clearSessionUnreadFlag = (projects: Project[], sessionId: string): Project[] => {
+  let changed = false;
+  const next = projects.map((project) => {
+    if (!project.sessions?.some((session) => session.id === sessionId && session.hasUnread)) {
+      return project;
+    }
+
+    changed = true;
+    return {
+      ...project,
+      sessions: project.sessions.map((session) =>
+        session.id === sessionId ? { ...session, hasUnread: false } : session),
+    };
+  });
+
+  return changed ? next : projects;
+};
+
 const getSessionAliasIds = (event: SessionUpsertedEvent): Set<string> => {
   const ids = new Set<string>();
   const add = (value: unknown) => {
@@ -346,6 +371,7 @@ const readPersistedTab = (): AppTab => {
   return 'chat';
 };
 
+/** Used by the project-workspace context to keep projects and the active session in sync. */
 export function useProjectsState({
   sessionId,
   sessionProvider,
@@ -356,13 +382,18 @@ export function useProjectsState({
 }: UseProjectsStateArgs) {
   // Seeded from the localStorage snapshot so a slow connection paints the
   // sidebar immediately; the network fetch below replaces it with fresh data.
-  const [projects, setProjects] = useState<Project[]>(() => readCachedProjects(sessionProvider ?? readSelectedProvider()));
-  const [listProvider, setListProvider] = useState(() => sessionProvider ?? readSelectedProvider());
+  // The list follows the sidebar's own agent filter, not the active chat.
+  const [projects, setProjects] = useState<Project[]>(() => readCachedProjects(sessionProvider ?? readSidebarProvider()));
+  const [listProvider, setListProvider] = useState(() => sessionProvider ?? readSidebarProvider());
   // The socket listener stays mounted while this changes, so it reads the current provider through this ref.
   const listProviderRef = useRef(listProvider);
   listProviderRef.current = listProvider;
   const fetchedProviderRef = useRef(listProvider);
   const requestedProviderRef = useRef(listProvider);
+  // The active chat agent, mirrored so the preference listener can tell a
+  // chat-level provider change (follow it in the list) from a sidebar filter
+  // change (list only).
+  const activeProviderRef = useRef(readSelectedProvider());
   const [selectedProject, setSelectedProject] = useState<Project | null>(null);
   const [selectedSession, setSelectedSession] = useState<ProjectSession | null>(null);
   const [attentionSessionIds, setAttentionSessionIds] = useState<Set<string>>(new Set());
@@ -380,7 +411,7 @@ export function useProjectsState({
   const [isLoadingProjects, setIsLoadingProjects] = useState(projects.length === 0);
   const [loadingProgress, setLoadingProgress] = useState<LoadingProgress | null>(null);
   const [showSettings, setShowSettings] = useState(false);
-  const [settingsInitialTab, setSettingsInitialTab] = useState('agents');
+  const [settingsInitialTab, setSettingsInitialTab] = useState('quota');
   const [externalMessageUpdate, setExternalMessageUpdate] = useState(0);
   /**
    * `newSessionTrigger` is an explicit, monotonic intent signal for user-driven
@@ -447,18 +478,28 @@ export function useProjectsState({
   const projectsRequestIdRef = useRef(0);
 
   useEffect(() => subscribeToUserPreferences(() => {
-    const nextProvider = readSelectedProvider();
-    if (listProviderRef.current === nextProvider) {
-      return;
+    const nextActiveProvider = readSelectedProvider();
+    const activeProviderChanged = activeProviderRef.current !== nextActiveProvider;
+    activeProviderRef.current = nextActiveProvider;
+
+    // The sidebar filter is driven only by explicit user actions (tab click,
+    // model picker, deep link); the active chat agent never overwrites it, so a
+    // late session resolution or a preference hydration cannot revert the list
+    // the user just switched to.
+    const nextListProvider = readSidebarProvider();
+    if (listProviderRef.current !== nextListProvider) {
+      listProviderRef.current = nextListProvider;
+      setListProvider(nextListProvider);
+      // Change the list in the same render as its provider. The persistence
+      // effect must never write the previous agent's rows under the new key.
+      const cachedProjects = readCachedProjects(nextListProvider);
+      setProjects(cachedProjects);
+      setIsLoadingProjects(cachedProjects.length === 0);
     }
 
-    listProviderRef.current = nextProvider;
-    setListProvider(nextProvider);
-    // Change the list in the same render as its provider. The persistence
-    // effect must never write the previous agent's rows under the new key.
-    const cachedProjects = readCachedProjects(nextProvider);
-    setProjects(cachedProjects);
-    setIsLoadingProjects(cachedProjects.length === 0);
+    if (!activeProviderChanged) {
+      return;
+    }
 
     const activeSession = selectedSessionRef.current
       ?? projectsRef.current
@@ -468,12 +509,21 @@ export function useProjectsState({
     const activeSessionProvider = activeSession ? getSessionProvider(activeSession) : null;
     const routeParams = new URLSearchParams(window.location.search);
     const notificationTarget = routeParams.get('notificationProvider') ?? routeParams.get('provider');
-    if ((activeSession || sessionIdRef.current) && activeSessionProvider !== nextProvider && notificationTarget !== nextProvider) {
-      // Sessions belong to one provider, so switching agents leaves the old conversation before a new send.
+    if ((activeSession || sessionIdRef.current) && activeSessionProvider !== nextActiveProvider && notificationTarget !== nextActiveProvider) {
+      // Sessions belong to one provider, so a genuine agent switch leaves the
+      // old conversation before a new send. Switching the sidebar filter does not.
       setSelectedSession(null);
       navigate('/');
     }
   }), [navigate]);
+
+  // A deep link's provider is authoritative for the list too, so the session's
+  // project is visible in the sidebar even when the stored filter differs.
+  useEffect(() => {
+    if (sessionProvider && readSidebarProvider() !== sessionProvider) {
+      writeSidebarProvider(sessionProvider);
+    }
+  }, [sessionProvider]);
 
   useEffect(() => {
     sessionLookupRef.current = null;
@@ -514,7 +564,87 @@ export function useProjectsState({
       next.delete(targetSessionId);
       return next;
     });
+
+    // Drop the server flag locally too, so a project update that arrives before
+    // the next full fetch cannot seed the dot back from stale payload state.
+    setProjects((previous) => clearSessionUnreadFlag(previous, targetSessionId));
   }, []);
+
+  /**
+   * Writes the user's read marker for one session. A run streams a
+   * `session_upserted` roughly every watcher debounce, so marks are throttled
+   * per session; a trailing timer guarantees the newest activity still lands
+   * after a burst instead of being dropped.
+   */
+  const readMarkAtRef = useRef<Map<string, number>>(new Map());
+  const readMarkTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  const markSessionRead = useCallback((targetSessionId?: string | null) => {
+    if (!targetSessionId) {
+      return;
+    }
+
+    const minIntervalMs = 3000;
+    const writeMark = (sessionId: string) => {
+      readMarkAtRef.current.set(sessionId, Date.now());
+      void api.markSessionRead(sessionId).catch(() => {
+        // Let the next activity retry instead of waiting out the interval.
+        readMarkAtRef.current.delete(sessionId);
+      });
+    };
+    function scheduleMark(sessionId: string): void {
+      const now = Date.now();
+      const lastMarkedAt = readMarkAtRef.current.get(sessionId) ?? 0;
+      if (now - lastMarkedAt < minIntervalMs) {
+        if (!readMarkTimersRef.current.has(sessionId)) {
+          const timer = setTimeout(() => {
+            readMarkTimersRef.current.delete(sessionId);
+            scheduleMark(sessionId);
+          }, minIntervalMs - (now - lastMarkedAt));
+          readMarkTimersRef.current.set(sessionId, timer);
+        }
+        return;
+      }
+      writeMark(sessionId);
+    }
+
+    scheduleMark(targetSessionId);
+  }, []);
+
+  /**
+   * Seeds unread state from the server on a cold start.
+   *
+   * The live `markSessionAttention` path only sees events that arrive while the
+   * page is alive, so a run that finished while the process was killed would
+   * otherwise never light the green dot. `hasUnread` on each session is the
+   * server's persisted equivalent; add-only so a just-marked-read session is
+   * not repainted before the next fetch.
+   */
+  useEffect(() => {
+    const viewedSessionId = selectedSessionRef.current?.id ?? sessionIdRef.current ?? null;
+    const unreadIds = new Set<string>();
+    for (const project of projects) {
+      for (const session of project.sessions ?? []) {
+        if (session.hasUnread === true && session.id !== viewedSessionId) {
+          unreadIds.add(session.id);
+        }
+      }
+    }
+    if (unreadIds.size === 0) {
+      return;
+    }
+
+    setAttentionSessionIds((previous) => {
+      let changed = false;
+      const next = new Set(previous);
+      for (const id of unreadIds) {
+        if (!next.has(id)) {
+          next.add(id);
+          changed = true;
+        }
+      }
+      return changed ? next : previous;
+    });
+  }, [projects]);
 
   const fetchProjects = useCallback(async ({ showLoadingState = true }: FetchProjectsOptions = {}) => {
     // Claimed before the request starts and read again in `finally`, so the
@@ -769,10 +899,30 @@ export function useProjectsState({
     }
   }, []);
 
-  const openSettings = useCallback((tab = 'tools') => {
+  // Defaults to the quota tab, now the first settings section; callers pass an explicit tab to open elsewhere.
+  const openSettings = useCallback((tab = 'quota') => {
     setSettingsInitialTab(tab);
     setShowSettings(true);
   }, []);
+
+  useEffect(() => {
+    if (!isMobile) return;
+    return registerNativeBackHandler(() => {
+      if (showSettings) {
+        setShowSettings(false);
+        return true;
+      }
+      // The visible conversation list is the root, even while a selected
+      // session remains underneath it. A second back must exit, not reopen it.
+      if (sidebarOpen) return false;
+      if (activeTab !== 'chat') {
+        setActiveTab('chat');
+        return true;
+      }
+      setSidebarOpen(true);
+      return true;
+    }, showSettings ? 2 : 0);
+  }, [activeTab, isMobile, showSettings, sidebarOpen]);
 
   useEffect(() => {
     if (mountFetchStartedRef.current) {
@@ -836,6 +986,14 @@ export function useProjectsState({
         : null;
       const viewedSessionId = selectedSessionRef.current?.id ?? sessionId ?? null;
 
+      // A run settling while its session is on screen means the user watched it
+      // finish; record that so the next cold start does not call it unread. The
+      // watcher's follow-up upsert also refreshes `lastActivity`, which the
+      // selection effect below turns into another mark.
+      if (eventSessionId && eventSessionId === viewedSessionId && event.kind === 'complete') {
+        markSessionRead(eventSessionId);
+      }
+
       if (
         eventSessionId
         && eventSessionId !== viewedSessionId
@@ -878,7 +1036,7 @@ export function useProjectsState({
         if (
           currentSelectedSession
           && upsert.sessionId === currentSelectedSession.id
-          && !isSessionProcessing(upsert.sessionId)
+          && (!isSessionProcessing(upsert.sessionId) || upsert.reason === 'external')
         ) {
           setExternalMessageUpdate((prev) => prev + 1);
         } else {
@@ -939,10 +1097,6 @@ export function useProjectsState({
         typeof upsert.providerSessionId === 'string' && upsert.providerSessionId !== upsert.sessionId
           ? upsert.providerSessionId
           : null;
-      if (!aliasedSelectedSessionId) {
-        return;
-      }
-
       const normalizedSelectedSession: ProjectSession = {
         ...upsert.session,
         id: upsert.sessionId,
@@ -951,17 +1105,24 @@ export function useProjectsState({
       };
 
       setSelectedSession((previousSession) => {
-        if (previousSession?.id !== aliasedSelectedSessionId) {
+        if (!previousSession || getSessionProvider(previousSession) !== upsert.provider
+          || (previousSession.id !== upsert.sessionId && previousSession.id !== aliasedSelectedSessionId)) {
           return previousSession;
         }
 
-        return {
+        // Titles change after initial generation and desktop renames, even
+        // when the selected session already uses its canonical app id.
+        const updatedSession = {
           ...previousSession,
           ...normalizedSelectedSession,
         };
+        if (!normalizedSelectedSession.summary?.trim() && previousSession.summary?.trim()) {
+          updatedSession.summary = previousSession.summary;
+        }
+        return serialize(updatedSession) === serialize(previousSession) ? previousSession : updatedSession;
       });
 
-      if (sessionId === aliasedSelectedSessionId) {
+      if (aliasedSelectedSessionId && sessionId === aliasedSelectedSessionId) {
         sessionLookupRef.current = aliasedSelectedSessionId;
         const providerQuery = sessionProvider ? `?provider=${encodeURIComponent(sessionProvider)}` : '';
         navigate(`/session/${upsert.sessionId}${providerQuery}`);
@@ -969,7 +1130,7 @@ export function useProjectsState({
     };
 
     return subscribe(handleEvent);
-  }, [isSessionProcessing, markSessionAttention, navigate, refreshProjectsSilently, sessionId, sessionProvider, subscribe]);
+  }, [isSessionProcessing, markSessionAttention, markSessionRead, navigate, refreshProjectsSilently, sessionId, sessionProvider, subscribe]);
 
   useEffect(() => {
     return () => {
@@ -981,8 +1142,21 @@ export function useProjectsState({
   }, []);
 
   useEffect(() => {
-    clearSessionAttention(selectedSession?.id ?? sessionId ?? null);
-  }, [clearSessionAttention, selectedSession?.id, sessionId]);
+    const viewedSessionId = selectedSession?.id ?? sessionId ?? null;
+    clearSessionAttention(viewedSessionId);
+    // Opening the session clears its unread state on the server; re-running on
+    // `lastActivity` also covers a run that settles while the session is open.
+    markSessionRead(viewedSessionId);
+  }, [clearSessionAttention, markSessionRead, selectedSession?.id, selectedSession?.lastActivity, sessionId]);
+
+  // A pending read marker timer may not survive unmount; clear them so a
+  // detached hook cannot fire a request after disposal.
+  useEffect(() => () => {
+    for (const timer of readMarkTimersRef.current.values()) {
+      clearTimeout(timer);
+    }
+    readMarkTimersRef.current.clear();
+  }, []);
 
   useEffect(() => {
     if (!sessionId) {
@@ -1126,25 +1300,19 @@ export function useProjectsState({
       }
 
       if (isMobile) {
-        // Sessions are tagged with the owning project's DB `projectId` when
-        // picked from the sidebar (see useSidebarController); compare against
-        // the current selection's `projectId` so we know whether to collapse
-        // the sidebar after navigation.
-        const sessionProjectId = session.__projectId;
-        const currentProjectId = selectedProject?.projectId;
-
-        if (sessionProjectId !== currentProjectId) {
-          setSidebarOpen(false);
-        }
+        setSidebarOpen(false);
       }
 
       navigate(`/session/${session.id}`);
     },
-    [activeTab, clearSessionAttention, isMobile, navigate, selectedProject?.projectId],
+    [activeTab, clearSessionAttention, isMobile, navigate],
   );
 
   const handleNewSession = useCallback(
     (project: Project) => {
+      // A new chat starts on the agent the sidebar tab is showing, even if a
+      // conversation from another agent was open a moment ago.
+      writeSelectedProvider(readSidebarProvider());
       setSelectedProject(project);
       setSelectedSession(null);
       setActiveTab('chat');

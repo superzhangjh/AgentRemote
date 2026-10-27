@@ -16,7 +16,7 @@ import { readUserPreference, writeUserPreference } from '@/shared/userSettings';
  * choice both reaches every reader at once and follows the user between devices.
  */
 
-const PROVIDERS: LLMProvider[] = ['claude', 'cursor', 'codex', 'opencode'];
+const PROVIDERS: LLMProvider[] = ['claude', 'cursor', 'codex', 'gemini', 'antigravity', 'opencode'];
 
 const DEFAULT_PROVIDER: LLMProvider = 'claude';
 
@@ -27,4 +27,22 @@ export function readSelectedProvider(): LLMProvider {
 
 export function writeSelectedProvider(provider: LLMProvider): void {
   writeUserPreference('selectedProvider', provider);
+}
+
+/**
+ * The agent whose sessions the sidebar tree currently lists.
+ *
+ * This is a view-only filter, deliberately separate from `selectedProvider`:
+ * the sidebar's agent tabs must be able to show another agent's sessions
+ * without switching the open chat or its model. It defaults to the active
+ * provider so the tree starts on the agent the user is chatting with.
+ */
+export function readSidebarProvider(): LLMProvider {
+  const stored = readUserPreference<string | null>('sidebarProvider', null);
+  return PROVIDERS.includes(stored as LLMProvider) ? (stored as LLMProvider) : readSelectedProvider();
+}
+
+/** Sets which agent's sessions the sidebar tree lists; never affects the active chat. */
+export function writeSidebarProvider(provider: LLMProvider): void {
+  writeUserPreference('sidebarProvider', provider);
 }

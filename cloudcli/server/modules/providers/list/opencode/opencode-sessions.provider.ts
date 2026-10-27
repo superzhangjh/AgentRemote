@@ -1,7 +1,11 @@
+import fs from 'node:fs';
+import path from 'node:path';
+
 import {
   createOpenCodeServerClients,
   type OpenCodeServer,
 } from '@/modules/providers/list/opencode/opencode-server.js';
+import { sessionsDb } from '@/modules/database/index.js';
 import { parseFilesInputTag, parseImagesInputTag } from '@/shared/image-attachments.js';
 import type { IProviderSessions } from '@/shared/interfaces.js';
 import { prepareTranscriptMessages } from '@/shared/message-unification.js';
@@ -11,7 +15,11 @@ import {
   createNormalizedMessage,
   generateMessageId,
   normalizeProviderTimestamp,
+  readJsonRecord,
   readObjectRecord,
+  listOpenCodeDataHomes,
+  readOpenCodeContextUsage,
+  readOpenCodeModelValue,
   readOptionalString,
   sliceTailPage,
   unwrapJsonStringLiteral,
@@ -160,10 +168,9 @@ const buildTokenUsage = (totals: OpenCodeTokenTotals | undefined): AnyRecord | u
 };
 
 /**
- * Sums the per-message token counters OpenCode stores on assistant messages
- * into the single budget the frontend renders. Session aggregates live on the
- * session record, but the message-level counters are what the history payload
- * already carries, so no extra request is needed.
+ * Keeps cumulative usage for task costs and separately retains the latest
+ * valid assistant context snapshot. Zero rows from an unfinished request must
+ * not erase the last completed request's context occupancy.
  */
 const aggregateTokenUsage = (rows: OpenCodeMessageRow[]): AnyRecord | undefined => {
   const totals: OpenCodeTokenTotals = {
@@ -173,6 +180,8 @@ const aggregateTokenUsage = (rows: OpenCodeMessageRow[]): AnyRecord | undefined 
     cacheReadTokens: 0,
     cacheWriteTokens: 0,
   };
+  let contextUsed: number | null = null;
+  let model: string | null = null;
 
   for (const row of rows) {
     if (readOptionalString(row.info?.role) !== 'assistant') {
@@ -183,6 +192,10 @@ const aggregateTokenUsage = (rows: OpenCodeMessageRow[]): AnyRecord | undefined 
     if (!tokens) {
       continue;
     }
+    const currentContext = readOpenCodeContextUsage(tokens);
+    if (currentContext === null) continue;
+    contextUsed = currentContext;
+    model = readOpenCodeModelValue(row.info?.model ?? (row.info?.providerID && row.info?.modelID ? { providerID: row.info.providerID, modelID: row.info.modelID } : undefined));
 
     totals.inputTokens += Number(tokens.input ?? 0);
     totals.outputTokens += Number(tokens.output ?? 0);
@@ -192,7 +205,8 @@ const aggregateTokenUsage = (rows: OpenCodeMessageRow[]): AnyRecord | undefined 
     totals.cacheWriteTokens += Number(cache?.write ?? 0);
   }
 
-  return buildTokenUsage(totals);
+  const usage = buildTokenUsage(totals);
+  return usage ? { ...usage, contextUsed, ...(model ? { model } : {}) } : undefined;
 };
 
 export class OpenCodeSessionsProvider implements IProviderSessions {
@@ -357,36 +371,59 @@ export class OpenCodeSessionsProvider implements IProviderSessions {
    * transcript, so servers that errored get one immediate retry and the sweep
    * then reports failure instead of returning nothing. Only a definitive "this
    * server does not know the session" from every server yields null.
+   *
+   * A finished conversation outlives the server that ran it, so when the
+   * reachable servers yield nothing the transcript is read straight from the
+   * OpenCode SQLite store instead of opening as an empty page.
    */
   private async readMessages(
     providerSessionId: string,
     directory?: string,
   ): Promise<OpenCodeMessageRow[] | null> {
-    const servers = createOpenCodeServerClients();
+    const stored = sessionsDb.getSessionByProviderSessionId(providerSessionId, 'opencode');
+    const servers = createOpenCodeServerClients().filter((server) => !server.config.credentialId || server.config.id === stored?.open_code_server_id);
     const failed: Array<{ server: OpenCodeServer; error: string }> = [];
+    let serverRows: OpenCodeMessageRow[] | null = null;
 
     for (const server of servers) {
       const result = await readServerMessages(server, providerSessionId, directory);
       if (result.status === 'ok') {
-        return result.rows;
+        serverRows = result.rows;
+        break;
       }
       if (result.status === 'failed') {
         failed.push({ server, error: result.error });
       }
     }
 
-    if (failed.length === 0) {
-      return null;
+    if (serverRows === null && failed.length > 0) {
+      // One retry covers the common transient case: the owning server is busy
+      // finishing a turn and briefly refuses the read.
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      for (const { server } of failed) {
+        const result = await readServerMessages(server, providerSessionId, directory);
+        if (result.status === 'ok') {
+          serverRows = result.rows;
+          break;
+        }
+      }
     }
 
-    // One retry covers the common transient case: the owning server is busy
-    // finishing a turn and briefly refuses the read.
-    await new Promise((resolve) => setTimeout(resolve, 250));
-    for (const { server } of failed) {
-      const result = await readServerMessages(server, providerSessionId, directory);
-      if (result.status === 'ok') {
-        return result.rows;
-      }
+    // The shared store keeps an old conversation after its server exits, so a
+    // stored transcript outranks an empty or unknown server answer.
+    const persisted = await this.readPersistedMessages(providerSessionId);
+    if (persisted && persisted.length > 0) {
+      return persisted;
+    }
+    if (serverRows !== null) {
+      return serverRows;
+    }
+    if (persisted) {
+      return persisted;
+    }
+
+    if (failed.length === 0) {
+      return null;
     }
 
     const detail = failed.map((entry) => `${entry.server.config.url}: ${entry.error}`).join('; ');
@@ -394,6 +431,26 @@ export class OpenCodeSessionsProvider implements IProviderSessions {
       code: 'OPENCODE_HISTORY_UNAVAILABLE',
       statusCode: 503,
     });
+  }
+
+  /**
+   * Reads a session's transcript directly from the OpenCode SQLite store.
+   *
+   * Modern OpenCode keeps `session_v2` + `session_message`; older installs keep
+   * `session` + `message` + `part`. Every known data directory is searched, so a
+   * conversation stored by a superseded server or a profile the desktop app no
+   * longer advertises is still readable. Returns null when no database contains
+   * the session, so the caller can tell "no stored transcript" apart from
+   * "stored, but genuinely empty".
+   */
+  private async readPersistedMessages(providerSessionId: string): Promise<OpenCodeMessageRow[] | null> {
+    for (const home of listOpenCodeDataHomes()) {
+      const rows = await readOpenCodeHistoryFromDatabase(path.join(home, 'opencode', 'opencode.db'), providerSessionId);
+      if (rows) {
+        return rows;
+      }
+    }
+    return null;
   }
 
   private normalizeHistoryMessages(rows: OpenCodeMessageRow[], sessionId: string): NormalizedMessage[] {
@@ -760,7 +817,7 @@ function v2MessageToRow(value: unknown): OpenCodeMessageRow {
       .map((contentValue, index) => v2ContentToPart(contentValue, id, index))
       .filter((part): part is Record<string, unknown> => part !== null);
     return {
-      info: { id, role: 'assistant', time, tokens: message.tokens, error: message.error },
+      info: { id, role: 'assistant', time, tokens: message.tokens, model: message.model, error: message.error },
       parts,
     };
   }
@@ -844,4 +901,163 @@ function v2ToolOutput(content: unknown): string {
     })
     .filter(Boolean)
     .join('\n');
+}
+
+/** One row of the modern `session_message` store, before mapping to a message. */
+type PersistedMessageRow = {
+  id: string;
+  type: string;
+  data: string;
+};
+
+/** One `{ info, parts }` pair's raw JSON columns from the legacy `message` store. */
+type PersistedLegacyMessageRow = {
+  id: string;
+  data: string;
+};
+
+/**
+ * Reads one session's transcript from an OpenCode SQLite database.
+ *
+ * The database is opened read-only and its schema is probed instead of assumed,
+ * because OpenCode 2.x moved sessions from `message`/`part` into
+ * `session_v2`/`session_message` and older installs only keep the former.
+ * Returns rows in the shared `{ info, parts }` shape, or null when neither
+ * schema contains the session (so the caller keeps the server's answer).
+ * A missing file, an unreadable store, or a locked database reads as null
+ * rather than failing the whole history request.
+ */
+async function readOpenCodeHistoryFromDatabase(
+  databasePath: string,
+  providerSessionId: string,
+): Promise<OpenCodeMessageRow[] | null> {
+  if (!fs.existsSync(databasePath)) {
+    return null;
+  }
+
+  let db: import('better-sqlite3').Database | null = null;
+  try {
+    const { default: Database } = await import('better-sqlite3');
+    db = new Database(databasePath, { readonly: true, fileMustExist: true });
+    const tables = new Set(
+      (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[])
+        .map((row) => row.name),
+    );
+
+    if (tables.has('session_message')) {
+      const stored = db
+        .prepare('SELECT id, type, data FROM session_message WHERE session_id = ? ORDER BY seq ASC, id ASC')
+        .all(providerSessionId) as PersistedMessageRow[];
+      const sessionExists = tables.has('session_v2') ? Boolean(
+        db.prepare('SELECT 1 FROM session_v2 WHERE id = ? LIMIT 1').get(providerSessionId),
+      ) : false;
+      if (!sessionExists && stored.length === 0) {
+        return null;
+      }
+      // The HTTP v2 route returns `{ id, type, ...data }`, so the database row
+      // maps through the exact same converter.
+      return stored.map((row) => v2MessageToRow({
+        ...(readJsonRecord(row.data) ?? {}),
+        id: row.id,
+        type: row.type,
+      }));
+    }
+
+    if (tables.has('message')) {
+      const stored = db
+        .prepare('SELECT id, data FROM message WHERE session_id = ? ORDER BY COALESCE(time_created, 0), id')
+        .all(providerSessionId) as PersistedLegacyMessageRow[];
+      const sessionExists = tables.has('session') ? Boolean(
+        db.prepare('SELECT 1 FROM session WHERE id = ? LIMIT 1').get(providerSessionId),
+      ) : false;
+      if (!sessionExists && stored.length === 0) {
+        return null;
+      }
+      const partStatement = db.prepare(
+        'SELECT data FROM part WHERE message_id = ? ORDER BY COALESCE(time_created, 0), id',
+      );
+      return stored.map((message) => ({
+        info: readJsonRecord(message.data),
+        parts: (partStatement.all(message.id) as { data: string }[])
+          .map((part) => readJsonRecord(part.data))
+          .filter((part): part is Record<string, unknown> => part !== null),
+      }));
+    }
+
+    return null;
+  } catch {
+    // A store OpenCode is mid-write on, or an unexpected schema, must not turn
+    // a working history request into an error page.
+    return null;
+  } finally {
+    db?.close();
+  }
+}
+
+/**
+ * Lists which OpenCode provider sessions still exist in a known store.
+ *
+ * Consumed by the transcript-availability check, which marks a sidebar session
+ * whose history can no longer be read. Every data directory is probed once and
+ * only the ids that are still missing are carried to the next directory, so the
+ * sidebar's page load stays bounded. A missing file, an unreadable store, or an
+ * unknown schema contributes nothing rather than raising a false "missing".
+ */
+export async function findStoredOpenCodeSessions(providerSessionIds: readonly string[]): Promise<Set<string>> {
+  const found = new Set<string>();
+  const wanted = [...new Set(providerSessionIds.filter(Boolean))];
+  if (wanted.length === 0) {
+    return found;
+  }
+
+  for (const home of listOpenCodeDataHomes()) {
+    const remaining = wanted.filter((sessionId) => !found.has(sessionId));
+    if (remaining.length === 0) {
+      break;
+    }
+    await collectStoredSessionIds(path.join(home, 'opencode', 'opencode.db'), remaining, found);
+  }
+
+  return found;
+}
+
+/**
+ * Adds every id present in one OpenCode database to `found`.
+ *
+ * Shared by {@link findStoredOpenCodeSessions}. A missing file, a locked store,
+ * or an unexpected schema contributes nothing, so a database this cannot read
+ * never fabricates a "missing" verdict on its own.
+ */
+async function collectStoredSessionIds(
+  databasePath: string,
+  providerSessionIds: readonly string[],
+  found: Set<string>,
+): Promise<void> {
+  if (!fs.existsSync(databasePath)) {
+    return;
+  }
+
+  let db: import('better-sqlite3').Database | null = null;
+  try {
+    const { default: Database } = await import('better-sqlite3');
+    db = new Database(databasePath, { readonly: true, fileMustExist: true });
+    const tables = new Set(
+      (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[])
+        .map((row) => row.name),
+    );
+    const placeholders = providerSessionIds.map(() => '?').join(', ');
+    // Both schemas key sessions by the provider-native id in their own table.
+    for (const table of ['session_v2', 'session']) {
+      if (!tables.has(table)) {
+        continue;
+      }
+      for (const row of db.prepare(`SELECT id FROM ${table} WHERE id IN (${placeholders})`).all(...providerSessionIds) as { id: string }[]) {
+        found.add(String(row.id));
+      }
+    }
+  } catch {
+    // A locked store or unknown schema cannot vouch for the sessions.
+  } finally {
+    db?.close();
+  }
 }

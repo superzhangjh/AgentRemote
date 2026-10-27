@@ -20,6 +20,8 @@ type AgentRouterDependencies = {
   models: typeof import('../providers/index.js').providerModelsService;
   queryClaude: ProviderRunFunction;
   queryCursor: ProviderRunFunction;
+  queryGemini: ProviderRunFunction;
+  queryAntigravity: ProviderRunFunction;
   queryCodex: ProviderRunFunction;
   queryOpenCode: ProviderRunFunction;
   GithubClient: typeof import('@octokit/rest').Octokit;
@@ -42,6 +44,8 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
   const providerModelsService = dependencies.models;
   const queryClaudeSDK = dependencies.queryClaude;
   const spawnCursor = dependencies.queryCursor;
+  const spawnGemini = dependencies.queryGemini;
+  const spawnAntigravity = dependencies.queryAntigravity;
   const queryCodex = dependencies.queryCodex;
   const spawnOpenCode = dependencies.queryOpenCode;
   const Octokit = dependencies.GithubClient;
@@ -662,7 +666,7 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
    *                          - Source for auto-generated branch names (if createBranch=true and no branchName)
    *                          - Fallback for PR title if no commits are made
    *
-   * @param {string} provider - (Optional) AI provider to use. Options: 'claude' | 'cursor' | 'codex' | 'opencode'
+   * @param {string} provider - (Optional) AI provider to use. Options: 'claude' | 'cursor' | 'codex' | 'gemini' | 'antigravity' | 'opencode'
    *                           Default: 'claude'
    *
    * @param {boolean} stream - (Optional) Enable Server-Sent Events (SSE) streaming for real-time updates.
@@ -785,7 +789,7 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
    * Input Validations (400 Bad Request):
    *   - Either githubUrl OR projectPath must be provided (not neither)
    *   - message must be non-empty string
-   *   - provider must be 'claude', 'cursor', 'codex', or 'opencode'
+   *   - provider must be 'claude', 'cursor', 'codex', 'gemini', 'antigravity', or 'opencode'
    *   - createBranch/createPR requires githubUrl OR projectPath (not neither)
    *   - branchName must pass Git naming rules (if provided)
    *
@@ -896,8 +900,8 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
       return res.status(400).json({ error: 'message is required' });
     }
 
-    if (!['claude', 'cursor', 'codex', 'opencode'].includes(provider)) {
-      return res.status(400).json({ error: 'provider must be "claude", "cursor", "codex", or "opencode"' });
+    if (!['claude', 'cursor', 'codex', 'gemini', 'antigravity', 'opencode'].includes(provider)) {
+      return res.status(400).json({ error: 'provider must be "claude", "cursor", "codex", "gemini", "antigravity", or "opencode"' });
     }
 
     // Validate GitHub branch/PR creation requirements
@@ -1003,6 +1007,26 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
           sessionId: sessionId || null,
           model: model || undefined,
           skipPermissions: true // Bypass permissions for Cursor
+        }, writer);
+      } else if (provider === 'antigravity') {
+        console.log('🛰️ Starting Antigravity session');
+
+        await spawnAntigravity(message.trim(), {
+          projectPath: finalProjectPath,
+          cwd: finalProjectPath,
+          sessionId: sessionId || null,
+          model: model || undefined,
+          permissionMode: 'default'
+        }, writer);
+      } else if (provider === 'gemini') {
+        console.log('✨ Starting Gemini CLI session');
+
+        await spawnGemini(message.trim(), {
+          projectPath: finalProjectPath,
+          cwd: finalProjectPath,
+          sessionId: sessionId || null,
+          model: model || undefined,
+          permissionMode: 'bypassPermissions' // Agent runs are non-interactive, like the other providers above
         }, writer);
       } else if (provider === 'codex') {
         console.log('🤖 Starting Codex SDK session');

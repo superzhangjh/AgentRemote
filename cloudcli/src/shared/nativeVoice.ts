@@ -1,5 +1,5 @@
 /**
- * Bridge to the Android shell's on-device speech recognizer.
+ * Bridge to the Android shell's bundled offline Mandarin recognizer.
  *
  * The shell injects an `AgentRemoteVoice` JavaScript channel into the WebView and
  * calls `window.AgentRemoteVoiceBridge.dispatch` with recognition events. This module
@@ -8,11 +8,13 @@
  * is absent and `hasNativeVoice` returns false.
  */
 
-/** A single event pushed from the shell's speech recognizer. */
+/** A single event pushed from the shell's offline recognizer. */
 export type NativeVoiceEvent =
   | { type: 'ready' }
   | { type: 'processing' }
   | { type: 'partial'; text: string }
+  | { type: 'level'; level: number }
+  | { type: 'recognizerError'; message: string }
   | { type: 'final'; text: string }
   | { type: 'empty' }
   | { type: 'error'; message?: string; code?: number };
@@ -31,7 +33,7 @@ function readChannel(): NativeVoiceChannel | null {
   return channel && typeof channel.postMessage === 'function' ? channel : null;
 }
 
-/** True when the page is hosted by the Android shell with the native voice bridge. */
+/** True when the page is hosted by the Android shell with the offline voice bridge. */
 export function hasNativeVoice(): boolean {
   return readChannel() !== null;
 }

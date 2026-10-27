@@ -141,3 +141,72 @@ test('the oldest entries are evicted over budget, but the newest survives alone'
     await rm(tempDirectory, { recursive: true, force: true });
   }
 });
+
+test('changing a dependency file invalidates the cached page', async () => {
+  const tempDirectory = await mkdtemp(path.join(os.tmpdir(), 'session-history-cache-dep-'));
+  try {
+    const transcriptPath = path.join(tempDirectory, 'child.jsonl');
+    const dependencyPath = path.join(tempDirectory, 'parent.jsonl');
+    await writeFile(transcriptPath, '{"child":1}\n', 'utf8');
+    await writeFile(dependencyPath, '{"parent":1}\n', 'utf8');
+
+    const cache = createSessionHistoryCache();
+    let loads = 0;
+    let resolutions = 0;
+    const loadFull = async () => {
+      loads += 1;
+      return historyResult(`load-${loads}`);
+    };
+    const getHistory = () => cache.getFullHistory({
+      sessionId: 's1',
+      transcriptPath,
+      loadFull,
+      resolveDependencyPaths: async () => {
+        resolutions += 1;
+        return [dependencyPath];
+      },
+    });
+
+    await getHistory();
+    await getHistory();
+    // A cache hit validates the dependency by stat, not by re-resolving it.
+    assert.equal(loads, 1);
+    assert.equal(resolutions, 1);
+
+    await appendFile(dependencyPath, '{"parent":2}\n', 'utf8');
+    const after = await getHistory();
+
+    assert.equal(loads, 2);
+    assert.equal(after?.messages[0]?.id, 'load-2');
+  } finally {
+    await rm(tempDirectory, { recursive: true, force: true });
+  }
+});
+
+test('a missing dependency bypasses the cache so a degraded read is not pinned', async () => {
+  const tempDirectory = await mkdtemp(path.join(os.tmpdir(), 'session-history-cache-missing-dep-'));
+  try {
+    const transcriptPath = path.join(tempDirectory, 'child.jsonl');
+    await writeFile(transcriptPath, '{"child":1}\n', 'utf8');
+
+    const cache = createSessionHistoryCache();
+    let loads = 0;
+    const loadFull = async () => {
+      loads += 1;
+      return historyResult(`load-${loads}`);
+    };
+    const getHistory = () => cache.getFullHistory({
+      sessionId: 's1',
+      transcriptPath,
+      loadFull,
+      resolveDependencyPaths: async () => [path.join(tempDirectory, 'gone.jsonl')],
+    });
+
+    await getHistory();
+    await getHistory();
+
+    assert.equal(loads, 2);
+  } finally {
+    await rm(tempDirectory, { recursive: true, force: true });
+  }
+});

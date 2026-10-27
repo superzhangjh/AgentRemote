@@ -5,13 +5,13 @@ import { ChevronDown, ChevronRight } from 'lucide-react';
 
 import type { ProviderModelOption } from '@/shared/types';
 import { DEFAULT_EFFORT_VALUE } from '@/shared/constants';
-import { useComposerMenuAnchor } from '@/modules/chat/hooks/useComposerMenuAnchor';
+import { usePopoverMenuAnchor } from '@/shared/hooks/usePopoverMenuAnchor';
 import {
-  ComposerMenuHeading,
-  ComposerMenuItem,
-  ComposerMenuSeparator,
-  ComposerMenuSurface,
-} from '@/modules/chat/composer/ComposerMenuPrimitives';
+  PopoverMenuHeading,
+  PopoverMenuItem,
+  PopoverMenuSeparator,
+  PopoverMenuSurface,
+} from '@/shared/ui';
 
 type EffortOption = NonNullable<ProviderModelOption['effort']>['values'][number];
 
@@ -61,7 +61,7 @@ function ComposerModelMenu({
   const [isOpen, setIsOpen] = useState(false);
   const [isModelSectionOpen, setIsModelSectionOpen] = useState(false);
   const close = useCallback(() => setIsOpen(false), []);
-  const { triggerRef, menuRef, anchor, updateAnchor } = useComposerMenuAnchor(isOpen, close);
+  const { triggerRef, menuRef, anchor, updateAnchor } = usePopoverMenuAnchor(isOpen, close);
 
   // The model list starts collapsed every time the menu opens, the way Codex
   // shows reasoning first and keeps the longer model list one click away.
@@ -117,31 +117,30 @@ function ComposerModelMenu({
       </button>
 
       {isOpen && anchor && createPortal(
-        <ComposerMenuSurface anchor={anchor} menuRef={menuRef} ariaLabel={ariaLabel}>
+        <PopoverMenuSurface anchor={anchor} menuRef={menuRef} ariaLabel={ariaLabel}>
           {onToggleFastMode && (
             <>
-              <ComposerMenuItem
+              <PopoverMenuItem
                 label={t('composer.fastMode', { defaultValue: 'Fast mode' })}
                 isSelected={Boolean(fastMode)}
-                onSelect={() => { onToggleFastMode(); setIsOpen(false); }}
+                onSelect={onToggleFastMode}
               />
-              <ComposerMenuSeparator />
+              <PopoverMenuSeparator />
             </>
           )}
           {hasEffortSection && (
             <>
-              <ComposerMenuHeading>
+              <PopoverMenuHeading>
                 {t('composer.reasoning', { defaultValue: 'Reasoning' })}
-              </ComposerMenuHeading>
+              </PopoverMenuHeading>
               {resolvedEffortOptions.map((option) => (
-                <ComposerMenuItem
+                <PopoverMenuItem
                   key={option.value}
                   label={option.value === DEFAULT_EFFORT_VALUE ? defaultEffortLabel : option.value}
                   description={option.description}
                   isSelected={option.value === effort}
                   onSelect={() => {
                     onSelectEffort(option.value);
-                    setIsOpen(false);
                   }}
                   className="capitalize"
                 />
@@ -151,8 +150,8 @@ function ComposerModelMenu({
 
           {hasModelSection && (
             <>
-              {hasEffortSection && <ComposerMenuSeparator />}
-              <ComposerMenuItem
+              {hasEffortSection && <PopoverMenuSeparator />}
+              <PopoverMenuItem
                 role="menuitem"
                 label={modelLabel}
                 isSelected={false}
@@ -167,22 +166,21 @@ function ComposerModelMenu({
 
               {isModelSectionOpen && (
                 <>
-                  <ComposerMenuHeading>
+                  <PopoverMenuHeading>
                     {t('composer.model', { defaultValue: 'Model' })}
-                  </ComposerMenuHeading>
+                  </PopoverMenuHeading>
                   {modelOptions.length === 0 && modelsLoading && (
                     <p className="px-2.5 py-1.5 text-sm text-muted-foreground">
                       {t('composer.loadingModels', { defaultValue: 'Loading models…' })}
                     </p>
                   )}
                   {modelOptions.map((option) => (
-                    <ComposerMenuItem
+                    <PopoverMenuItem
                       key={option.value}
                       label={option.label || formatModelLabel(option.value)}
                       isSelected={option.value === model}
                       onSelect={() => {
                         onSelectModel(option.value);
-                        setIsOpen(false);
                       }}
                     />
                   ))}
@@ -190,7 +188,7 @@ function ComposerModelMenu({
               )}
             </>
           )}
-        </ComposerMenuSurface>,
+        </PopoverMenuSurface>,
         document.body,
       )}
     </>

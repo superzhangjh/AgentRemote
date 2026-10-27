@@ -7,7 +7,8 @@ import type { ChatMessage,
   ProjectSession,
   LLMProvider,
   ProviderModelActions,
-  ProviderModelsDefinition } from '@/shared/types';
+  ProviderModelsDefinition,
+  RunFailure } from '@/shared/types';
 import { getIntrinsicMessageKey } from '@/modules/chat/utils/messageKeys';
 import { groupConsecutiveTools, isToolGroupItem } from '@/modules/chat/utils/toolGrouping';
 import { useLazyRowObserver } from '@/modules/chat/hooks/useLazyRowObserver';
@@ -61,8 +62,20 @@ type ChatMessagesPaneProps = {
   onEditMessage?: (message: ChatMessage) => void;
   /** Branches the conversation into a new session ending at a message. */
   onForkFromMessage?: (message: ChatMessage) => void;
+  /** Re-sends the last user turn after its run failed or was interrupted. */
+  onResendMessage?: (message: ChatMessage, reason: RunFailure) => void;
+  /**
+   * How the viewed session's most recent run ended when it did not succeed;
+   * marks the last user turn as resendable. Undefined while a run is healthy.
+   */
+  runFailure?: RunFailure;
   /** Fetches the whole transcript for an export, which otherwise only sees the loaded page. */
   onLoadFullTranscript?: () => Promise<ChatMessage[]>;
+  /**
+   * The async question whose floating card is shown above the composer; its
+   * inline transcript row steps aside so the question is not painted twice.
+   */
+  suppressedAsyncQuestionId?: string;
 };
 
 /**
@@ -96,7 +109,10 @@ function ChatMessagesPane({
   createDiff,
   onEditMessage,
   onForkFromMessage,
+  onResendMessage,
+  runFailure,
   onLoadFullTranscript,
+  suppressedAsyncQuestionId,
   onFileOpen,
   onShowSettings,
   onGrantToolPermission,
@@ -143,6 +159,19 @@ function ChatMessagesPane({
       messageKeyMap.get(message) ?? getIntrinsicMessageKey(message) ?? 'message-generated',
     [messageKeyMap],
   );
+
+  // The turn whose run failed is the newest user message: a refused send is the
+  // last thing typed, and an interrupted run always sits after the prompt that
+  // started it. Only that row carries the resend control.
+  const resendableUserMessage = useMemo(() => {
+    if (!runFailure) return null;
+    for (let index = chatMessages.length - 1; index >= 0; index -= 1) {
+      if (chatMessages[index].type === 'user') {
+        return chatMessages[index];
+      }
+    }
+    return null;
+  }, [chatMessages, runFailure]);
 
   return (
     <div
@@ -255,7 +284,10 @@ function ChatMessagesPane({
                     provider={provider}
                     onEditMessage={onEditMessage}
                     onForkFromMessage={onForkFromMessage}
+                    onResendMessage={onResendMessage}
+                    resendFailure={item === resendableUserMessage ? runFailure : undefined}
                     compactToolDetails={isMobile}
+                    suppressedAsyncQuestionId={suppressedAsyncQuestionId}
                   />
                 </LazyMessageRow>
               );

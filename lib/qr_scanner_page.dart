@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
 import 'cloudcli_address.dart';
@@ -40,25 +41,50 @@ class _QrScannerPageState extends State<QrScannerPage> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('扫描 CloudCLI 地址')),
-    body: Stack(
-      children: [
-        MobileScanner(controller: scanner, onDetect: _onDetect),
-        Align(
-          alignment: Alignment.bottomCenter,
-          child: Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(20),
-            color: Colors.black.withValues(alpha: .75),
-            child: Text(
-              error ?? '扫描电脑端二维码，也支持本地或 Tailscale 地址。',
-              textAlign: TextAlign.center,
-              style: const TextStyle(color: Colors.white),
+  Widget build(BuildContext context) => AnnotatedRegion<SystemUiOverlayStyle>(
+    value: const SystemUiOverlayStyle(
+      statusBarColor: Color(0xFF111827),
+      statusBarIconBrightness: Brightness.light,
+      statusBarBrightness: Brightness.dark,
+      systemNavigationBarColor: Color(0xFF111827),
+      systemNavigationBarIconBrightness: Brightness.light,
+      systemNavigationBarDividerColor: Colors.transparent,
+    ),
+    child: Scaffold(
+      backgroundColor: const Color(0xFF111827),
+      appBar: AppBar(
+        title: const Text('扫描 CloudCLI 地址'),
+        backgroundColor: const Color(0xFF111827),
+        foregroundColor: Colors.white,
+        surfaceTintColor: Colors.transparent,
+        systemOverlayStyle: SystemUiOverlayStyle.light,
+      ),
+      body: SafeArea(
+        top: false,
+        child: Stack(
+          children: [
+            MobileScanner(controller: scanner, onDetect: _onDetect),
+            Align(
+              alignment: Alignment.bottomCenter,
+              child: Container(
+                width: double.infinity,
+                margin: const EdgeInsets.all(16),
+                padding: const EdgeInsets.all(20),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF111827).withValues(alpha: .9),
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: Colors.white24),
+                ),
+                child: Text(
+                  error ?? '扫描电脑端二维码，也支持本地或 Tailscale 地址。',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: Colors.white, height: 1.5),
+                ),
+              ),
             ),
-          ),
+          ],
         ),
-      ],
+      ),
     ),
   );
 }

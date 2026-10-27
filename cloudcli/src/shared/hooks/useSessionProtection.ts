@@ -22,6 +22,7 @@ const sessionActivityMapsMatch = (
       || leftActivity.statusText !== rightActivity.statusText
       || leftActivity.canInterrupt !== rightActivity.canInterrupt
       || leftActivity.startedAt !== rightActivity.startedAt
+      || leftActivity.provider !== rightActivity.provider
     ) {
       return false;
     }
@@ -57,6 +58,9 @@ export function useSessionProtection() {
           activity?.statusText !== undefined ? activity.statusText : existing?.statusText ?? null,
         canInterrupt: activity?.canInterrupt ?? existing?.canInterrupt ?? true,
         startedAt: existing?.startedAt ?? Date.now(),
+        // A status frame does not carry the agent, so keep whatever the last
+        // running-sessions poll attributed instead of dropping it.
+        provider: existing?.provider,
       };
 
       if (
@@ -123,6 +127,7 @@ export function useSessionProtection() {
             snapshot.statusText !== undefined ? snapshot.statusText : existing?.statusText ?? null,
           canInterrupt: snapshot.canInterrupt ?? existing?.canInterrupt ?? true,
           startedAt: snapshotStartedAt ?? existing?.startedAt ?? now,
+          provider: snapshot.provider ?? existing?.provider,
         });
       }
 

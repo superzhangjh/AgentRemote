@@ -85,6 +85,14 @@
   "usageLimit": {
     "resetAt": "Claude usage limit reached. Your limit will reset at **{{time}} {{timezone}}** - {{date}}"
   },
+  "quotaWarning": {
+    "title": "{{provider}} quota is exhausted",
+    "accountDetail": "This account has no usage quota left, so new messages cannot run.",
+    "accountReset": "This account has no usage quota left. It resets around {{time}}.",
+    "messageDetail": "The provider reported that its usage limit was reached.",
+    "messageReset": "The provider reported that its usage limit was reached. It resets around {{time}}.",
+    "dismiss": "Dismiss"
+  },
   "codex": {
     "permissionMode": "Permission Mode",
     "modes": {
@@ -106,6 +114,10 @@
   "voice": {
     "input": "Voice input",
     "stopRecording": "Stop recording",
+    "listening": "Listening",
+    "soundLevel": "Sound level",
+    "speakNow": "Start speaking…",
+    "recognizing": "Recognizing…",
     "transcribing": "Transcribing…",
     "speak": "Read aloud",
     "stopSpeaking": "Stop",
@@ -129,6 +141,7 @@
     "attachFiles": "Attach files",
     "attachImages": "Attach images",
     "send": "Send",
+    "sending": "Sending…",
     "stop": "Stop",
     "hintText": {
       "ctrlEnter": "Ctrl+Enter to send • Shift+Enter for new line • Tab to change modes • / for slash commands",
@@ -177,6 +190,8 @@
       "cursor": "Ready to use Cursor with {{model}}. Start typing your message below.",
       "codex": "Ready to use Codex with {{model}}. Start typing your message below.",
       "opencode": "Ready to use OpenCode with {{model}}. Start typing your message below.",
+      "gemini": "Ready to use Gemini with {{model}}. Start typing your message below.",
+      "antigravity": "Ready to use Antigravity with {{model}}. Start typing your message below.",
       "default": "Select a provider above to begin"
     },
     "pressToSearch": "Press <kbd>{{shortcut}}</kbd> to search sessions, files, and commits",
@@ -274,7 +289,10 @@
   },
   "message": {
     "editAndResend": "Edit and resend",
-    "forkFromHere": "Fork from here"
+    "forkFromHere": "Fork from here",
+    "resend": "Resend",
+    "resendError": "Sending failed — click to resend",
+    "resendInterrupted": "Interrupted — click to resend"
   },
   "export": {
     "trigger": "Export conversation",

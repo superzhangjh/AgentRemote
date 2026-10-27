@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 
 import { api } from '@/shared/api';
+import { useImageZoom } from '@/shared/hooks/useImageZoom';
 import type { CodeEditorFile,PreviewKind } from '@/shared/types';
 import { getPreviewMimeType } from '@/modules/code-editor/utils/previewableFile';
 
@@ -53,6 +54,13 @@ export default function CodeEditorMediaPreview({
   // file (the editor reuses this component instance across files).
   const [loadedKey, setLoadedKey] = useState<string | null>(null);
   const sourceKey = `${projectId ?? ''}:${file.path}:${kind}`;
+  const { containerRef, imageRef, transform, handlers, isZoomed, resetZoom } = useImageZoom();
+
+  // The editor reuses this component across files, so a newly shown image must
+  // start from the unzoomed view.
+  useEffect(() => {
+    resetZoom();
+  }, [sourceKey, resetZoom]);
 
   useEffect(() => {
     if (!projectId) {
@@ -154,11 +162,20 @@ export default function CodeEditorMediaPreview({
     switch (kind) {
       case 'image':
         return (
-          <img
-            src={currentUrl}
-            alt={file.name}
-            className="max-h-full max-w-full object-contain"
-          />
+          <div
+            ref={containerRef}
+            {...handlers}
+            className="flex h-full w-full touch-none items-center justify-center overflow-hidden"
+          >
+            <img
+              ref={imageRef}
+              src={currentUrl}
+              alt={file.name}
+              draggable={false}
+              style={{ transform: `translate3d(${transform.x}px, ${transform.y}px, 0) scale(${transform.scale})` }}
+              className={`max-h-full max-w-full select-none object-contain ${isZoomed ? 'cursor-grab' : 'cursor-zoom-in'}`}
+            />
+          </div>
         );
       case 'pdf':
         // Not sandboxed on purpose: the browser's built-in PDF viewer refuses to

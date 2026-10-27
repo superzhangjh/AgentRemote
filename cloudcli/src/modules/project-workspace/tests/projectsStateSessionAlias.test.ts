@@ -23,6 +23,7 @@ vi.mock('@/shared/api', () => ({
     projectTaskmaster: () => Promise.resolve({ ok: false }),
     sessionDetails: () => Promise.resolve({ ok: false }),
     projectSessions: () => Promise.resolve({ ok: false }),
+    markSessionRead: () => Promise.resolve({ ok: true }),
   },
 }));
 
@@ -191,4 +192,37 @@ test('an upsert for a session that is already canonical does not renavigate', as
 
   assert.equal(result.current.selectedSession?.id, APP_SESSION_ID);
   assert.deepEqual(navigate.mock.calls, []);
+});
+
+test.each([APP_SESSION_ID, PROVIDER_SESSION_ID])('OpenCode title upserts for %s update the sidebar and selection without a refetch', async (selectedId) => {
+  respondWith([buildProject([
+    { id: selectedId, summary: 'Initial prompt title' } as ProjectSession,
+  ])]);
+  const navigate = vi.fn();
+  const { result } = await renderProjectsState(navigate, selectedId);
+  await waitFor(() => {
+    assert.equal(result.current.projects[0]?.sessions?.[0]?.summary, 'Initial prompt title');
+  });
+  act(() => {
+    result.current.handleSessionSelect({ id: selectedId } as ProjectSession);
+  });
+  const fetchesBeforeUpsert = projectsResponse.mock.calls.length;
+
+  for (const title of ['OpenCode generated title', '电脑端修改后的名字']) {
+    await act(async () => {
+      const event = buildUpsert(PROVIDER_SESSION_ID);
+      emit({ ...event, sessionId: selectedId, session: { ...event.session, id: selectedId, summary: title } });
+    });
+    assert.equal(result.current.projects[0]?.sessions?.[0]?.summary, title);
+    assert.equal(result.current.selectedSession?.summary, title);
+    assert.equal(projectsResponse.mock.calls.length, fetchesBeforeUpsert);
+  }
+
+  const selectionBeforeEmptyTitle = result.current.selectedSession;
+  await act(async () => {
+    const event = buildUpsert(PROVIDER_SESSION_ID);
+    emit({ ...event, sessionId: selectedId, session: { ...event.session, id: selectedId, summary: '' } });
+  });
+  assert.equal(result.current.projects[0]?.sessions?.[0]?.summary, '电脑端修改后的名字');
+  assert.equal(result.current.selectedSession, selectionBeforeEmptyTitle);
 });

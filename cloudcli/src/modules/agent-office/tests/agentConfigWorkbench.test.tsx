@@ -1,0 +1,205 @@
+import { useState } from 'react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { beforeEach, expect, test, vi } from 'vitest';
+
+import { GlobalModelConfigDialog } from '@/modules/agent-office/modals/GlobalModelConfigDialog';
+import { RoleAgentChain } from '@/modules/agent-office/modals/RoleAgentChain';
+import type { AgentChainDraft } from '@/modules/agent-office/modals/RoleAgentChain';
+import { api } from '@/shared/api';
+
+const ok = (data: unknown) => Promise.resolve(new Response(JSON.stringify({ success: true, data }), { headers: { 'Content-Type': 'application/json' } }));
+const entry = (provider: AgentChainDraft['provider'], model: string, overrides: Partial<AgentChainDraft> = {}): AgentChainDraft => ({ provider, model, serverId: '', credentialId: null, effort: null, fastMode: false, ...overrides });
+const catalog = { models: { DEFAULT: 'model-a', OPTIONS: [{ value: 'model-a', label: '模型 A' }, { value: 'model-b', label: '模型 B' }] } };
+
+function Workbench({ initial, changed, ready = () => {} }: { initial: AgentChainDraft[]; changed: (chain: AgentChainDraft[]) => void; ready?: (value: boolean) => void }) {
+  // Exercise real selection and draft transitions instead of replacing the chain with a mock.
+  const [chain, setChain] = useState(initial);
+  return <RoleAgentChain chain={chain} followModel={null} credentials={[]} disabled={false} onReady={ready} onChange={(next) => { setChain(next); changed(next); }} />;
+}
+
+async function chooseModel(name: string) {
+  const summary = within(screen.getByRole('region', { name: / 设置$/ })).getByLabelText('模型');
+  await waitFor(() => expect(summary.getAttribute('aria-disabled')).toBe('false'));
+  fireEvent.click(summary);
+  fireEvent.click(within(summary.closest('details')!).getByRole('button', { name }));
+}
+
+beforeEach(() => {
+  vi.restoreAllMocks();
+  vi.spyOn(api.providers, 'credentialProfiles').mockImplementation(() => ok([]));
+  vi.spyOn(api.providers, 'models').mockImplementation(() => ok(catalog));
+  vi.spyOn(api.providers, 'openCodeServers').mockImplementation(() => ok([
+    { id: 'configured-cli', label: '后台 CLI', source: 'configured', isDefault: false },
+    { id: 'service:old', label: '旧桌面', source: 'desktop', isDefault: false },
+    { id: 'service:current', label: '当前桌面', source: 'desktop', isDefault: true },
+  ]));
+});
+
+test('the directory edits one Agent at a time and retains a backup model when promoted', async () => {
+  const changed = vi.fn();
+  render(<Workbench initial={[entry('codex', 'model-a', { effort: 'high', fastMode: true }), entry('claude', 'model-a')]} changed={changed} />);
+  await waitFor(() => expect(within(screen.getByRole('region', { name: 'Codex 设置' })).getByLabelText('模型').getAttribute('aria-disabled')).toBe('false'));
+  fireEvent.click(screen.getByRole('button', { name: '配置 Claude' }));
+  expect(screen.getAllByRole('region', { name: / 设置$/ })).toHaveLength(1);
+  await chooseModel('模型 B');
+  expect(changed.mock.lastCall?.[0]).toEqual([entry('codex', 'model-a', { effort: 'high', fastMode: true }), entry('claude', 'model-b')]);
+  fireEvent.click(screen.getByRole('button', { name: '设为主用' }));
+  expect(changed.mock.lastCall?.[0]).toEqual([entry('claude', 'model-b'), entry('codex', 'model-a', { effort: 'high', fastMode: true })]);
+  expect(screen.getByLabelText('执行策略').textContent).toContain('主用 AgentClaude');
+});
+
+test('backup ordering and removal preserve every other Agent setting', async () => {
+  const changed = vi.fn();
+  const codex = entry('codex', 'model-a', { fastMode: true });
+  const claude = entry('claude', 'model-b');
+  const gemini = entry('gemini', 'model-a');
+  render(<Workbench initial={[codex, claude, gemini]} changed={changed} />);
+  fireEvent.click(screen.getByRole('button', { name: '配置 Gemini' }));
+  fireEvent.click(screen.getByRole('button', { name: '备用提前' }));
+  expect(changed.mock.lastCall?.[0]).toEqual([codex, gemini, claude]);
+  fireEvent.click(screen.getByRole('button', { name: '移除 Gemini' }));
+  expect(changed.mock.lastCall?.[0]).toEqual([codex, claude]);
+  expect(screen.getByRole('button', { name: '加入备用' })).toBeTruthy();
+});
+
+test('switching Agents preserves their forms and in-flight catalogs without resetting primary readiness', async () => {
+  const ready = vi.fn();
+  let resolveClaude!: (response: Response) => void;
+  const pendingClaude = new Promise<Response>((resolve) => { resolveClaude = resolve; });
+  vi.mocked(api.providers.models).mockImplementation((provider) => provider === 'claude' ? pendingClaude : ok(catalog));
+  render(<Workbench initial={[entry('codex', 'model-a'), entry('claude', 'model-b')]} changed={vi.fn()} ready={ready} />);
+  await waitFor(() => expect(ready.mock.lastCall?.[0]).toBe(true));
+  const codexModel = within(screen.getByRole('region', { name: 'Codex 设置' })).getByLabelText('模型');
+  ready.mockClear();
+  fireEvent.click(screen.getByRole('button', { name: '配置 Claude' }));
+  expect(screen.getByRole('status').textContent).toContain('正在读取可用模型');
+  fireEvent.click(screen.getByRole('button', { name: '配置 Codex' }));
+  expect(within(screen.getByRole('region', { name: 'Codex 设置' })).getByLabelText('模型')).toBe(codexModel);
+  expect(codexModel.getAttribute('aria-disabled')).toBe('false');
+  expect(ready).not.toHaveBeenCalled();
+  await act(async () => { resolveClaude(await ok(catalog)); });
+  fireEvent.click(screen.getByRole('button', { name: '配置 Claude' }));
+  await chooseModel('模型 A');
+  fireEvent.click(screen.getByRole('button', { name: '配置 Codex' }));
+  fireEvent.click(screen.getByRole('button', { name: '配置 Claude' }));
+  expect(within(screen.getByRole('region', { name: 'Claude 设置' })).getByLabelText('模型').textContent).toContain('模型 A');
+  expect(api.providers.models).toHaveBeenCalledTimes(2);
+  expect(api.providers.models).toHaveBeenNthCalledWith(1, 'codex', undefined);
+  expect(api.providers.models).toHaveBeenNthCalledWith(2, 'claude', undefined);
+  expect(ready).not.toHaveBeenCalled();
+});
+
+test('the vertical directory follows execution priority before unused Agents', () => {
+  render(<Workbench initial={[entry('gemini', 'model-a'), entry('codex', 'model-b'), entry('claude', 'model-a')]} changed={vi.fn()} />);
+  const directory = screen.getByRole('navigation', { name: 'Agent 目录' });
+  const names = () => within(directory).getAllByRole('button').map((button) => button.getAttribute('aria-label'));
+  expect(names().slice(0, 4)).toEqual(['配置 Gemini', '配置 Codex', '配置 Claude', '配置 OpenCode']);
+  expect(within(screen.getByRole('button', { name: '配置 Gemini' })).getByLabelText('优先级 1').textContent).toBe('01');
+  fireEvent.click(screen.getByRole('button', { name: '配置 Claude' }));
+  fireEvent.click(screen.getByRole('button', { name: '设为主用' }));
+  expect(names().slice(0, 3)).toEqual(['配置 Claude', '配置 Gemini', '配置 Codex']);
+  expect(within(screen.getByRole('button', { name: '配置 Claude' })).getByLabelText('优先级 1').textContent).toBe('01');
+});
+
+test('OpenCode offers one desktop connection and uses the current desktop ID when added', async () => {
+  const changed = vi.fn();
+  render(<Workbench initial={[entry('codex', 'model-a')]} changed={changed} />);
+  await chooseModel('模型 A');
+  const directory = screen.getByRole('navigation', { name: 'Agent 目录' });
+  expect(within(directory).getAllByRole('button', { name: /^配置 OpenCode/ })).toHaveLength(1);
+  expect(directory.textContent).not.toMatch(/后台 CLI|旧桌面|默认实例/);
+  fireEvent.click(screen.getByRole('button', { name: '配置 OpenCode' }));
+  fireEvent.click(screen.getByRole('button', { name: '加入备用' }));
+  expect(changed.mock.lastCall?.[0]).toEqual([entry('codex', 'model-a'), entry('opencode', '', { serverId: 'service:current' })]);
+  await waitFor(() => expect(api.providers.models).toHaveBeenCalledWith('opencode', 'service:current'));
+});
+
+test('a configured CLI is never substituted for a missing OpenCode desktop', async () => {
+  vi.mocked(api.providers.openCodeServers).mockImplementation(() => ok([{ id: 'configured-cli', label: '后台 CLI', source: 'configured', isDefault: true }]));
+  const changed = vi.fn();
+  render(<Workbench initial={[entry('codex', 'model-a')]} changed={changed} />);
+  await chooseModel('模型 A');
+  changed.mockClear();
+  fireEvent.click(screen.getByRole('button', { name: '配置 OpenCode' }));
+  expect(screen.getByText('请先在电脑上打开 OpenCode 桌面应用，再刷新连接。')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: '加入备用' })).toBeNull();
+  expect(changed).not.toHaveBeenCalled();
+});
+
+test('saved OpenCode connections remain visible and editable without being reoffered as new instances', async () => {
+  const changed = vi.fn();
+  const legacy = entry('opencode', 'model-a', { serverId: 'configured-cli', effort: 'high' });
+  render(<Workbench initial={[entry('codex', 'model-a'), legacy]} changed={changed} />);
+  await chooseModel('模型 A');
+  const saved = screen.getByRole('button', { name: '配置 OpenCode · 后台 CLI（已保存）' });
+  fireEvent.click(saved);
+  await chooseModel('模型 B');
+  expect(changed.mock.lastCall?.[0]).toEqual([entry('codex', 'model-a'), { ...legacy, model: 'model-b', effort: null }]);
+  expect(screen.getByText('已保存的连接与模型将继续保留')).toBeTruthy();
+});
+
+test('default and explicit desktop entries are both retained when already saved', async () => {
+  const changed = vi.fn();
+  render(<Workbench initial={[entry('opencode', 'model-a'), entry('opencode', 'model-b', { serverId: 'service:current' })]} changed={changed} />);
+  await chooseModel('模型 B');
+  expect(screen.getByRole('button', { name: '配置 OpenCode · 跟随默认（已保存）' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: '配置 OpenCode' })).toBeTruthy();
+  expect(changed.mock.lastCall?.[0]).toHaveLength(2);
+});
+
+test('global save preserves all Agent fields and sends the selected primary in compatibility fields', async () => {
+  const saved = vi.fn();
+  const closed = vi.fn();
+  vi.spyOn(api.tasks, 'defaultAgent').mockImplementation(() => ok({ agents: [
+    { provider: 'codex', model: 'model-a', effort: 'high', fastMode: true },
+    { provider: 'claude', model: 'model-b', credentialId: null, openCodeServerId: null },
+  ] }));
+  const update = vi.spyOn(api.tasks, 'updateDefaultAgent').mockImplementation(() => ok({}));
+  render(<GlobalModelConfigDialog open onClose={closed} onSaved={saved} />);
+  await screen.findByRole('button', { name: '配置 Claude' });
+  fireEvent.click(screen.getByRole('button', { name: '配置 Claude' }));
+  fireEvent.click(screen.getByRole('button', { name: '设为主用' }));
+  const save = screen.getByRole('button', { name: '保存全局配置' });
+  await waitFor(() => expect((save as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(save);
+  await waitFor(() => expect(saved).toHaveBeenCalledOnce());
+  expect(closed).toHaveBeenCalledOnce();
+  expect(update).toHaveBeenCalledWith({
+    agents: [
+      { provider: 'claude', model: 'model-b', openCodeServerId: null, credentialId: null, effort: null, fastMode: false },
+      { provider: 'codex', model: 'model-a', openCodeServerId: null, credentialId: null, effort: 'high', fastMode: true },
+    ],
+    provider: 'claude', model: 'model-b', credentialId: null, openCodeServerId: null, effort: null, fastMode: false,
+  });
+});
+
+test('global save stays locked when a loading or invalid Agent is promoted until its model is valid', async () => {
+  let resolveClaude!: (response: Response) => void;
+  const pendingClaude = new Promise<Response>((resolve) => { resolveClaude = resolve; });
+  vi.mocked(api.providers.models).mockImplementation((provider) => provider === 'claude' ? pendingClaude : ok(catalog));
+  vi.spyOn(api.tasks, 'defaultAgent').mockImplementation(() => ok({ agents: [
+    { provider: 'codex', model: 'model-a' },
+    { provider: 'claude', model: 'missing-model' },
+  ] }));
+  const update = vi.spyOn(api.tasks, 'updateDefaultAgent').mockImplementation(() => ok({}));
+  render(<GlobalModelConfigDialog open onClose={vi.fn()} />);
+  const save = await screen.findByRole('button', { name: '保存全局配置' });
+  await waitFor(() => expect((save as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(screen.getByRole('button', { name: '配置 Claude' }));
+  expect((save as HTMLButtonElement).disabled).toBe(false);
+  fireEvent.click(screen.getByRole('button', { name: '设为主用' }));
+  expect((save as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(save);
+  expect(update).not.toHaveBeenCalled();
+  await act(async () => { resolveClaude(await ok(catalog)); });
+  expect((save as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.getByRole('alert').textContent).toContain('当前模型不可用');
+  fireEvent.click(screen.getByRole('button', { name: '配置 Codex' }));
+  expect((save as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(screen.getByRole('button', { name: '配置 Claude' }));
+  await chooseModel('模型 B');
+  await waitFor(() => expect((save as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(save);
+  await waitFor(() => expect(update).toHaveBeenCalledOnce());
+  expect(api.providers.models).toHaveBeenCalledTimes(2);
+});

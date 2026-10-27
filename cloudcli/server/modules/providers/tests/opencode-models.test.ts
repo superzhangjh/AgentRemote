@@ -12,6 +12,7 @@ import {
   OPENCODE_PREDEFINED_MODELS,
 } from '@/modules/providers/list/opencode/opencode-models.provider.js';
 import { listOpenCodeServers } from '@/modules/providers/list/opencode/opencode-server.js';
+import { opencodeRuntime } from '@/modules/providers/list/opencode/opencode-runtime.provider.js';
 
 /**
  * Runs one case with the SDK pointed at a closed port, so the catalog the
@@ -37,6 +38,47 @@ const withOpenCodeHome = async (
     await rm(homeDir, { recursive: true, force: true });
   }
 };
+
+test('OpenCode desktop runtime reports a failed idle event instead of waiting forever', async () => {
+  await withOpenCodeHome(async () => {
+    const descriptor = path.join(os.homedir(), '.local', 'state', 'opencode', 'service.json');
+    fs.mkdirSync(path.dirname(descriptor), { recursive: true });
+    fs.writeFileSync(descriptor, JSON.stringify({ url: 'http://127.0.0.1:4102', password: '' }));
+    delete process.env.OPENCODE_SERVER_URL;
+    const config = resolveOpenCodeServerConfigs().find((item) => item.url.endsWith(':4102'))!;
+    const previousFetch = globalThis.fetch;
+    let admitted = false;
+    globalThis.fetch = (async (input: Parameters<typeof fetch>[0], options?: RequestInit) => {
+      const url = String(input);
+      let payload: unknown;
+      if (url.endsWith('/api/model')) payload = { data: [{ id: 'live', providerID: 'test', variants: [] }] };
+      else if (url.endsWith('/api/session')) payload = { data: { id: 'ses_test' } };
+      else if (url.endsWith('/prompt')) {
+        assert.equal(JSON.parse(String(options?.body)).text, 'Hello');
+        admitted = true;
+        payload = { data: {} };
+      } else if (url.includes('/message?')) {
+        payload = { data: admitted ? [{ id: 'msg_idle', type: 'idle', outcome: 'failed' }] : [] };
+      } else throw new Error(`Unexpected request: ${url}`);
+      return new Response(JSON.stringify(payload), { headers: { 'content-type': 'application/json' } });
+    }) as typeof fetch;
+    const messages: Array<Record<string, unknown>> = [];
+    try {
+      await assert.rejects(opencodeRuntime.run('Hello', { openCodeServerId: config.id }, {
+        userId: null,
+        send(message: Record<string, unknown>) { messages.push(message); },
+      } as never, {
+        resolveProviderSessionId: () => null,
+        resolveResumeModel: async () => undefined,
+        getProviderModels: async () => ({ OPTIONS: [], DEFAULT: '' }),
+      } as never), /OpenCode execution failed/);
+      assert.ok(messages.some((message) => message.kind === 'error'));
+      assert.ok(messages.some((message) => message.kind === 'complete' && message.exitCode === 1));
+    } finally {
+      globalThis.fetch = previousFetch;
+    }
+  });
+});
 
 test('OpenCode uses the curated catalog when no server is reachable', async () => {
   await withOpenCodeHome(async (adapter) => {
@@ -78,8 +120,14 @@ test('OpenCode uses the curated catalog when no server is reachable', async () =
   const opencodeGoOptions = OPENCODE_PREDEFINED_MODELS.OPTIONS.filter(
     (option) => option.value.startsWith('opencode-go/'),
   );
-  assert.equal(opencodeGoOptions.length, 27);
+  assert.equal(opencodeGoOptions.length, 28);
   assert.ok(opencodeGoOptions.every((option) => option.description === 'OpenCode Go'));
+  // Models released after the curated list was written still have to resolve
+  // when a desktop service cannot answer in time, otherwise a stored selection
+  // is rejected as unavailable on the next resume.
+  assert.ok(
+    opencodeGoOptions.some((option) => option.value === 'opencode-go/deepseek-v4.1-flash'),
+  );
   const glmFlash = opencodeGoOptions.find(
     (option) => option.value === 'opencode-go/glm-5.3-flash',
   );
@@ -150,6 +198,42 @@ test('OpenCode reads models and reasoning variants from a running server', async
   });
 });
 
+test('OpenCode reports the server catalog separately from the curated fallback', async () => {
+  await withOpenCodeHome(async (adapter) => {
+    const originalFetch = globalThis.fetch;
+    process.env.OPENCODE_SERVER_URL = 'http://127.0.0.1:4096';
+    globalThis.fetch = (async (input: Parameters<typeof fetch>[0]) => {
+      const url = input instanceof Request ? input.url : String(input);
+      assert.ok(url.endsWith('/config/providers'));
+      return new Response(JSON.stringify({
+        providers: [{
+          id: 'opencode-go',
+          name: 'OpenCode Go',
+          models: { 'newly-released': { id: 'newly-released' } },
+        }],
+      }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }) as typeof fetch;
+    try {
+      // The runtime validates a stored model against this set, so it must come
+      // from the live server rather than the smaller curated fallback.
+      assert.deepEqual([...(await adapter.getServerModelValues()) ?? []], ['opencode-go/newly-released']);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+
+    globalThis.fetch = (async () => {
+      throw new Error('offline');
+    }) as typeof fetch;
+    try {
+      // Unreadable catalog is not proof the model is gone: the caller skips the
+      // hard failure and lets the prompt request report the real error.
+      assert.equal(await adapter.getServerModelValues(), null);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+});
+
 test('OpenCode model catalog follows the selected desktop instance', async () => {
   await withOpenCodeHome(async (adapter) => {
     const previousFetch = globalThis.fetch;
@@ -172,7 +256,8 @@ test('OpenCode model catalog follows the selected desktop instance', async () =>
         });
       }
       const model = url.includes(':4102') ? 'account-b-model' : 'account-a-model';
-      return new Response(JSON.stringify({ providers: [{ id: 'test', models: { [model]: { name: model } } }] }), {
+      assert.ok(url.endsWith('/api/model'));
+      return new Response(JSON.stringify({ data: [{ providerID: 'test', id: model, name: model, variants: [{ id: 'high' }] }] }), {
         status: 200, headers: { 'content-type': 'application/json' },
       });
     }) as typeof fetch;
@@ -181,6 +266,7 @@ test('OpenCode model catalog follows the selected desktop instance', async () =>
       assert.ok(selected?.id);
       const models = await adapter.getSupportedModels(selected.id);
       assert.deepEqual(models.OPTIONS.map((option) => option.value), ['test/account-b-model']);
+      assert.deepEqual(models.OPTIONS[0].effort?.values, [{ value: 'high' }]);
       const processTable = [
         '/Applications/OpenCode.app/Contents/MacOS/OpenCode',
         `/Applications/OpenCode 2.app/Contents/MacOS/OpenCode XDG_STATE_HOME=${path.join(profileRoot, 'account-a', 'state')}`,
@@ -189,9 +275,58 @@ test('OpenCode model catalog follows the selected desktop instance', async () =>
       const choices = await listOpenCodeServers(processTable);
       assert.ok(choices[0]?.id.startsWith('service:'));
       assert.ok(choices[1]?.id.startsWith('service:'));
-      assert.equal(choices.find((choice) => choice.id === 'agentremote')?.url, 'http://127.0.0.1:4100');
+      assert.deepEqual(choices.slice(0, 2).map(({ source, isDefault }) => ({ source, isDefault })), [
+        { source: 'desktop', isDefault: true },
+        { source: 'desktop', isDefault: false },
+      ]);
+      assert.deepEqual(choices.find((choice) => choice.id === 'agentremote'), {
+        id: 'agentremote', label: 'OpenCode · AgentRemote CLI', url: 'http://127.0.0.1:4100',
+        source: 'configured', isDefault: false,
+      });
       const afterClosingSecondApp = await listOpenCodeServers(processTable.split('\n').slice(0, 2).join('\n'));
       assert.equal(afterClosingSecondApp.filter((choice) => choice.id.startsWith('service:')).length, 1);
+    } finally {
+      globalThis.fetch = previousFetch;
+      if (previousDescriptor === undefined) delete process.env.AGENT_REMOTE_OPENCODE_STATE_FILE;
+      else process.env.AGENT_REMOTE_OPENCODE_STATE_FILE = previousDescriptor;
+    }
+  });
+});
+
+test('OpenCode choices deduplicate a desktop URL and keep configured services available after the app closes', async () => {
+  await withOpenCodeHome(async () => {
+    const previousFetch = globalThis.fetch;
+    const previousDescriptor = process.env.AGENT_REMOTE_OPENCODE_STATE_FILE;
+    const descriptor = path.join(os.homedir(), '.local', 'state', 'opencode', 'service.json');
+    fs.mkdirSync(path.dirname(descriptor), { recursive: true });
+    fs.writeFileSync(descriptor, JSON.stringify({ url: 'http://127.0.0.1:4101/' }));
+    const managedDescriptor = path.join(os.homedir(), 'agentremote.json');
+    fs.writeFileSync(managedDescriptor, JSON.stringify({ url: 'http://127.0.0.1:4101' }));
+    process.env.AGENT_REMOTE_OPENCODE_STATE_FILE = managedDescriptor;
+    delete process.env.OPENCODE_SERVER_URL;
+    let probes = 0;
+    globalThis.fetch = (async (input: Parameters<typeof fetch>[0]) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (url !== 'http://127.0.0.1:4101/api/session/active') throw new Error('offline');
+      probes += 1;
+      return new Response(JSON.stringify({ data: {} }), {
+        status: 200, headers: { 'content-type': 'application/json' },
+      });
+    }) as typeof fetch;
+    try {
+      const choices = await listOpenCodeServers('/Applications/OpenCode.app/Contents/MacOS/OpenCode');
+      assert.equal(choices.length, 1);
+      assert.deepEqual(choices.map(({ source, isDefault }) => ({ source, isDefault })), [
+        { source: 'desktop', isDefault: true },
+      ]);
+      assert.match(choices[0].id, /^service:/);
+      assert.equal(probes, 1);
+      // Listing choices does not discard discovery aliases used by existing chats.
+      assert.equal(resolveOpenCodeServerConfigs().some((config) => config.id === 'agentremote'), true);
+      assert.deepEqual(await listOpenCodeServers('unrelated-process'), [{
+        id: 'agentremote', label: 'OpenCode · AgentRemote CLI', url: 'http://127.0.0.1:4101',
+        source: 'configured', isDefault: true,
+      }]);
     } finally {
       globalThis.fetch = previousFetch;
       if (previousDescriptor === undefined) delete process.env.AGENT_REMOTE_OPENCODE_STATE_FILE;
@@ -234,3 +369,4 @@ test('OpenCode session model keeps its provider prefix', async () => {
     }
   });
 });
+

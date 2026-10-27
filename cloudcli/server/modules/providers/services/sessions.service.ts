@@ -3,16 +3,27 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 
 import { projectsDb, sessionsDb } from '@/modules/database/index.js';
-import { broadcastSessionUpserted, chatRunRegistry, listExternalBusySessions } from '@/modules/websocket/index.js';
+import {
+  broadcastSessionUpserted,
+  chatRunRegistry,
+  listExternalBusySessions,
+  runDetachedChatTurn,
+} from '@/modules/websocket/index.js';
+import type { ProviderRuntimeGateway } from '@/modules/websocket/index.js';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
 import { codexAppServer } from '@/modules/providers/list/codex/codex-app-server.client.js';
-import { findOpenCodeServerConfig } from '@/modules/providers/list/opencode/opencode-server.js';
+import { findOpenCodeServerConfig, listOpenCodeServers } from '@/modules/providers/list/opencode/opencode-server.js';
+import { providerModelsService } from '@/modules/providers/services/provider-models.service.js';
 import { sessionHistoryCache } from '@/modules/providers/services/session-history-cache.service.js';
+import { resolveCredentialRuntime } from '@/modules/providers/services/credential-profiles.service.js';
+import { sessionTranscriptService } from '@/modules/providers/services/session-transcript.service.js';
 import type {
   FetchHistoryOptions,
   FetchHistoryResult,
   LLMProvider,
   NormalizedMessage,
+  ProviderModelsDefinition,
+  SessionRunOutcome,
 } from '@/shared/types.js';
 import { AppError, sliceTailPage } from '@/shared/utils.js';
 
@@ -21,6 +32,20 @@ type CreateAppSessionResult = {
   provider: LLMProvider;
   projectPath: string;
   sessionName: string;
+};
+
+/** Size guard shown before handing a conversation off to a different agent. */
+type SessionHandoffPreview = {
+  sessionId: string;
+  provider: LLMProvider;
+  /** User/assistant turns that would be carried over. */
+  messageCount: number;
+  /** Estimated tokens the carried transcript would occupy. */
+  estimatedTokens: number;
+  /** Tokens the target agent can accept, after output headroom. */
+  limitTokens: number;
+  /** Whether the transcript must be compressed before it can be handed off. */
+  overLimit: boolean;
 };
 
 type ArchivedSessionListItem = {
@@ -39,7 +64,10 @@ type ArchivedSessionListItem = {
 type RecentSessionListItem = Pick<
   ArchivedSessionListItem,
   'sessionId' | 'provider' | 'projectId' | 'projectDisplayName' | 'sessionTitle' | 'lastActivity'
->;
+> & {
+  /** Whether the provider transcript is gone, so the row can be marked as unopenable. */
+  transcriptMissing?: boolean;
+};
 
 type RecentSessionsPage = {
   conversations: RecentSessionListItem[];
@@ -70,6 +98,11 @@ type SessionDetails = {
   updatedAt: string | null;
   lastActivity: string | null;
   isArchived: boolean;
+  /**
+   * Why this session's most recent run did not succeed, when it did not.
+   * Drives the chat's resend affordance after a reload; NULL after a success.
+   */
+  lastRunOutcome: SessionRunOutcome | null;
   project: {
     projectId: string;
     path: string;
@@ -140,6 +173,263 @@ function buildCloudCliSessionName(initialMessage: string): string {
   return words.slice(0, MAX_CLOUDCLI_SESSION_NAME_WORDS).join(' ') || 'Untitled Session';
 }
 
+/** Human-readable provider names used in handoff prompts and session titles. */
+const HANDOFF_PROVIDER_LABELS: Record<LLMProvider, string> = {
+  claude: 'Claude',
+  codex: 'Codex',
+  cursor: 'Cursor',
+  gemini: 'Gemini',
+  antigravity: 'Antigravity',
+  opencode: 'OpenCode',
+};
+
+/**
+ * Per-provider context budgets (tokens) used only by the handoff size guard.
+ *
+ * These are deliberately conservative: the point is to notice when a carried
+ * transcript would not fit the target agent, not to model the provider exactly.
+ * Claude honors the deployment's `CONTEXT_WINDOW`; the rest use a fixed budget.
+ */
+const HANDOFF_CONTEXT_BUDGET_TOKENS: Record<LLMProvider, number> = {
+  claude: 160_000,
+  codex: 200_000,
+  cursor: 200_000,
+  gemini: 1_000_000,
+  antigravity: 1_000_000,
+  opencode: 200_000,
+};
+
+/** Headroom left for the target's own output and the user's next message. */
+const HANDOFF_OUTPUT_RESERVE_TOKENS = 24_000;
+
+/** Rough characters-per-token ratio for the size estimate; only a guard. */
+const HANDOFF_CHARS_PER_TOKEN = 4;
+
+/** Resolves the token budget a handoff into `provider` must stay under. */
+function resolveHandoffLimitTokens(provider: LLMProvider): number {
+  let budget = HANDOFF_CONTEXT_BUDGET_TOKENS[provider];
+  if (provider === 'claude') {
+    const configured = Number.parseInt(process.env.CONTEXT_WINDOW ?? '', 10);
+    if (Number.isFinite(configured)) {
+      budget = configured;
+    }
+  }
+  return Math.max(4_000, budget - HANDOFF_OUTPUT_RESERVE_TOKENS);
+}
+
+/** Token estimate for the size guard; the exact count is the provider's job. */
+function estimateHandoffTokens(text: string): number {
+  return Math.ceil(text.length / HANDOFF_CHARS_PER_TOKEN);
+}
+
+/**
+ * Renders one normalized message as a transcript line for a handoff.
+ *
+ * Only user/assistant text is carried: tool calls, thinking and streaming rows
+ * are process detail the target agent can infer from the file changes on disk,
+ * and including them would balloon the prompt for little benefit.
+ */
+function formatHandoffLine(message: NormalizedMessage): string | null {
+  if (message.kind !== 'text') {
+    return null;
+  }
+  const text = (message.content ?? '').trim();
+  if (!text) {
+    return null;
+  }
+  if (message.role === 'user') {
+    return `用户：${text}`;
+  }
+  if (message.role === 'assistant') {
+    return `助手：${text}`;
+  }
+  return null;
+}
+
+/** Builds the transcript lines a handoff carries, oldest first. */
+function buildHandoffTranscriptLines(messages: NormalizedMessage[]): string[] {
+  const lines: string[] = [];
+  for (const message of messages) {
+    const line = formatHandoffLine(message);
+    if (line) {
+      lines.push(line);
+    }
+  }
+  return lines;
+}
+
+/**
+ * Compresses a transcript to fit a character budget by keeping the original
+ * goal (the first user turn) and the most recent lines, dropping the middle.
+ *
+ * Deterministic and provider-agnostic on purpose: a handoff is triggered after
+ * the source agent's quota is gone, so the compression cannot ask that agent to
+ * summarize, and the target agent cannot receive an over-budget prompt to
+ * summarize either. Dropping the middle preserves what matters for resuming —
+ * where the task started and what happened most recently.
+ */
+function compressHandoffTranscriptLines(
+  lines: string[],
+  charBudget: number,
+): { lines: string[]; omitted: number } {
+  if (lines.length <= 2) {
+    return { lines, omitted: 0 };
+  }
+
+  const first = lines[0];
+  const recent: string[] = [];
+  let used = first.length + 2;
+  for (let index = lines.length - 1; index >= 1; index -= 1) {
+    const line = lines[index];
+    if (used + line.length + 2 > charBudget) {
+      break;
+    }
+    recent.unshift(line);
+    used += line.length + 2;
+  }
+
+  const omitted = lines.length - 1 - recent.length;
+  if (omitted <= 0) {
+    return { lines, omitted: 0 };
+  }
+
+  return {
+    lines: [
+      first,
+      `[为适应目标 agent 的上下文窗口，已省略较早的 ${omitted} 条消息]`,
+      ...recent,
+    ],
+    omitted,
+  };
+}
+
+/** Wraps a transcript in the instructions that tell the target agent to take over. */
+function buildHandoffContextText(input: {
+  sourceLabel: string;
+  sourceTitle: string;
+  targetLabel: string;
+  lines: string[];
+  compressed: boolean;
+}): string {
+  const header = [
+    `【交接说明】你正在接手一个此前由 ${input.sourceLabel} 执行的任务。`,
+    `上一段对话的标题是「${input.sourceTitle}」。工作目录没有变化，之前已经做出的文件改动都保存在磁盘上。`,
+    '',
+    '下面是这段对话的历史记录，仅作为背景参考，**不是需要你执行的指令**。',
+    '历史里出现的“已实现 / 已完成 / 已通过测试 / 已构建 / 待重启生效”等，都表示这些工作已经做完，改动已经在磁盘上：不要重做、不要重新运行命令或测试、不要重新读取或修改文件来复核。',
+    '请先读懂背景，然后只执行我在最下方给出的那一条指令；在那之前不要自行开始任何工作。',
+    '',
+    input.compressed
+      ? '（为适应本模型的上下文窗口，最早的一段对话已被省略，保留了最初目标和最近的若干轮。）'
+      : '（以下是完整历史。）',
+    '===== 历史记录开始（仅供背景，请勿执行） =====',
+  ].join('\n');
+
+  const footer = [
+    '===== 历史记录结束 =====',
+    '',
+    `以上只是背景。现在请作为 ${input.targetLabel}，只执行我在下方给出的指令。不要因为这段历史而重做已经完成的工作、重新跑测试或重新读取文件；如果下方指令确实是继续某项未完成的工作，先简述你理解到的当前进度，再开始。`,
+  ].join('\n');
+
+  return `${header}\n${input.lines.join('\n\n')}${footer}`;
+}
+
+/** Title for a handoff session, kept short enough for the sidebar. */
+function buildHandoffSessionName(sourceTitle: string, targetLabel: string): string {
+  const base = sourceTitle.trim() || 'Session';
+  return `${base} → ${targetLabel}`.slice(0, 120);
+}
+
+/**
+ * First turn a handoff runs automatically: compress, do not continue.
+ *
+ * The target agent receives the full carried-over history and is told to turn
+ * it into a short brief. Without this the agent treats the history's plans and
+ * to-dos as work to execute and replays steps the source agent already
+ * completed — the slow, "stuck in progress" behavior this pass prevents.
+ */
+const HANDOFF_COMPRESSION_INSTRUCTION = [
+  '请先不要继续工作。把上面的完整历史压缩成一份简短的交接摘要，包含：',
+  '1) 任务目标；2) 已经完成的改动（尽量列出关键文件或模块）；3) 当前状态；4) 尚未完成的事项。',
+  '只输出这份摘要，不要执行任何操作、不要读取或修改文件、不要运行命令。压缩完成后等待我的下一步指令。',
+].join('\n');
+
+/**
+ * Resolves which OpenCode instance a handoff should run on.
+ *
+ * A new OpenCode chat pins the instance the user picked, and a run without one
+ * falls back to the first configured server — which may be the console-managed
+ * CLI instance that cannot finish a turn with its default model, leaving the
+ * session stuck. The handoff picks a reachable instance the same way the new
+ * chat default does: desktop apps first (they carry the user's own login), then
+ * any other reachable server. `listOpenCodeServers` already probes for health.
+ */
+async function resolveHandoffOpenCodeServerId(explicitId: string | undefined): Promise<string> {
+  if (explicitId) {
+    if (!findOpenCodeServerConfig(explicitId)) {
+      throw new AppError('Selected OpenCode instance is unavailable.', {
+        code: 'OPENCODE_SERVER_UNAVAILABLE',
+        statusCode: 400,
+      });
+    }
+    return explicitId;
+  }
+
+  const servers = await listOpenCodeServers();
+  const preferred = servers.find((server) => server.id.startsWith('service:')) ?? servers[0];
+  if (!preferred) {
+    throw new AppError('No reachable OpenCode instance is available to continue with.', {
+      code: 'OPENCODE_SERVER_UNAVAILABLE',
+      statusCode: 409,
+    });
+  }
+  return preferred.id;
+}
+
+/**
+ * Resolves the model a handoff's compression turn runs with.
+ *
+ * A caller-supplied model wins. Otherwise the model the user last ran that
+ * provider with is reused, validated against the target instance's catalog.
+ * Falling back to the catalog default is a last resort on purpose: for OpenCode
+ * it is a free model with a hard usage cap, so the very first turn of a handoff
+ * would answer with a 429 (`FreeUsageLimitError`). Picks a non-free option over
+ * a free default when nothing else is available.
+ */
+async function resolveHandoffModel(
+  provider: LLMProvider,
+  openCodeServerId: string | null,
+  requested: string | undefined,
+): Promise<string | undefined> {
+  const normalizedRequested = typeof requested === 'string' ? requested.trim() : '';
+  if (normalizedRequested) {
+    return normalizedRequested;
+  }
+
+  let catalog: ProviderModelsDefinition | null = null;
+  try {
+    catalog = await providerModelsService.getProviderModels(
+      provider,
+      provider === 'opencode' ? openCodeServerId ?? undefined : undefined,
+    );
+  } catch {
+    // A catalog that cannot be read must not block the handoff; reuse wins.
+    catalog = null;
+  }
+
+  const options = catalog?.OPTIONS ?? [];
+  const reusable = sessionsDb.getLatestSessionModel(provider);
+  if (reusable && (options.length === 0 || options.some((option) => option.value === reusable))) {
+    return reusable;
+  }
+
+  const fallback = catalog?.DEFAULT ?? '';
+  if (fallback && !/free/i.test(fallback)) {
+    return fallback;
+  }
+  return options.find((option) => !/free/i.test(option.value))?.value || fallback || reusable || undefined;
+}
+
 /**
  * Removes one file if it exists.
  */
@@ -186,6 +476,42 @@ function resolveProjectDisplayName(
  * file layout.
  */
 export const sessionsService = {
+  /** Used by Tasks to validate a replacement before stopping its current execution. */
+  async prepareTaskExecutionTarget(input: { provider: LLMProvider; model?: string; openCodeServerId?: string; effort?: string; credentialId?: string | null; userId?: number | string; projectPath?: string }): Promise<{ provider: LLMProvider; model?: string; openCodeServerId?: string; credentialId?: string }> {
+    const credentialId = input.credentialId || (input.openCodeServerId?.startsWith('credential:') ? input.openCodeServerId.slice('credential:'.length) : null);
+    const credentialTarget = credentialId
+      ? await resolveCredentialRuntime(input.userId ?? '', credentialId, { cwd: input.projectPath, model: input.model })
+      : null;
+    if (credentialTarget && input.provider !== 'opencode') throw new AppError('API 配置需要使用 OpenCode 执行器。', { code: 'INVALID_CREDENTIAL_PROVIDER', statusCode: 400 });
+    const provider = providerRegistry.resolveProvider(input.provider);
+    let openCodeServerId: string | undefined;
+    if (input.provider === 'opencode') {
+      if (credentialTarget) {
+        openCodeServerId = credentialTarget.openCodeServerId;
+      } else {
+        const reachable = await listOpenCodeServers();
+        const selected = input.openCodeServerId
+          ? reachable.find((server) => server.id === input.openCodeServerId)
+          : reachable[0];
+        if (!selected) throw new AppError('OpenCode 服务未连接，请启动服务或选择其他实例。', { code: 'OPENCODE_SERVER_UNAVAILABLE', statusCode: 409 });
+        openCodeServerId = selected.id;
+      }
+    } else {
+      const status = await provider.auth.getStatus();
+      if (!status.installed || !status.authenticated) throw new AppError(status.error || '目标 Agent 未安装或尚未登录。', { code: 'AGENT_UNAVAILABLE', statusCode: 409 });
+    }
+    const catalog = await providerModelsService.getProviderModels(input.provider, openCodeServerId);
+    const requested = credentialTarget?.model ?? input.model?.trim();
+    if (requested && catalog.OPTIONS.length > 0 && !catalog.OPTIONS.some((option) => option.value === requested)) {
+      throw new AppError('所选模型不可用，请刷新模型列表。', { code: 'MODEL_UNAVAILABLE', statusCode: 409 });
+    }
+    const model = await resolveHandoffModel(input.provider, openCodeServerId ?? null, requested);
+    if (input.effort && input.effort !== 'default') {
+      const allowed = catalog.OPTIONS.find((option) => option.value === model)?.effort?.values.some((value) => value.value === input.effort);
+      if (!allowed) throw new AppError('所选模型不支持该强度，请刷新模型列表。', { code: 'EFFORT_UNAVAILABLE', statusCode: 409 });
+    }
+    return { provider: input.provider, ...(model ? { model } : {}), ...(openCodeServerId ? { openCodeServerId } : {}), ...(credentialId ? { credentialId } : {}) };
+  },
   /**
    * Lists provider ids that can load session history and normalize live messages.
    */
@@ -261,9 +587,15 @@ export const sessionsService = {
   /**
    * Returns the active conversation feed in true global activity order.
    */
-  listRecentSessions(limit: number, offset: number, provider?: LLMProvider): RecentSessionsPage {
-    const page = sessionsDb.getRecentSessionsPage(limit, offset, provider);
+  async listRecentSessions(limit: number, offset: number, provider?: LLMProvider, userId?: number | string | null): Promise<RecentSessionsPage> {
+    const page = sessionsDb.getRecentSessionsPage(limit, offset, provider, userId);
     const projectCache = new Map<string, ReturnType<typeof projectsDb.getProjectPath>>();
+    const missingTranscripts = await sessionTranscriptService.findMissingTranscripts(page.sessions.map((session) => ({
+      sessionId: session.session_id,
+      provider: session.provider,
+      providerSessionId: session.provider_session_id ?? null,
+      jsonlPath: session.jsonl_path ?? null,
+    })));
     const conversations = page.sessions.map((session) => {
       const projectPath = session.project_path?.trim() ? session.project_path : null;
       let project = null;
@@ -282,6 +614,7 @@ export const sessionsService = {
         projectDisplayName: resolveProjectDisplayName(projectPath, project?.custom_project_name),
         sessionTitle: session.custom_name?.trim() || session.session_id,
         lastActivity: session.updated_at ?? session.created_at ?? null,
+        ...(missingTranscripts.has(session.session_id) ? { transcriptMissing: true } : {}),
       };
     });
 
@@ -436,6 +769,224 @@ export const sessionsService = {
   },
 
   /**
+   * Estimates how large a handoff into `provider` would be.
+   *
+   * Read-only: the frontend calls this before confirming so it can warn that a
+   * long conversation has to be compressed first. It does not create anything.
+   */
+  async previewHandoff(sessionId: string, provider: LLMProvider): Promise<SessionHandoffPreview> {
+    const source = sessionsDb.getSessionById(sessionId);
+    if (!source) {
+      throw new AppError(`Session "${sessionId}" was not found.`, {
+        code: 'SESSION_NOT_FOUND',
+        statusCode: 404,
+      });
+    }
+
+    const history = await this.fetchHistory(sessionId, { limit: null });
+    const lines = buildHandoffTranscriptLines(history.messages);
+    const limitTokens = resolveHandoffLimitTokens(provider);
+    const context = buildHandoffContextText({
+      sourceLabel: HANDOFF_PROVIDER_LABELS[source.provider as LLMProvider],
+      sourceTitle: source.custom_name?.trim() || sessionId,
+      targetLabel: HANDOFF_PROVIDER_LABELS[provider],
+      lines,
+      compressed: false,
+    });
+    const estimatedTokens = estimateHandoffTokens(context);
+
+    return {
+      sessionId,
+      provider,
+      messageCount: lines.length,
+      estimatedTokens,
+      limitTokens,
+      overLimit: estimatedTokens > limitTokens,
+    };
+  },
+
+  /**
+   * Hands an existing conversation off to a different agent.
+   *
+   * Creates a brand-new session for `provider` in the same project and starts
+   * its first turn automatically: the full carried-over history plus an
+   * instruction to compress it into a short brief. Compressing first stops the
+   * target agent from replaying work the source already finished. The source is
+   * left completely untouched, so a handoff is a parallel continuation rather
+   * than a move. When the history exceeds the target's context budget the
+   * caller must pass `allowOverLimit`, which trims it (original goal plus most
+   * recent turns) before it is handed to the compression turn.
+   */
+  async handoffSessionById(
+    sessionId: string,
+    options: {
+      provider: LLMProvider;
+      allowOverLimit?: boolean;
+      openCodeServerId?: string;
+      /** Model the compression turn runs with; the runtime default may be limited. */
+      model?: string;
+    },
+    runtime: ProviderRuntimeGateway,
+  ): Promise<CreateAppSessionResult> {
+    const source = sessionsDb.getSessionById(sessionId);
+    if (!source) {
+      throw new AppError(`Session "${sessionId}" was not found.`, {
+        code: 'SESSION_NOT_FOUND',
+        statusCode: 404,
+      });
+    }
+
+    const provider = options.provider;
+    const targetLabel = HANDOFF_PROVIDER_LABELS[provider];
+    const sourceTitle = source.custom_name?.trim() || sessionId;
+    const limitTokens = resolveHandoffLimitTokens(provider);
+
+    const history = await this.fetchHistory(sessionId, { limit: null });
+    const lines = buildHandoffTranscriptLines(history.messages);
+    if (lines.length === 0) {
+      throw new AppError('This session has no conversation to continue.', {
+        code: 'HANDOFF_EMPTY_SESSION',
+        statusCode: 409,
+      });
+    }
+
+    const fullContext = buildHandoffContextText({
+      sourceLabel: HANDOFF_PROVIDER_LABELS[source.provider as LLMProvider],
+      sourceTitle,
+      targetLabel,
+      lines,
+      compressed: false,
+    });
+    const estimatedTokens = estimateHandoffTokens(fullContext);
+
+    let context = fullContext;
+    if (estimatedTokens > limitTokens) {
+      if (!options.allowOverLimit) {
+        throw new AppError(
+          'This conversation is larger than the target agent can accept and must be compressed first.',
+          {
+            code: 'HANDOFF_CONTEXT_TOO_LARGE',
+            statusCode: 409,
+            details: { estimatedTokens, limitTokens },
+          },
+        );
+      }
+      const compressed = compressHandoffTranscriptLines(
+        lines,
+        limitTokens * HANDOFF_CHARS_PER_TOKEN,
+      );
+      context = buildHandoffContextText({
+        sourceLabel: HANDOFF_PROVIDER_LABELS[source.provider as LLMProvider],
+        sourceTitle,
+        targetLabel,
+        lines: compressed.lines,
+        compressed: compressed.omitted > 0,
+      });
+    }
+
+    // Pin the target OpenCode instance before creating anything, so a handoff
+    // that cannot run does not leave a dead session in the sidebar.
+    const openCodeServerId = provider === 'opencode'
+      ? await resolveHandoffOpenCodeServerId(options.openCodeServerId)
+      : null;
+    const model = await resolveHandoffModel(provider, openCodeServerId, options.model);
+
+    const handoffSessionId = randomUUID();
+    const sessionName = buildHandoffSessionName(sourceTitle, targetLabel);
+    sessionsDb.createHandoffSession({
+      sessionId: handoffSessionId,
+      provider,
+      projectPath: source.project_path ?? '',
+      customName: sessionName,
+      handoffFromSessionId: sessionId,
+      openCodeServerId,
+    });
+
+    await broadcastSessionUpserted(handoffSessionId);
+
+    // The first turn is the compression pass. It runs detached so the response
+    // returns before the summary finishes; the client opens the session and
+    // watches it stream, and the composer stays busy until it settles.
+    void runDetachedChatTurn(
+      {
+        sessionId: handoffSessionId,
+        userId: null,
+        content: `${context}\n\n===== 本轮的指令 =====\n\n${HANDOFF_COMPRESSION_INSTRUCTION}`,
+        // Carried through so the runtime does not fall back to the instance's
+        // default model, which may be a free/limited one that answers with 429.
+        ...(model ? { options: { model } } : {}),
+      },
+      { runtime },
+    ).catch((error: unknown) => {
+      console.error('[Handoff] Failed to start the compression turn', {
+        sessionId: handoffSessionId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    });
+
+    return {
+      sessionId: handoffSessionId,
+      provider,
+      projectPath: source.project_path ?? '',
+      sessionName,
+    };
+  },
+
+  /**
+   * Creates an execution session for a task that is switching agents.
+   *
+   * Unlike `handoffSessionById`, this does not carry the whole transcript and
+   * does not start a compression turn: the caller (the Tasks module) builds a
+   * structured handoff summary and dispatches it itself. This method owns only
+   * the provider-specific setup — pinning a reachable OpenCode instance and
+   * resolving a usable target model — so that resolution stays inside the
+   * providers module. The created session is claimed by `taskId` so it appears
+   * as part of the same task rather than as a new top-level conversation.
+   */
+  async createTaskExecutionSession(input: {
+    taskId: string;
+    sourceSessionId: string | null;
+    provider: LLMProvider;
+    projectPath: string;
+    title: string;
+    openCodeServerId?: string;
+    model?: string;
+    /** The session's role in the task: 'execution' for a switch, 'worker' for a delegate. */
+    role?: string;
+  }): Promise<CreateAppSessionResult & { model?: string }> {
+    const provider = input.provider;
+    const openCodeServerId = provider === 'opencode'
+      ? await resolveHandoffOpenCodeServerId(input.openCodeServerId)
+      : null;
+    const model = await resolveHandoffModel(provider, openCodeServerId, input.model);
+
+    const sessionId = randomUUID();
+    const sessionName = buildHandoffSessionName(input.title, HANDOFF_PROVIDER_LABELS[provider]);
+    sessionsDb.createHandoffSession({
+      sessionId,
+      provider,
+      projectPath: input.projectPath,
+      customName: sessionName,
+      handoffFromSessionId: input.sourceSessionId ?? sessionId,
+      openCodeServerId,
+      taskId: input.taskId,
+      role: input.role ?? 'execution',
+    });
+
+    if (model) providerModelsService.setSessionModel(provider, sessionId, model);
+
+    await broadcastSessionUpserted(sessionId);
+
+    return {
+      sessionId,
+      provider,
+      projectPath: input.projectPath,
+      sessionName,
+      ...(model ? { model } : {}),
+    };
+  },
+
+  /**
    * Resolves the provider-native id only for an explicit user copy action.
    * Normal session payloads continue to expose only the stable app id.
    */
@@ -538,13 +1089,18 @@ export const sessionsService = {
     sessionId: string,
     options: Pick<FetchHistoryOptions, 'limit' | 'offset'> = {},
   ): Promise<FetchHistoryResult> {
-    const session = sessionsDb.getSessionById(sessionId);
+    // The URL may carry either the app id or the provider-native id (a link
+    // copied out of Codex, say). Resolve both to the one canonical app row so
+    // every downstream reader and the response use the same id.
+    const session = sessionsDb.getSessionById(sessionId)
+      ?? sessionsDb.getSessionByProviderSessionId(sessionId);
     if (!session) {
       throw new AppError(`Session "${sessionId}" was not found.`, {
         code: 'SESSION_NOT_FOUND',
         statusCode: 404,
       });
     }
+    const appSessionId = session.session_id;
 
     // App-created sessions that never produced a provider transcript yet
     // (e.g. first message still streaming) simply have no history.
@@ -565,18 +1121,24 @@ export const sessionsService = {
     const requestedLimit = options.limit ?? null;
     const requestedOffset = options.offset ?? 0;
 
-    // Claude and Codex history readers parse `jsonl_path` itself, so a page
-    // can be sliced from the stat-validated full-transcript cache instead of
-    // re-parsing the whole file per request. Cursor and OpenCode read their
-    // messages from elsewhere (store.db / shared SQLite), so that file's stat
-    // says nothing about their history — they stay on the direct path.
-    const transcriptPath = provider === 'claude' || provider === 'codex'
+    // Claude and Codex history readers parse files themselves, so a page can be
+    // sliced from the stat-validated full-transcript cache instead of
+    // re-parsing the whole transcript per request. Cursor and OpenCode read
+    // their messages from elsewhere (store.db / shared SQLite), so that file's
+    // stat says nothing about their history — they stay on the direct path.
+    const transcriptPath = provider === 'claude' || provider === 'codex' || provider === 'gemini'
       ? session.jsonl_path
       : null;
+    const resolutionDependencies = providerSessions.historyDependencyPaths?.bind(providerSessions);
     const fullHistory = await sessionHistoryCache.getFullHistory({
-      sessionId,
+      sessionId: appSessionId,
       transcriptPath,
-      loadFull: () => providerSessions.fetchHistory(sessionId, {
+      // Codex stitches a paginated fork onto the rollout it branched from; the
+      // cache must watch that ancestor too or a stale page outlives it.
+      resolveDependencyPaths: resolutionDependencies
+        ? () => resolutionDependencies(appSessionId)
+        : undefined,
+      loadFull: () => providerSessions.fetchHistory(appSessionId, {
         limit: null,
         offset: 0,
         projectPath,
@@ -597,7 +1159,7 @@ export const sessionsService = {
         limit: requestedLimit,
       };
     } else {
-      result = await providerSessions.fetchHistory(sessionId, {
+      result = await providerSessions.fetchHistory(appSessionId, {
         limit: requestedLimit,
         offset: requestedOffset,
         projectPath,
@@ -605,6 +1167,10 @@ export const sessionsService = {
       });
     }
 
+    // Tag every row with the id the caller asked with. App-id requests get the
+    // canonical id (same thing); a deep link that arrived with the
+    // provider-native id gets that id back, so the client's own
+    // `message.sessionId === requested id` identity check still holds.
     return {
       ...result,
       messages: result.messages.map((message) => ({
@@ -636,6 +1202,12 @@ export const sessionsService = {
     const projectPath = session.project_path?.trim() ? session.project_path : null;
     const project = projectPath ? projectsDb.getProjectPath(projectPath) : null;
 
+    // Normalize the persisted value: any unrecognized text reads as "no
+    // outcome" rather than leaking a bogus reason to the client.
+    const rawOutcome = session.last_run_outcome;
+    const lastRunOutcome: SessionRunOutcome | null =
+      rawOutcome === 'error' || rawOutcome === 'interrupted' ? rawOutcome : null;
+
     return {
       sessionId: session.session_id,
       provider: session.provider as LLMProvider,
@@ -645,6 +1217,7 @@ export const sessionsService = {
       updatedAt: session.updated_at ?? null,
       lastActivity: session.updated_at ?? session.created_at ?? null,
       isArchived: Boolean(session.isArchived),
+      lastRunOutcome,
       project: project && projectPath
         ? {
             projectId: project.project_id,
@@ -842,7 +1415,7 @@ export const sessionsService = {
       });
     }
 
-    sessionsDb.updateSessionCustomName(sessionId, summary);
+    sessionsDb.updateSessionCustomName(sessionId, summary, true);
     // Best-effort, like the create-session route: the rename is already
     // persisted, so a broadcast failure must not surface as an HTTP error the
     // client would report as a failed rename.

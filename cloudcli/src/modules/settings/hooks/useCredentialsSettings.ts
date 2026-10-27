@@ -1,3 +1,4 @@
+import { showWebDialog } from '@/shared/ui/webDialog';
 import { useCallback, useEffect, useState } from 'react';
 
 import { api } from '@/shared/api';
@@ -95,7 +96,7 @@ export function useCredentialsSettings({
   }, [fetchData, newKeyName]);
 
   const deleteApiKey = useCallback(async (keyId: string) => {
-    if (!window.confirm(confirmDeleteApiKeyText)) {
+    if (!await showWebDialog(confirmDeleteApiKeyText, true)) {
       return;
     }
 
@@ -161,7 +162,7 @@ export function useCredentialsSettings({
   }, [fetchData, newGithubDescription, newGithubName, newGithubToken]);
 
   const deleteGithubCredential = useCallback(async (credentialId: string) => {
-    if (!window.confirm(confirmDeleteGithubCredentialText)) {
+    if (!await showWebDialog(confirmDeleteGithubCredentialText, true)) {
       return;
     }
 

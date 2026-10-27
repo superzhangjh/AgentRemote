@@ -22,7 +22,7 @@ export default function ProjectWorkspaceRoute() {
   const [searchParams, setSearchParams] = useSearchParams();
   const notificationProvider = searchParams.get('notificationProvider');
   const targetProvider = notificationProvider ?? searchParams.get('provider');
-  const sessionProvider = ['claude', 'cursor', 'codex', 'opencode'].includes(targetProvider ?? '')
+  const sessionProvider = ['claude', 'cursor', 'codex', 'gemini', 'antigravity', 'opencode'].includes(targetProvider ?? '')
     ? targetProvider as LLMProvider : undefined;
   useEffect(() => {
     if (sessionProvider && readSelectedProvider() !== sessionProvider) {

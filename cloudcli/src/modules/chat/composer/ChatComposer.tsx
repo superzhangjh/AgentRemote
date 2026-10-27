@@ -14,7 +14,7 @@ import { PaperclipIcon, MessageSquareIcon, XIcon, Loader2, ArrowUpIcon, PencilIc
 
 import { useVoiceInput } from '@/modules/chat/hooks/useVoiceInput';
 import { useVoiceAvailable } from '@/modules/chat/hooks/useVoiceAvailable';
-import type { QueuedDraft, SlashCommand,SessionActivity,PendingPermissionRequest,PermissionMode,ProviderModelOption } from '@/shared/types';
+import type { ChatMessage, QueuedDraft, SlashCommand,SessionActivity,PendingPermissionRequest,PermissionMode,ProviderModelOption,QuotaWarning } from '@/shared/types';
 import { hasNativeVoice } from '@/shared/nativeVoice';
 import {
   PromptInput,
@@ -31,6 +31,8 @@ import ActivityIndicator from '@/modules/chat/composer/ActivityIndicator';
 import ComposerAttachment from '@/modules/chat/composer/ComposerAttachment';
 import VoiceInputButton from '@/modules/chat/composer/VoiceInputButton';
 import PermissionRequestsBanner from '@/modules/chat/composer/PermissionRequestsBanner';
+import { AsyncQuestionPrompt } from '@/modules/chat/composer/AsyncQuestionPrompt';
+import QuotaExhaustedBanner from '@/modules/chat/composer/QuotaExhaustedBanner';
 import QueuedMessageCard from '@/modules/chat/composer/QueuedMessageCard';
 import ComposerModelMenu from '@/modules/chat/composer/ComposerModelMenu';
 import ComposerPermissionMenu from '@/modules/chat/composer/ComposerPermissionMenu';
@@ -48,8 +50,14 @@ type ChatComposerProps = {
     decision: { allow?: boolean; message?: string; rememberEntry?: string | null; updatedInput?: unknown },
   ) => void;
   handleGrantToolPermission: (suggestion: { entry: string; toolName: string }) => { success: boolean };
+  /** Codex async question awaiting an answer; rendered in the same floating slot as blocking questions. */
+  asyncQuestion?: ChatMessage | null;
+  onAnswerAsyncQuestion?: (content: string) => boolean;
+  onDismissAsyncQuestion?: (questionId: string) => void;
   activity: SessionActivity | null;
   isLoading: boolean;
+  /** True while a send is in flight, before `isLoading` flips on. */
+  isSubmitting: boolean;
   onAbortSession: () => void;
   permissionMode: PermissionMode;
   availablePermissionModes: PermissionMode[];
@@ -79,6 +87,9 @@ type ChatComposerProps = {
   /** Set while the composer is replacing an already-sent message. */
   isEditingSentMessage: boolean;
   onCancelEditMessage: () => void;
+  /** Provider quota exhaustion surfaced above the input; null hides the banner. */
+  quotaWarning?: QuotaWarning | null;
+  onDismissQuotaWarning?: () => void;
   onEditQueuedDraft: () => void;
   onDeleteQueuedDraft: () => void;
   attachedFiles: File[];
@@ -124,8 +135,12 @@ export default function ChatComposer({
   pendingPermissionRequests,
   handlePermissionDecision,
   handleGrantToolPermission,
+  asyncQuestion,
+  onAnswerAsyncQuestion,
+  onDismissAsyncQuestion,
   activity,
   isLoading,
+  isSubmitting,
   onAbortSession,
   permissionMode,
   availablePermissionModes,
@@ -154,6 +169,8 @@ export default function ChatComposer({
   queuedDraft,
   isEditingSentMessage,
   onCancelEditMessage,
+  quotaWarning,
+  onDismissQuotaWarning,
   onEditQueuedDraft,
   onDeleteQueuedDraft,
   attachedFiles,
@@ -238,7 +255,13 @@ export default function ChatComposer({
     if (voiceErrorTimer.current) clearTimeout(voiceErrorTimer.current);
   }, []);
   const noopTranscript = useCallback(() => {}, []);
-  const { state: voiceState, toggle: voiceToggle, stop: voiceStop } = useVoiceInput(
+  const {
+    state: voiceState,
+    toggle: voiceToggle,
+    stop: voiceStop,
+    level: voiceLevel,
+    partialTranscript,
+  } = useVoiceInput(
     onVoiceTranscript ?? noopTranscript,
     handleVoiceError,
   );
@@ -263,13 +286,15 @@ export default function ChatComposer({
     : sendByCtrlEnter
       ? t('input.hintText.ctrlEnter')
       : t('input.hintText.enter');
-  const submitAriaLabel = canQueueDraft
-    ? hasQueuedDraft
-      ? t('input.queue.update', { defaultValue: 'Update queued message' })
-      : t('input.queue.sendNext', { defaultValue: 'Queue next message' })
-    : isLoading
-      ? t('input.stop')
-      : t('input.send');
+  const submitAriaLabel = isSubmitting
+    ? t('input.sending', { defaultValue: 'Sending…' })
+    : canQueueDraft
+      ? hasQueuedDraft
+        ? t('input.queue.update', { defaultValue: 'Update queued message' })
+        : t('input.queue.sendNext', { defaultValue: 'Queue next message' })
+      : isLoading
+        ? t('input.stop')
+        : t('input.send');
 
   return (
     <div className="chat-composer-shell relative flex-shrink-0 px-2 pb-2 pt-0 sm:px-4 sm:pb-4 md:px-4 md:pb-6">
@@ -280,15 +305,33 @@ export default function ChatComposer({
       )}
 
       {pendingPermissionRequests.length > 0 && (
-        // The panel scrolls inside a capped shell so a tall question (or a long
-        // approval input) can never push the transcript off a phone screen.
-        <div className="mx-auto mb-3 max-h-[75vh] max-w-[54.25rem] overflow-y-auto overscroll-contain">
+        // Each approval owns its scrollable body; the action row stays visible.
+        <div className="chat-approval-slot mx-auto max-w-[54.25rem]">
           <PermissionRequestsBanner
             pendingPermissionRequests={pendingPermissionRequests}
             handlePermissionDecision={handlePermissionDecision}
             handleGrantToolPermission={handleGrantToolPermission}
           />
         </div>
+      )}
+
+      {asyncQuestion && onAnswerAsyncQuestion && (
+        // Same floating slot as blocking questions: the card stays above the
+        // input instead of scrolling away with the transcript.
+        <div className="chat-approval-slot mx-auto max-w-[54.25rem]">
+          <AsyncQuestionPrompt
+            question={asyncQuestion}
+            onAnswerQuestions={onAnswerAsyncQuestion}
+            onDismiss={onDismissAsyncQuestion ?? (() => {})}
+          />
+        </div>
+      )}
+
+      {quotaWarning && (
+        <QuotaExhaustedBanner
+          warning={quotaWarning}
+          onDismiss={onDismissQuotaWarning ?? (() => {})}
+        />
       )}
 
       {isEditingSentMessage && (
@@ -373,9 +416,10 @@ export default function ChatComposer({
           />
         )}
 
+        <fieldset disabled={isSubmitting} aria-busy={isSubmitting} className="contents">
         <PromptInput
           onSubmit={onSubmit as (event: FormEvent<HTMLFormElement>) => void}
-          status={isLoading ? 'streaming' : 'ready'}
+          status={isSubmitting ? 'submitted' : isLoading ? 'streaming' : 'ready'}
           className={[
             isTextareaExpanded ? 'chat-input-expanded' : '',
             hasActivityIndicator ? 'rounded-t-none' : '',
@@ -451,7 +495,13 @@ export default function ChatComposer({
             </PromptInputButton>
 
             {onVoiceTranscript && voiceAvailable && (
-              <VoiceInputButton state={voiceState} onToggle={voiceToggle} errorMsg={voiceError} />
+              <VoiceInputButton
+                state={voiceState}
+                onToggle={voiceToggle}
+                errorMsg={voiceError}
+                level={voiceLevel}
+                partialTranscript={partialTranscript}
+              />
             )}
 
             <PromptInputButton
@@ -503,34 +553,38 @@ export default function ChatComposer({
 
             <PromptInputSubmit
               onClick={
-                canQueueDraft
-                  ? (e: MouseEvent<HTMLButtonElement>) => {
-                      e.preventDefault();
-                      onSubmit(e);
-                    }
-                  : isLoading
-                    ? onAbortSession
-                    : isRecording
-                      ? (e: MouseEvent<HTMLButtonElement>) => {
-                          e.preventDefault();
-                          voiceStop({ send: true });
-                        }
-                      : undefined
+                isSubmitting
+                  ? undefined
+                  : canQueueDraft
+                    ? (e: MouseEvent<HTMLButtonElement>) => {
+                        e.preventDefault();
+                        onSubmit(e);
+                      }
+                    : isLoading
+                      ? onAbortSession
+                      : isRecording
+                        ? (e: MouseEvent<HTMLButtonElement>) => {
+                            e.preventDefault();
+                            voiceStop({ send: true });
+                          }
+                        : undefined
               }
               disabled={
-                isLoading
-                  ? false
-                  : isRecording
+                isSubmitting
+                  ? true
+                  : isLoading
                     ? false
-                    : isTranscribing
-                      ? true
-                      : !input.trim() && attachedFiles.length === 0
+                    : isRecording
+                      ? false
+                      : isTranscribing
+                        ? true
+                        : !input.trim() && attachedFiles.length === 0
               }
               aria-label={submitAriaLabel}
               title={submitAriaLabel}
               className="h-10 w-10 sm:h-10 sm:w-10"
             >
-              {isTranscribing ? (
+              {isSubmitting || isTranscribing ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
               ) : canQueueDraft ? (
                 <ArrowUpIcon className="h-4 w-4" />
@@ -546,7 +600,8 @@ export default function ChatComposer({
             {submitHint}
           </div>
         </PromptInputFooter>
-      </PromptInput>
+        </PromptInput>
+        </fieldset>
       </div>}
     </div>
   );

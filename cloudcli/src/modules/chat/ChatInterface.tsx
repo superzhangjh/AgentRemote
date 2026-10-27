@@ -8,19 +8,24 @@ import { useWebSocket } from '@/shared/context/WebSocketContext';
 import PermissionContext from '@/modules/chat/context/PermissionContext';
 import { usePublishComposerTools } from '@/modules/chat/context/ComposerToolsContext';
 import { api } from '@/shared/api';
+import { SessionTokenSummary } from '@/shared/ui/SessionTokenSummary';
 import type {
   ChatMessage,
   ComposerToolsSnapshot,
+  MarkSessionProcessing,
   Project,
   ProjectSession,
+  RunFailure,
   SessionEstablishedContext,
   SessionNavigationOptions,
 } from '@/shared/types';
 import { useChatProviderState } from '@/modules/chat/hooks/useChatProviderState';
 import { useScheduledMessages } from '@/modules/chat/composer/useScheduledMessages';
 import { useChatSessionState } from '@/modules/chat/hooks/useChatSessionState';
+import { useQuotaExhaustionWarning } from '@/modules/chat/hooks/useQuotaExhaustionWarning';
 import { useChatRealtimeHandlers } from '@/modules/chat/hooks/useChatRealtimeHandlers';
 import { useChatComposerState } from '@/modules/chat/hooks/useChatComposerState';
+import { usePermissionDecisionRetry } from '@/modules/chat/hooks/usePermissionDecisionRetry';
 import { useSessionStore } from '@/modules/chat/hooks/useSessionStore';
 import {
   useProcessingSessions,
@@ -28,6 +33,10 @@ import {
 } from '@/shared/context/SessionProtectionContext';
 import ChatMessagesPane from '@/modules/chat/transcript/ChatMessagesPane';
 import ChatComposer from '@/modules/chat/composer/ChatComposer';
+import {
+  findPendingAsyncQuestion,
+  isAsyncQuestionPromptVisible,
+} from '@/modules/chat/utils/asyncQuestionPrompt';
 import CommandResultModal from '@/modules/chat/modals/CommandResultModal';
 
 type ChatInterfaceProps = {
@@ -72,7 +81,7 @@ function ChatInterface({
   onShowAllTasks,
 }: ChatInterfaceProps) {
   const { tasksEnabled, isTaskMasterInstalled } = useTasksSettings();
-  const { subscribe } = useWebSocket();
+  const { subscribe, isConnected } = useWebSocket();
   const { t } = useTranslation('chat');
   const [fastMode, setFastMode] = useState(() => localStorage.getItem('codex-fast-mode') === 'true');
   // The choice is saved before session creation and then pinned to that session by the server.
@@ -82,6 +91,27 @@ function ChatInterface({
   // Existing chats read their pinned instance from the session record before loading its models.
   const [pinnedOpenCodeServer, setPinnedOpenCodeServer] = useState<{ sessionId: string; id: string | null } | null>(null);
 
+  // Sessions whose most recent run did not succeed, so the user turn that
+  // triggered it can offer a resend. Seeded from the server when a session is
+  // opened (survives reload) and updated live as runs terminate; cleared as
+  // soon as the session runs again.
+  const [runFailures, setRunFailures] = useState<Record<string, RunFailure>>({});
+
+  const clearRunFailure = useCallback((sessionId: string) => {
+    setRunFailures((previous) => {
+      if (!(sessionId in previous)) return previous;
+      const next = { ...previous };
+      delete next[sessionId];
+      return next;
+    });
+  }, []);
+
+  const handleSessionRunFailed = useCallback((sessionId: string, reason: RunFailure) => {
+    setRunFailures((previous) => (
+      previous[sessionId] === reason ? previous : { ...previous, [sessionId]: reason }
+    ));
+  }, []);
+
   useEffect(() => {
     const sessionId = selectedSession?.id;
     if (!sessionId) return;
@@ -89,10 +119,20 @@ function ChatInterface({
     void api.sessionDetails(sessionId).then(async (response) => {
       if (!response.ok) return;
       const body = await response.json();
-      if (!cancelled) setPinnedOpenCodeServer({ sessionId, id: body?.data?.openCodeServerId ?? null });
+      if (cancelled) return;
+      setPinnedOpenCodeServer({ sessionId, id: body?.data?.openCodeServerId ?? null });
+      // The server remembers why the last run ended badly, so a reload or cold
+      // start still offers the resend that the live event set. Only ever sets:
+      // a persisted NULL could be read before the server wrote a just-finished
+      // failure, and clearing here would wipe the live marker in that race. A
+      // new run clears locally (and server-side) through the run-start path.
+      const persistedOutcome = body?.data?.lastRunOutcome;
+      if (persistedOutcome === 'error' || persistedOutcome === 'interrupted') {
+        handleSessionRunFailed(sessionId, persistedOutcome);
+      }
     }).catch(() => undefined);
     return () => { cancelled = true; };
-  }, [selectedSession?.id]);
+  }, [selectedSession?.id, handleSessionRunFailed]);
 
   const modelOpenCodeServerId = selectedSession
     ? (pinnedOpenCodeServer?.sessionId === selectedSession.id ? pinnedOpenCodeServer.id ?? undefined : undefined)
@@ -108,10 +148,17 @@ function ChatInterface({
     markSessionIdle: onSessionIdle,
   } = useSessionProtectionActions();
 
+  // Starting any run clears the previous outcome for that session; the run's
+  // terminal `complete` sets it again only if this attempt also fails.
+  const markSessionProcessing = useCallback<NonNullable<MarkSessionProcessing>>((sessionId, activity) => {
+    if (sessionId) clearRunFailure(sessionId);
+    onSessionProcessing(sessionId, activity);
+  }, [clearRunFailure, onSessionProcessing]);
+
   const { user } = useAuth();
   const sessionStore = useSessionStore(user ? String(user.id ?? user.username) : null);
-  const streamTimerRef = useRef<number | null>(null);
-  const accumulatedStreamRef = useRef('');
+  const streamTimersRef = useRef(new Map<string, number>());
+  const accumulatedStreamsRef = useRef(new Map<string, string>());
   // When each session's `chat.subscribe` was last sent; idle acks older than
   // a later local request are discarded as stale.
   const statusCheckSentAtRef = useRef(new Map<string, number>());
@@ -121,11 +168,11 @@ function ChatInterface({
   const lastSeqRef = useRef(new Map<string, number>());
 
   const resetStreamingState = useCallback(() => {
-    if (streamTimerRef.current) {
-      clearTimeout(streamTimerRef.current);
-      streamTimerRef.current = null;
+    for (const timer of streamTimersRef.current.values()) {
+      clearTimeout(timer);
     }
-    accumulatedStreamRef.current = '';
+    streamTimersRef.current.clear();
+    accumulatedStreamsRef.current.clear();
   }, []);
 
   const {
@@ -189,11 +236,28 @@ function ChatInterface({
     newSessionTrigger,
     processingSessions,
     onSessionIdle,
-    resetStreamingState,
     statusCheckSentAtRef,
     lastSeqRef,
     sessionStore,
   });
+
+  const quotaWarning = useQuotaExhaustionWarning({
+    provider,
+    messages: chatMessages,
+    isProcessing,
+  });
+  // Dismissal is pinned to the exact warning so a later exhaustion (different
+  // provider, source or reset time) re-opens the banner after one is closed.
+  const [dismissedQuotaWarningKey, setDismissedQuotaWarningKey] = useState<string | null>(null);
+  const quotaWarningKey = quotaWarning
+    ? `${quotaWarning.provider}:${quotaWarning.source}:${quotaWarning.resetsAt ?? ''}`
+    : null;
+  const visibleQuotaWarning = quotaWarning && quotaWarningKey !== dismissedQuotaWarningKey
+    ? quotaWarning
+    : null;
+  const handleDismissQuotaWarning = useCallback(() => {
+    if (quotaWarningKey) setDismissedQuotaWarningKey(quotaWarningKey);
+  }, [quotaWarningKey]);
 
   useEffect(() => {
     if (provider !== 'opencode' || selectedSession?.id || currentSessionId) return;
@@ -276,6 +340,8 @@ function ChatInterface({
     isDragActive,
     openAttachmentPicker,
     handleSubmit,
+    isSubmitting,
+    handleQuestionAnswer,
     queuedDraft,
     editQueuedDraft,
     deleteQueuedDraft,
@@ -298,6 +364,7 @@ function ChatInterface({
     editingAnchorId,
     beginEditMessage,
     cancelEditMessage,
+    handleResendMessage,
   } = useChatComposerState({
     selectedProject,
     selectedSession,
@@ -318,7 +385,7 @@ function ChatInterface({
     tokenBudget,
     sendMessage,
     sendByCtrlEnter,
-    onSessionProcessing,
+    onSessionProcessing: markSessionProcessing,
     onSessionEstablished: handleSessionEstablished,
     onFileOpen,
     onShowSettings,
@@ -328,6 +395,29 @@ function ChatInterface({
     setPendingPermissionRequests,
     resolvePermissionModeForProvider,
   });
+
+  // Re-send an approval the server has not confirmed yet on every (re)connect,
+  // so a tap made while the socket was down is not lost. See the hook for why.
+  const handlePermissionDecisionWithRetry = usePermissionDecisionRetry(handlePermissionDecision, {
+    pendingPermissionRequests,
+    isConnected,
+  });
+
+  // Codex asks async questions mid-run; once the turn settles the shared
+  // question panel floats above the input, matching blocking questions.
+  const pendingAsyncQuestion = useMemo(() => findPendingAsyncQuestion(chatMessages), [chatMessages]);
+  // Retires the card the moment an answer is accepted, before the optimistic
+  // user turn reaches the transcript.
+  const [dismissedAsyncQuestionId, setDismissedAsyncQuestionId] = useState<string | null>(null);
+  const visibleAsyncQuestion = isAsyncQuestionPromptVisible({
+    question: pendingAsyncQuestion,
+    isProcessing,
+    hasAnswerChannel: !queuedDraft,
+    dismissedQuestionId: dismissedAsyncQuestionId,
+  }) ? pendingAsyncQuestion : null;
+  const suppressedAsyncQuestionId = visibleAsyncQuestion
+    ? String(visibleAsyncQuestion.id ?? visibleAsyncQuestion.timestamp)
+    : undefined;
 
   // On WebSocket reconnect, request a bounded persisted-tail sync (deferred
   // while Chat is hidden), then re-subscribe — the
@@ -385,36 +475,17 @@ function ChatInterface({
     setTokenBudget,
     pendingPermissionRequests,
     setPendingPermissionRequests,
-    streamTimerRef,
-    accumulatedStreamRef,
+    streamTimersRef,
+    accumulatedStreamsRef,
     lastSeqRef,
     statusCheckSentAtRef,
-    onSessionProcessing,
+    onSessionProcessing: markSessionProcessing,
     onSessionIdle,
+    onSessionRunFailed: handleSessionRunFailed,
     onWebSocketReconnect: handleWebSocketReconnect,
     requestLatestMessages,
     sessionStore,
   });
-
-  useEffect(() => {
-    if (!canAbortSession) {
-      return;
-    }
-
-    const handleGlobalEscape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.repeat || event.defaultPrevented) {
-        return;
-      }
-
-      event.preventDefault();
-      handleAbortSession();
-    };
-
-    document.addEventListener('keydown', handleGlobalEscape, { capture: true });
-    return () => {
-      document.removeEventListener('keydown', handleGlobalEscape, { capture: true });
-    };
-  }, [canAbortSession, handleAbortSession]);
 
   useEffect(() => {
     return () => {
@@ -522,8 +593,8 @@ function ChatInterface({
 
   const permissionContextValue = useMemo(() => ({
     pendingPermissionRequests,
-    handlePermissionDecision,
-  }), [pendingPermissionRequests, handlePermissionDecision]);
+    handlePermissionDecision: handlePermissionDecisionWithRetry,
+  }), [pendingPermissionRequests, handlePermissionDecisionWithRetry]);
 
   // A composer pick becomes the default for new chats and, when a session is
   // open, is recorded against that session so reopening it restores this model.
@@ -548,14 +619,23 @@ function ChatInterface({
   // overlapping the last message.
   const hasActivityIndicator = Boolean(sessionActivity && pendingPermissionRequests.length === 0);
 
+  // The viewed session's last run outcome, if it did not succeed, so the pane
+  // can mark the user turn that produced it as resendable.
+  const viewedSessionId = selectedSession?.id || currentSessionId || null;
+  const activeRunFailure = viewedSessionId ? runFailures[viewedSessionId] : undefined;
+
   const selectedProviderLabel =
     provider === 'cursor'
       ? t('messageTypes.cursor')
       : provider === 'codex'
         ? t('messageTypes.codex')
-        : provider === 'opencode'
-            ? t('messageTypes.opencode', { defaultValue: 'OpenCode' })
-          : t('messageTypes.claude');
+        : provider === 'gemini'
+          ? t('messageTypes.gemini', { defaultValue: 'Gemini' })
+          : provider === 'antigravity'
+            ? t('messageTypes.antigravity', { defaultValue: 'Antigravity' })
+          : provider === 'opencode'
+              ? t('messageTypes.opencode', { defaultValue: 'OpenCode' })
+            : t('messageTypes.claude');
 
   if (!selectedProject) {
     return (
@@ -576,6 +656,9 @@ function ChatInterface({
   return (
     <PermissionContext.Provider value={permissionContextValue}>
       <div className="flex h-full min-h-0 flex-col">
+        <div className="flex shrink-0 justify-end border-b border-border/40 px-3 py-1.5">
+          <SessionTokenSummary sessionId={selectedSession?.id ?? currentSessionId} />
+        </div>
         <ChatMessagesPane
           scrollContainerRef={scrollContainerRef}
           // Wheel and touch also reveal older cached rows when a short
@@ -613,7 +696,10 @@ function ChatInterface({
           // a live stream writing into it is not recoverable.
           onEditMessage={supportsMessageEditing && !isProcessing ? beginEditMessage : undefined}
           onForkFromMessage={supportsSessionForking ? handleForkFromMessage : undefined}
+          onResendMessage={handleResendMessage}
+          runFailure={activeRunFailure}
           onLoadFullTranscript={loadFullTranscript}
+          suppressedAsyncQuestionId={suppressedAsyncQuestionId}
         />
 
         <div className="relative flex-shrink-0">
@@ -633,10 +719,14 @@ function ChatInterface({
 
           <ChatComposer
           pendingPermissionRequests={pendingPermissionRequests}
-          handlePermissionDecision={handlePermissionDecision}
+          handlePermissionDecision={handlePermissionDecisionWithRetry}
           handleGrantToolPermission={handleGrantToolPermission}
+          asyncQuestion={visibleAsyncQuestion}
+          onAnswerAsyncQuestion={handleQuestionAnswer}
+          onDismissAsyncQuestion={setDismissedAsyncQuestionId}
           activity={sessionActivity}
           isLoading={isProcessing}
+          isSubmitting={isSubmitting}
           onAbortSession={handleAbortSession}
           permissionMode={permissionMode}
           availablePermissionModes={availablePermissionModes}
@@ -660,6 +750,8 @@ function ChatInterface({
           onToggleFastMode={provider === 'codex' ? toggleFastMode : undefined}
           isEditingSentMessage={Boolean(editingAnchorId)}
           onCancelEditMessage={cancelEditMessage}
+          quotaWarning={visibleQuotaWarning}
+          onDismissQuotaWarning={handleDismissQuotaWarning}
           slashCommandsCount={slashCommandsCount}
           onToggleCommandMenu={handleToggleCommandMenu}
           hasInput={Boolean(input.trim())}

@@ -1,21 +1,19 @@
-import { Plus, RefreshCw, Search, X, PanelLeftClose } from 'lucide-react';
+import { Plus, RefreshCw, PanelLeftClose, Users } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import type { TFunction } from 'i18next';
 
-import { Input } from '@/shared/ui';
 import { CLOUDCLI_WORDMARK_FONT_FAMILY } from '@/shared/constants';
 import { IS_PLATFORM, cn } from '@/shared/utils';
-import type { LLMProvider, SidebarSearchMode } from '@/shared/types';
+import type { LLMProvider, ProviderRunningSessionSummary, SidebarSearchMode } from '@/shared/types';
 import GitHubStarBadge from '@/modules/sidebar/GitHubStarBadge';
 import SidebarAgentSelector from '@/modules/sidebar/SidebarAgentSelector';
 import SidebarSearchModeTabs from '@/modules/sidebar/SidebarSearchModeTabs';
 import ConnectionStatusButton from '@/modules/sidebar/ConnectionStatusButton';
 
-const MOD_KEY =
-  typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl';
-
 type SidebarHeaderProps = {
   selectedProvider: LLMProvider;
   onProviderChange: (provider: LLMProvider) => void;
+  runningSummaries: ReadonlyMap<LLMProvider, ProviderRunningSessionSummary>;
   isPWA: boolean;
   isMobile: boolean;
   isLoading: boolean;
@@ -23,9 +21,6 @@ type SidebarHeaderProps = {
   runningSessionsCount: number;
   archivedSessionsCount: number;
   isArchivedSessionsLoading: boolean;
-  searchFilter: string;
-  onSearchFilterChange: (value: string) => void;
-  onClearSearchFilter: () => void;
   searchMode: SidebarSearchMode;
   onSearchModeChange: (mode: SidebarSearchMode) => void;
   onRefresh: () => void;
@@ -62,6 +57,7 @@ function LogoBlock({ t }: { t: TFunction }) {
 export default function SidebarHeader({
   selectedProvider,
   onProviderChange,
+  runningSummaries,
   isPWA,
   isMobile,
   isLoading,
@@ -69,9 +65,6 @@ export default function SidebarHeader({
   runningSessionsCount,
   archivedSessionsCount,
   isArchivedSessionsLoading,
-  searchFilter,
-  onSearchFilterChange,
-  onClearSearchFilter,
   searchMode,
   onSearchModeChange,
   onRefresh,
@@ -81,11 +74,6 @@ export default function SidebarHeader({
   t,
 }: SidebarHeaderProps) {
   const showSearchTools = (projectsCount > 0 || runningSessionsCount > 0 || archivedSessionsCount > 0 || isArchivedSessionsLoading) && !isLoading;
-  const searchPlaceholder = searchMode === 'archived'
-      ? t('search.archivedPlaceholder', 'Search archived sessions...')
-      : searchMode === 'running'
-        ? t('search.runningPlaceholder', 'Search running sessions...')
-        : t('projects.searchPlaceholder');
 
   const brand = (
     <div className="flex min-w-0 items-center gap-2.5">
@@ -157,11 +145,17 @@ export default function SidebarHeader({
 
       <GitHubStarBadge />
 
+      <Link to="/office" className="mx-3 my-2 flex min-h-11 items-center gap-2 rounded-xl border border-primary/15 bg-primary/5 px-3 text-sm font-semibold text-primary hover:bg-primary/10">
+        <Users className="h-4 w-4" />
+        协作办公室
+      </Link>
+
       {/* Agent switcher and list view on one row */}
       <div className="flex items-center gap-1.5 px-3 pt-1">
         <SidebarAgentSelector
           selectedProvider={selectedProvider}
           onProviderChange={onProviderChange}
+          runningSummaries={runningSummaries}
         />
         {showSearchTools && (
           <SidebarSearchModeTabs
@@ -173,44 +167,7 @@ export default function SidebarHeader({
         )}
       </div>
 
-      {/* Search */}
-      {showSearchTools && (
-        <div className="px-3 pt-1.5">
-          {/* Own relative box: the icon is centred on the input, not on the
-              row including its top padding. */}
-          <div className="relative">
-            <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground/50" />
-            <Input
-              type="text"
-              placeholder={searchPlaceholder}
-              value={searchFilter}
-              onChange={(event) => onSearchFilterChange(event.target.value)}
-              className="nav-search-input h-8 rounded-lg border-0 pl-8 pr-12 text-sm transition-all duration-200 placeholder:text-muted-foreground/40 focus-visible:ring-0 focus-visible:ring-offset-0"
-            />
-            {searchFilter ? (
-              <button
-                type="button"
-                onClick={onClearSearchFilter}
-                aria-label={t('tooltips.clearSearch')}
-                className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded-md p-0.5 hover:bg-accent"
-              >
-                <X className="h-3 w-3 text-muted-foreground" />
-              </button>
-            ) : (
-              <kbd
-                aria-hidden
-                title={t('tooltips.openCommandPalette')}
-                className="pointer-events-none absolute right-2 top-1/2 hidden -translate-y-1/2 items-center gap-0.5 rounded border border-border/60 bg-muted/40 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground md:inline-flex"
-              >
-                {MOD_KEY}
-                <span>K</span>
-              </kbd>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* Solid, inset to the search field's edges */}
+      {/* Separates the header controls from the scrollable list below. */}
       <div className="mx-3 mb-2 mt-1.5 border-b border-border/60" />
     </div>
   );

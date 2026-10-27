@@ -33,6 +33,8 @@ export type AnyRecord = Record<string, any>;
 export type RealtimeClientConnection = {
   readyState: number;
   send(data: string): void;
+  /** Authenticated identity used when filtering private credential-session broadcasts. */
+  userId?: string | number | null;
 };
 
 /**
@@ -66,7 +68,16 @@ export type AuthenticatedWebSocketRequest = IncomingMessage & {
  * Use this as the source of truth whenever a function or payload needs to identify
  * a specific LLM integration.
  */
-export type LLMProvider = 'claude' | 'codex' | 'cursor' | 'opencode';
+export type LLMProvider = 'claude' | 'codex' | 'cursor' | 'gemini' | 'antigravity' | 'opencode';
+
+/**
+ * Permission mode applied to a task's boss and writable worker turns.
+ *
+ * Mirrors the provider capability matrix: `acceptEdits` auto-approves edits,
+ * `bypassPermissions` allows everything, `plan` runs read-only, and `default`
+ * defers to the provider's own configuration.
+ */
+export type PermissionMode = 'default' | 'acceptEdits' | 'auto' | 'bypassPermissions' | 'plan';
 
 /**
  * Address and auth headers for one OpenCode server.
@@ -86,7 +97,84 @@ export type OpenCodeServerConfig = {
   label?: string;
   /** State directory of a desktop app, used to hide its detached service after the app exits. */
   desktopStateHome?: string;
+  /** Data directory used by this OpenCode instance to store credentials. */
+  desktopDataHome?: string;
+  /** User-owned API-key runtime; never offered as a globally selectable client. */
+  credentialId?: string;
+  /** User whose encrypted profile configured this isolated server. */
+  credentialOwnerId?: number;
 };
+
+//----------------- USER API KEY EXECUTION PROFILES ------------
+/** Supported API-key gateways; these run through isolated OpenCode runtimes. */
+export type CredentialProfileKind = 'opencode-go' | 'opencode-zen' | 'deepseek' | 'glm' | 'openai-compatible';
+
+/** Result of the last real connectivity check of an API profile's key and default model. */
+export type CredentialProfileVerification = {
+  status: 'ok' | 'error' | 'unknown';
+  message: string | null;
+  checkedAt: string | null;
+};
+
+/** Safe profile metadata returned to its owner. Raw keys never enter this shape. */
+export type CredentialProfile = {
+  credentialId: string;
+  name: string;
+  kind: CredentialProfileKind;
+  plan: string | null;
+  baseUrl: string;
+  models: string[];
+  defaultModel: string;
+  maskedKey: string;
+  configured: boolean;
+  createdAt: string;
+  updatedAt: string;
+  /** Last connectivity check of this profile's key and default model. */
+  verification: CredentialProfileVerification;
+};
+
+/** Create/update input: omit apiKey on update to retain the encrypted key. */
+export type CredentialProfileInput = {
+  name: string;
+  kind: CredentialProfileKind;
+  plan?: string | null;
+  baseUrl?: string;
+  models?: string[];
+  defaultModel?: string;
+  apiKey?: string;
+};
+
+/** Endpoint and model defaults for a selectable API-key service or GLM package. */
+export type CredentialProfilePreset = {
+  id: string;
+  kind: CredentialProfileKind;
+  plan: string | null;
+  name: string;
+  baseUrl: string;
+  models: string[];
+  defaultModel: string;
+};
+
+/** Verified usage of the profile's own subscription key; providers without a usage API report unavailable with a reason. */
+export type CredentialProfileQuota = {
+  status: 'available' | 'credentials_unavailable' | 'unauthorized' | 'no_subscription' | 'unavailable';
+  windows: Array<{ id: 'rolling' | 'weekly' | 'monthly'; usedPercent: number; resetsAt: number | null }>;
+  /** Short, provider-specific explanation shown when quota cannot be read (no usage API, unsupported kind, or a failed read). */
+  reason?: string | null;
+  /** Monetary account balance for providers that expose one instead of usage windows, e.g. DeepSeek. */
+  balance?: { currency: string; total: string } | null;
+};
+
+/** Encrypted database boundary used only by Providers; ciphertext includes configuration and key. */
+export type CredentialProfileStoredRecord = {
+  credentialId: string;
+  userId: number;
+  name: string;
+  ciphertext: string;
+  createdAt: string;
+};
+
+// ---------------------------
 
 /**
  * One selectable model row in a provider model catalog.
@@ -95,6 +183,8 @@ export type ProviderModelOption = {
   value: string;
   label: string;
   description?: string;
+  /** Context capacity reported by this provider's actual model catalog; omitted when unknown. */
+  contextWindow?: number;
   /** Stable SQLite row id used only by model-management actions. */
   recordId?: number;
   /** True for user-created rows; false for immutable CloudCLI defaults. */
@@ -277,9 +367,29 @@ export type SessionUpsertedEvent = {
    * `'rename'` marks a title-only change. Clients use it to update the row
    * without treating the session as having new activity — a rename is not
    * unread output and must not raise the sidebar's attention indicator or
-   * reload the open transcript. Omitted for every content-driven delta.
+   * reload the open transcript. Omitted for ordinary in-app content deltas.
+   * `'external'` marks transcript changes found by the provider file watcher.
+   * Clients use it to refresh history even while an external provider process
+   * is running, since that process has no CloudCLI websocket stream.
    */
-  reason?: 'rename';
+  reason?: 'rename' | 'external';
+  timestamp: string;
+};
+
+/**
+ * Live per-session token usage pushed as a run streams its token budget.
+ *
+ * Produced by `server/modules/websocket/services/token-usage-broadcast.service.ts`
+ * whenever a run reports new usage. Consumers use it to refresh a task's cost
+ * immediately instead of waiting for the next poll.
+ */
+export type TokenUsageEvent = {
+  kind: 'token_usage';
+  sessionId: string;
+  used: number;
+  /** Latest request's context occupancy, separate from cumulative billed usage. */
+  contextUsed?: number;
+  total: number | null;
   timestamp: string;
 };
 
@@ -311,6 +421,13 @@ export type NormalizedMessage = {
   seq?: number;
   role?: 'user' | 'assistant';
   content?: string;
+  /** Optional questions delivered as assistant messages; answering starts ordinary user input and never resolves a blocking permission request. */
+  asyncQuestions?: Array<{
+    question: string;
+    header?: string;
+    options: Array<{ label: string; description?: string }>;
+    multiSelect?: boolean;
+  }>;
   /**
    * Optional display-oriented metadata used by providers that need to expose
    * richer transcript artifacts without introducing a brand-new message kind.
@@ -514,6 +631,21 @@ export type FetchHistoryResult = {
   limit: number | null;
   tokenUsage?: unknown;
 };
+
+// ---------------------------
+//----------------- SESSION RUN OUTCOME ------------
+/**
+ * Why a session's most recent run did not finish successfully, persisted on the
+ * session row so a reloaded or cold client can re-offer a resend of the turn
+ * that produced it.
+ *
+ * - `error`       — the run started and failed (`complete.success === false`).
+ * - `interrupted` — the user stopped the run (`complete.aborted === true`).
+ *
+ * A refused send that never reached a provider is NOT represented here: it has
+ * no persisted turn to attach a resend to, and its text never left the client.
+ */
+export type SessionRunOutcome = 'error' | 'interrupted';
 
 // ---------------------------
 //----------------- PROVIDER SKILL TYPES ------------
@@ -979,6 +1111,8 @@ export type RemoveWorktreeResult = {
 export type MergeWorktreeInput = {
   projectPath: string;
   worktreePath: string;
+  /** Tasks set this to their own project checkout; legacy UI merges default to the repository main checkout. */
+  targetWorktreePath?: string;
   squash?: boolean;
   message?: string | null;
   removeAfterMerge?: boolean;
@@ -1387,4 +1521,235 @@ export type CliApplication = {
  */
 export type SandboxCommandService = {
   execute(argumentsList: string[]): Promise<number>;
+};
+
+// ---------------------------
+//----------------- TASK COLLABORATION VIEWS ------------
+/** Lifecycle states of one delegated work item. */
+export type WorkItemStatus =
+  | 'pending'
+  | 'running'
+  | 'delivered'
+  | 'accepted'
+  | 'failed'
+  | 'cancelled'
+  | 'interrupted';
+
+/** The worker's returned result for one work item. */
+export type WorkItemDelivery = {
+  summary: string | null;
+  files: string | null;
+  tests: string | null;
+  risks: string | null;
+  blockers: string | null;
+};
+
+/** One work item as the frontend renders it. */
+export type WorkItemView = {
+  workItemId: string;
+  taskId: string;
+  /** Template selected for this assignment, if the task uses configured roles. */
+  roleId: string | null;
+  title: string;
+  goal: string | null;
+  acceptance: string | null;
+  scope: string | null;
+  dependencies: string[];
+  resultFormat: string | null;
+  canModifyRepo: boolean;
+  status: WorkItemStatus;
+  assigneeSessionId: string | null;
+  provider: LLMProvider | null;
+  model: string | null;
+  openCodeServerId: string | null;
+  /** Current assignment key profile, including explicit removal after a switch. */
+  credentialId: string | null;
+  worktreePath: string | null;
+  branch: string | null;
+  delivery: WorkItemDelivery | null;
+  runAttempts: number;
+  /** True while the assigned provider run is actually live. */
+  isRunning: boolean;
+  /** Current or latest attempt timing; elapsedMs freezes once the attempt ends. */
+  startedAt?: string | null;
+  finishedAt?: string | null;
+  elapsedMs?: number;
+  createdAt: string;
+  updatedAt: string;
+};
+
+//----------------- OFFICE WORK RECORDS (员工工作志) ------------
+/**
+ * One work record an employee produced when it delivered its work item.
+ *
+ * Records carry the tags that group them; the Obsidian vault and the optional
+ * ai-memory wiki mirror each record, and `技术手册` tag pages aggregate them.
+ */
+export type WorkRecordView = {
+  recordId: string;
+  taskId: string;
+  workItemId: string | null;
+  /** Employee display name captured at delivery time. */
+  employeeName: string | null;
+  provider: LLMProvider | null;
+  title: string;
+  summary: string | null;
+  files: string | null;
+  tests: string | null;
+  tags: string[];
+  projectPath: string | null;
+  /** Obsidian note path; null when the vault write failed or the vault is unset. */
+  vaultPath: string | null;
+  /** null | stored | unavailable | failed — outcome of the ai-memory mirror. */
+  aiMemoryMirror: string | null;
+  tokensUsed: number;
+  createdAt: string;
+};
+
+/** One tag aggregated across work records, with its use count. */
+export type WorkRecordTagView = {
+  tag: string;
+  count: number;
+  /** Vault path of the tag's 技术手册 page; null when the vault write is pending or failed. */
+  manualPath?: string | null;
+};
+
+/** Resolved Obsidian vault/ai-memory configuration shown in the office UI. */
+export type OfficeMemorySettings = {
+  /** Effective Obsidian vault directory; null when none is configured. */
+  vaultPath: string | null;
+  /** True when the path came from an explicit user preference rather than the default. */
+  vaultConfigured: boolean;
+  vaultWritable: boolean;
+  aiMemory: {
+    /** Server URL that would be used, or null when detection is unavailable. */
+    serverUrl: string | null;
+    /** True when the last probe reached the ai-memory server. */
+    reachable: boolean;
+  };
+};
+
+// ---------------------------
+
+
+//----------------- GLOBAL ROLE TEMPLATES ------------
+/**
+ * One Agent in a role's ordered fallback chain.
+ *
+ * The first chain entry mirrors the role's scalar provider fields; later entries
+ * are backups used, in order, when the current Agent is exhausted or fails.
+ */
+export type RoleAgentConfig = {
+  provider: LLMProvider;
+  model: string | null;
+  credentialId?: string | null;
+  openCodeServerId?: string | null;
+  effort?: string | null;
+  fastMode?: boolean;
+};
+
+/**
+ * Reusable user role across projects. `projectId` records a legacy origin only;
+ * selecting a role for a task snapshots every field, so later edits do not
+ * change active assignments. Provider quota is shared across matching agents.
+ */
+export type TaskRoleTemplate = {
+  roleId: string;
+  /** Built-in jobs are available without user creation; overrides remain user scoped. */
+  builtin?: boolean;
+  /** True when this role uses an explicit agent rather than the user's default. */
+  agentOverride?: boolean;
+  projectId: string | null;
+  name: string;
+  responsibility: string;
+  /** User-visible context shown beside this role throughout the office. */
+  note: string;
+  kind: 'boss' | 'worker' | 'solo';
+  presetId: string | null;
+  animalId: string;
+  /** Cosmetic role outfit; auto derives its appearance from the job preset. */
+  accessory?: 'auto' | 'none' | 'leader' | 'engineer' | 'designer' | 'reviewer';
+  /** Cosmetic background tier, independent of permissions and execution capability. */
+  level?: 1 | 2 | 3;
+  /** Null until the user assigns an agent or API key profile. */
+  provider: LLMProvider | null;
+  /** User-owned API key profile; never contains the secret itself. */
+  credentialId: string | null;
+  /** Explicit model override; null follows the matching default agent or this agent's own default. */
+  model: string | null;
+  /** Current resolved preference for display and new task preparation; never persisted as a role override. */
+  effectiveModel?: string | null;
+  openCodeServerId: string | null;
+  effort: string | null;
+  fastMode: boolean;
+  /** Ordered Agent fallback chain; the first entry mirrors the scalar provider fields. */
+  agents?: RoleAgentConfig[];
+  createdAt: string;
+  updatedAt: string;
+};
+
+// ---------------------------
+
+//----------------- OFFICE AGENT REQUIREMENTS ------------
+/**
+ * A user requirement for one role/agent, scoped globally (`projectId` null) or to a single
+ * project. `trigger` is an optional free-text condition; empty means the requirement always
+ * applies. The matching requirements are injected into that agent's prompt when it runs.
+ */
+export type AgentRequirement = {
+  requirementId: string;
+  roleId: string;
+  /** Null applies the requirement to every project. */
+  projectId: string | null;
+  trigger: string;
+  content: string;
+  enabled: boolean;
+  createdAt: string;
+  updatedAt: string;
+};
+
+// ---------------------------
+
+//----------------- OFFICE AGENT DEFAULTS ------------
+/** Default execution configuration inherited by built-in office roles. */
+export type TaskDefaultAgent = {
+  /** Null means built-in roles remain unassigned. */
+  provider: LLMProvider | null;
+  credentialId: string | null;
+  model: string | null;
+  openCodeServerId: string | null;
+  effort: string | null;
+  fastMode: boolean;
+  /** Ordered Agent fallback chain for global office roles. */
+  agents?: RoleAgentConfig[];
+};
+
+// ---------------------------
+
+//----------------- OFFICE ROLE DETAILS AND PIPELINES ------------
+/** Role details combine immutable task participation with real account quota, never estimated resets. */
+export type TaskRoleDetail = {
+  role: TaskRoleTemplate;
+  quota: { state: 'ready' | 'tired' | 'exhausted' | 'unknown'; fatiguePercent: number | null; resetsAt: number | null; recoveryAt: number | null; source: string };
+  projects: Array<{ projectId: string | null; projectName: string | null; projectPath: string | null; taskIds: string[]; tokensUsed: number; usageUnknown: boolean }>;
+  totalTokensUsed: number;
+  usageUnknown: boolean;
+};
+
+/** Read-only task graph derived from persisted planning, work dependencies, and integration events. */
+export type TaskPipelineView = {
+  totalNodes: number;
+  completedNodes: number;
+  currentNodeIds: string[];
+  nodes: Array<{ nodeId: string; title: string; type: 'planning' | 'work' | 'execution' | 'integration'; status: string; dependencies: string[]; roleId: string | null; roleName: string | null; animalId: string | null; note: string; executionId: string | null }>;
+};
+
+// ---------------------------
+
+/** Aggregated usage for a task's delegated work. */
+export type TaskCostView = {
+  taskId: string;
+  tokensUsed: number;
+  /** True when at least one provider in the task cannot report exact usage. */
+  anyUsageUnknown: boolean;
 };

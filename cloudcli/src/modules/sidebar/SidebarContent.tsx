@@ -1,14 +1,19 @@
 import { type ReactNode } from 'react';
-import { Activity, Archive, Folder, MessageSquare, RotateCcw, Search, Trash2 } from 'lucide-react';
+import { Activity, Archive, Folder, MessageSquare, RotateCcw, Search, Trash2, X } from 'lucide-react';
 import type { TFunction } from 'i18next';
 
-import { LLMProviderLogo, ScrollArea } from '@/shared/ui';
-import type { ArchivedProjectListItem, ArchivedSessionListItem, ConversationSearchResults, LLMProvider, Project, RecentConversationListItem, ReleaseInfo, SearchProgress, SidebarProjectListProps, SidebarSearchMode } from '@/shared/types';
+import { Input, LLMProviderLogo, ScrollArea } from '@/shared/ui';
+import type { ArchivedProjectListItem, ArchivedSessionListItem, ConversationSearchResults, LLMProvider, Project, ProviderRunningSessionSummary, RecentConversationListItem, SearchProgress, SidebarProjectListProps, SidebarSearchMode } from '@/shared/types';
 import { formatCompactAge, getAllSessions } from '@/modules/sidebar/utils/sidebarProjectFormatting';
 import SidebarFooter from '@/modules/sidebar/SidebarFooter';
 import SidebarHeader from '@/modules/sidebar/SidebarHeader';
 import SidebarProjectList from '@/modules/sidebar/SidebarProjectList';
+import SidebarQuotaSummary from '@/modules/sidebar/SidebarQuotaSummary';
 import SidebarRecentConversations from '@/modules/sidebar/SidebarRecentConversations';
+
+/** Platform-correct modifier key for the command-palette hint in the search box. */
+const MOD_KEY =
+  typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl';
 
 function HighlightedSnippet({ snippet, highlights }: { snippet: string; highlights: { start: number; end: number }[] }) {
   const parts: ReactNode[] = [];
@@ -84,6 +89,7 @@ function groupArchivedSessionsByProject(sessions: ArchivedSessionListItem[]): Ar
 type SidebarContentProps = {
   selectedProvider: LLMProvider;
   onProviderChange: (provider: LLMProvider) => void;
+  runningSummaries: ReadonlyMap<LLMProvider, ProviderRunningSessionSummary>;
   isPWA: boolean;
   isMobile: boolean;
   isLoading: boolean;
@@ -120,12 +126,7 @@ type SidebarContentProps = {
   isRefreshing: boolean;
   onCreateProject: () => void;
   onCollapseSidebar: () => void;
-  updateAvailable: boolean;
   restartRequired: boolean;
-  releaseInfo: ReleaseInfo | null;
-  latestVersion: string | null;
-  currentVersion: string;
-  onShowVersionModal: () => void;
   onShowSettings: () => void;
   projectListProps: SidebarProjectListProps;
   t: TFunction;
@@ -135,6 +136,7 @@ type SidebarContentProps = {
 export default function SidebarContent({
   selectedProvider,
   onProviderChange,
+  runningSummaries,
   isPWA,
   isMobile,
   isLoading,
@@ -169,12 +171,7 @@ export default function SidebarContent({
   isRefreshing,
   onCreateProject,
   onCollapseSidebar,
-  updateAvailable,
   restartRequired,
-  releaseInfo,
-  latestVersion,
-  currentVersion,
-  onShowVersionModal,
   onShowSettings,
   projectListProps,
   t,
@@ -187,6 +184,12 @@ export default function SidebarContent({
   const groupedArchivedSessions = groupArchivedSessionsByProject(archivedSessions);
   const visibleArchivedItemsCount = archivedProjects.length + archivedSessions.length;
   const isRenamingOnMobile = isMobile && projectListProps.activeRename !== null;
+  const showSearchTools = (projects.length > 0 || runningSessionsCount > 0 || archivedSessionsCount > 0 || isArchivedSessionsLoading) && !isLoading;
+  const searchPlaceholder = searchMode === 'archived'
+    ? t('search.archivedPlaceholder', 'Search archived sessions...')
+    : searchMode === 'running'
+      ? t('search.runningPlaceholder', 'Search running sessions...')
+      : t('projects.searchPlaceholder');
 
   return (
     <div
@@ -196,6 +199,7 @@ export default function SidebarContent({
       <SidebarHeader
         selectedProvider={selectedProvider}
         onProviderChange={onProviderChange}
+        runningSummaries={runningSummaries}
         isPWA={isPWA}
         isMobile={isMobile}
         isLoading={isLoading}
@@ -203,9 +207,6 @@ export default function SidebarContent({
         runningSessionsCount={runningSessionsCount}
         archivedSessionsCount={archivedSessionsCount}
         isArchivedSessionsLoading={isArchivedSessionsLoading}
-        searchFilter={searchFilter}
-        onSearchFilterChange={onSearchFilterChange}
-        onClearSearchFilter={onClearSearchFilter}
         searchMode={searchMode}
         onSearchModeChange={onSearchModeChange}
         onRefresh={onRefresh}
@@ -693,14 +694,49 @@ export default function SidebarContent({
 
       {!isRenamingOnMobile && (
         <SidebarFooter
-          updateAvailable={updateAvailable}
           restartRequired={restartRequired}
-          releaseInfo={releaseInfo}
-          latestVersion={latestVersion}
-          currentVersion={currentVersion}
-          onShowVersionModal={onShowVersionModal}
           onShowSettings={onShowSettings}
           t={t}
+          quotaIndicator={<SidebarQuotaSummary selectedProvider={selectedProvider} />}
+          beforeSettings={showSearchTools ? (
+            // Search lives at the very bottom of the panel, directly above the
+            // Settings divider, so it stays reachable without pushing the list
+            // down from the top. SidebarFooter renders it immediately above
+            // Settings.
+            <div className="px-3 pb-2 pt-1.5">
+              {/* Own relative box: the icon is centred on the input, not on the
+                  row including its top padding. */}
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground/50" />
+                <Input
+                  type="text"
+                  placeholder={searchPlaceholder}
+                  value={searchFilter}
+                  onChange={(event) => onSearchFilterChange(event.target.value)}
+                  className="nav-search-input h-8 rounded-lg border-0 pl-8 pr-12 text-sm transition-all duration-200 placeholder:text-muted-foreground/40 focus-visible:ring-0 focus-visible:ring-offset-0"
+                />
+                {searchFilter ? (
+                  <button
+                    type="button"
+                    onClick={onClearSearchFilter}
+                    aria-label={t('tooltips.clearSearch')}
+                    className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded-md p-0.5 hover:bg-accent"
+                  >
+                    <X className="h-3 w-3 text-muted-foreground" />
+                  </button>
+                ) : (
+                  <kbd
+                    aria-hidden
+                    title={t('tooltips.openCommandPalette')}
+                    className="pointer-events-none absolute right-2 top-1/2 hidden -translate-y-1/2 items-center gap-0.5 rounded border border-border/60 bg-muted/40 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground md:inline-flex"
+                  >
+                    {MOD_KEY}
+                    <span>K</span>
+                  </kbd>
+                )}
+              </div>
+            </div>
+          ) : undefined}
         />
       )}
     </div>

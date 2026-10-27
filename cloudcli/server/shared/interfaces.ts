@@ -35,6 +35,8 @@ export interface IProviderRuntime {
     context: ProviderRuntimeContext,
   ): Promise<unknown>;
   abort(sessionId: string): boolean | Promise<boolean>;
+  /** App-facing live guidance; false means this provider requires a queued follow-up. */
+  steer?(sessionId: string, content: string): Promise<boolean>;
   permissions?: ProviderRuntimePermissionGateway;
 }
 
@@ -184,6 +186,18 @@ export interface IProviderMcp {
 export interface IProviderSessions {
   normalizeMessage(raw: unknown, sessionId: string | null): NormalizedMessage[];
   fetchHistory(sessionId: string, options?: FetchHistoryOptions): Promise<FetchHistoryResult>;
+
+  /**
+   * Transcript files `fetchHistory` reads besides the session's own
+   * `jsonl_path`, oldest first.
+   *
+   * Paginated providers stitch an earlier rollout into the current one, so the
+   * full transcript is not backed by `jsonl_path` alone. History caching keys
+   * on these too, which is what invalidates a cached page when an ancestor
+   * changes or is archived. Providers whose history is one file leave this
+   * undefined and are cached on `jsonl_path` alone.
+   */
+  historyDependencyPaths?(sessionId: string): Promise<string[]>;
 
   /**
    * Resolves where a conversation must resume from so that the turn identified

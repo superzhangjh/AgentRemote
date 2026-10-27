@@ -2,16 +2,23 @@ import express, { type Request, type Response } from 'express';
 
 import { providerAuthService } from '@/modules/providers/services/provider-auth.service.js';
 import { providerCapabilitiesService } from '@/modules/providers/services/provider-capabilities.service.js';
+import { providerCredentialsService } from '@/modules/providers/services/provider-credentials.service.js';
+import { credentialProfilesService } from '@/modules/providers/services/credential-profiles.service.js';
 import { providerMcpService } from '@/modules/providers/services/mcp.service.js';
 import { providerModelsService } from '@/modules/providers/services/provider-models.service.js';
+import { providerQuotaService } from '@/modules/providers/services/provider-quota.service.js';
+import { providerRuntimeService } from '@/modules/providers/services/provider-runtime.service.js';
 import { providerTokenUsageService } from '@/modules/providers/services/provider-token-usage.service.js';
 import { providerSkillsService } from '@/modules/providers/services/skills.service.js';
 import { sessionConversationsSearchService } from '@/modules/providers/services/session-conversations-search.service.js';
+import { sessionReadService } from '@/modules/providers/services/session-read.service.js';
 import { sessionsService } from '@/modules/providers/services/sessions.service.js';
 import { findOpenCodeServerConfig, listOpenCodeServers } from '@/modules/providers/list/opencode/opencode-server.js';
 import { broadcastSessionUpserted } from '@/modules/websocket/index.js';
 import type {
   CustomProviderModelInput,
+  CredentialProfileInput,
+  CredentialProfileKind,
   LLMProvider,
   McpScope,
   McpTransport,
@@ -22,6 +29,59 @@ import type {
 import { AppError, asyncHandler, createApiSuccessResponse } from '@/shared/utils.js';
 
 const router = express.Router();
+
+router.get(
+  '/quota',
+  asyncHandler(async (req: Request, res: Response) => {
+    const quota = await providerQuotaService.getAccountQuota(requireUserId(req));
+    res.json(createApiSuccessResponse(quota));
+  }),
+);
+
+// Redeems a Codex reset card. Registered before the `/:provider` routes so the
+// literal `quota` segment is never parsed as a provider id.
+router.post(
+  '/quota/codex/reset-credit',
+  asyncHandler(async (req: Request, res: Response) => {
+    const input = parseConsumeCodexResetCreditPayload(req.body);
+    const result = await providerQuotaService.consumeCodexResetCredit(input);
+    res.json(createApiSuccessResponse(result));
+  }),
+);
+
+// Server-stored provider API keys. The values are never returned; each entry is
+// masked to its last characters so the UI can show what is configured.
+router.get(
+  '/credentials',
+  asyncHandler(async (_req: Request, res: Response) => {
+    res.json(createApiSuccessResponse(providerCredentialsService.list()));
+  }),
+);
+
+router.put(
+  '/:provider/credentials',
+  asyncHandler(async (req: Request, res: Response) => {
+    const provider = parseProvider(req.params.provider);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const apiKey = typeof body.apiKey === 'string' ? body.apiKey : undefined;
+    const envVars = body.envVars && typeof body.envVars === 'object'
+      ? (body.envVars as Record<string, string>)
+      : undefined;
+    const result = providerCredentialsService.set(provider, {
+      ...(apiKey !== undefined ? { apiKey } : {}),
+      ...(envVars ? { envVars } : {}),
+    });
+    res.json(createApiSuccessResponse(result));
+  }),
+);
+
+router.delete(
+  '/:provider/credentials',
+  asyncHandler(async (req: Request, res: Response) => {
+    const provider = parseProvider(req.params.provider);
+    res.json(createApiSuccessResponse(providerCredentialsService.clear(provider)));
+  }),
+);
 
 const readPathParam = (value: unknown, name: string): string => {
   if (typeof value === 'string') {
@@ -63,6 +123,109 @@ const readOptionalQueryString = (value: unknown): string | undefined => {
   const normalized = value.trim();
   return normalized.length > 0 ? normalized : undefined;
 };
+
+/** The numeric user id the auth middleware attached; required by routes that scope writes to the caller. */
+const requireUserId = (req: Request): number => {
+  const raw = (req as Request & { user?: { id?: number | string } }).user?.id;
+  const numeric = Number(raw);
+  if (!Number.isInteger(numeric) || numeric <= 0) {
+    throw new AppError('Authentication required.', {
+      code: 'AUTH_REQUIRED',
+      statusCode: 401,
+    });
+  }
+
+  return numeric;
+};
+
+/** Private API-key sessions keep the existing routes but require their profile owner. */
+router.param('sessionId', (req, _res, next, value: string) => {
+  try {
+    credentialProfilesService.assertSessionAccess((req as Request & { user?: { id?: number | string } }).user?.id, value);
+    next();
+  } catch (error) { next(error); }
+});
+
+router.use((req, _res, next) => {
+  try {
+    const userId = (req as Request & { user?: { id?: number | string } }).user?.id;
+    const body = req.body && typeof req.body === 'object' ? req.body as Record<string, unknown> : {};
+    for (const id of [body.openCodeServerId, req.query.instanceId, req.query.openCodeServerId, req.query.serverId]) {
+      if (typeof id === 'string') credentialProfilesService.assertInstanceAccess(userId, id);
+    }
+    for (const id of [body.sessionId, req.query.sessionId, ...(Array.isArray(body.sessionIds) ? body.sessionIds : [])]) {
+      if (typeof id === 'string') credentialProfilesService.assertSessionAccess(userId, id);
+    }
+    next();
+  } catch (error) { next(error); }
+});
+
+function parseCredentialProfileInput(value: unknown, creating = false): Partial<CredentialProfileInput> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new AppError('API 配置需要使用 JSON 对象。', { code: 'INVALID_CREDENTIAL_INPUT', statusCode: 400 });
+  const body = value as Record<string, unknown>;
+  const input: Partial<CredentialProfileInput> = {};
+  for (const key of ['name', 'kind', 'baseUrl', 'defaultModel', 'apiKey'] as const) {
+    if (body[key] === undefined) continue;
+    if (typeof body[key] !== 'string') throw new AppError(`API 配置字段 ${key} 格式错误。`, { code: 'INVALID_CREDENTIAL_INPUT', statusCode: 400 });
+    Object.assign(input, { [key]: body[key] });
+  }
+  if (body.plan !== undefined) {
+    if (body.plan !== null && typeof body.plan !== 'string') throw new AppError('套餐格式错误。', { code: 'INVALID_CREDENTIAL_INPUT', statusCode: 400 });
+    input.plan = body.plan as string | null;
+  }
+  if (body.models !== undefined) {
+    if (!Array.isArray(body.models) || body.models.some((model) => typeof model !== 'string')) throw new AppError('模型列表格式错误。', { code: 'INVALID_CREDENTIAL_INPUT', statusCode: 400 });
+    input.models = (body.models as string[]).map((model) => model.trim());
+  }
+  if (creating && (!input.name || !input.kind || !input.apiKey)) throw new AppError('请填写配置名称、API 类型和 API Key。', { code: 'INVALID_CREDENTIAL_INPUT', statusCode: 400 });
+  return input;
+}
+
+/** Parses the pre-save model-discovery body for a kind, optional endpoint, and key. */
+function parseCredentialProfileDiscoveryInput(value: unknown): { kind: CredentialProfileKind; baseUrl?: string; apiKey: string } {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new AppError('API 配置需要使用 JSON 对象。', { code: 'INVALID_CREDENTIAL_INPUT', statusCode: 400 });
+  const body = value as Record<string, unknown>;
+  if (typeof body.kind !== 'string' || typeof body.apiKey !== 'string') throw new AppError('请选择 API 类型并提供 API Key。', { code: 'INVALID_CREDENTIAL_INPUT', statusCode: 400 });
+  if (body.baseUrl !== undefined && typeof body.baseUrl !== 'string') throw new AppError('API 配置字段 baseUrl 格式错误。', { code: 'INVALID_CREDENTIAL_INPUT', statusCode: 400 });
+  return { kind: body.kind as CredentialProfileKind, apiKey: body.apiKey, ...(body.baseUrl !== undefined ? { baseUrl: body.baseUrl } : {}) };
+}
+
+router.get('/credential-profiles/presets', asyncHandler(async (_req, res) => {
+  res.json(createApiSuccessResponse(credentialProfilesService.presets()));
+}));
+// Registered before the `:credentialId` routes so the literal segment is never read as an id.
+router.post('/credential-profiles/discover-models', asyncHandler(async (req, res) => {
+  const input = parseCredentialProfileDiscoveryInput(req.body);
+  const result = await credentialProfilesService.discoverModels(input);
+  res.json(createApiSuccessResponse(result));
+}));
+router.get('/credential-profiles', asyncHandler(async (req, res) => {
+  res.json(createApiSuccessResponse(credentialProfilesService.list(requireUserId(req))));
+}));
+router.post('/credential-profiles', asyncHandler(async (req, res) => {
+  const input = parseCredentialProfileInput(req.body, true) as CredentialProfileInput;
+  res.status(201).json(createApiSuccessResponse(credentialProfilesService.create(requireUserId(req), input)));
+}));
+router.patch('/credential-profiles/:credentialId', asyncHandler(async (req, res) => {
+  const input = parseCredentialProfileInput(req.body);
+  res.json(createApiSuccessResponse(await credentialProfilesService.update(requireUserId(req), readPathParam(req.params.credentialId, 'credentialId'), input)));
+}));
+router.delete('/credential-profiles/:credentialId', asyncHandler(async (req, res) => {
+  await credentialProfilesService.delete(requireUserId(req), readPathParam(req.params.credentialId, 'credentialId'));
+  res.json(createApiSuccessResponse({ deleted: true }));
+}));
+router.get('/credential-profiles/:credentialId/models', asyncHandler(async (req, res) => {
+  const models = await credentialProfilesService.models(requireUserId(req), readPathParam(req.params.credentialId, 'credentialId'), { refresh: req.query.refresh === 'true' });
+  res.json(createApiSuccessResponse({ models }));
+}));
+router.get('/credential-profiles/:credentialId/quota', asyncHandler(async (req, res) => {
+  const quota = await credentialProfilesService.quota(requireUserId(req), readPathParam(req.params.credentialId, 'credentialId'));
+  res.json(createApiSuccessResponse(quota));
+}));
+router.post('/credential-profiles/:credentialId/verify', asyncHandler(async (req, res) => {
+  const profile = await credentialProfilesService.verify(requireUserId(req), readPathParam(req.params.credentialId, 'credentialId'));
+  res.json(createApiSuccessResponse(profile));
+}));
 
 const parseOptionalBooleanQuery = (value: unknown, name: string): boolean | undefined => {
   if (value === undefined) {
@@ -288,6 +451,8 @@ const parseProvider = (value: unknown): LLMProvider => {
     normalized === 'claude'
     || normalized === 'codex'
     || normalized === 'cursor'
+    || normalized === 'gemini'
+    || normalized === 'antigravity'
     || normalized === 'opencode'
   ) {
     return normalized;
@@ -318,6 +483,35 @@ const parseSessionForkPayload = (payload: unknown): { upToAnchorId?: string; tit
   return {
     ...(upToAnchorId ? { upToAnchorId } : {}),
     ...(title ? { title } : {}),
+  };
+};
+
+/**
+ * Parses the handoff body: the target agent, plus whether the caller has
+ * agreed to compress a conversation that is too large for that agent.
+ */
+const parseSessionHandoffPayload = (payload: unknown): {
+  provider: LLMProvider;
+  allowOverLimit: boolean;
+  openCodeServerId?: string;
+  model?: string;
+} => {
+  if (!payload || typeof payload !== 'object') {
+    throw new AppError('Request body must be an object.', {
+      code: 'INVALID_REQUEST_BODY',
+      statusCode: 400,
+    });
+  }
+
+  const body = payload as Record<string, unknown>;
+  const openCodeServerId = typeof body.openCodeServerId === 'string' ? body.openCodeServerId.trim() : '';
+  const model = typeof body.model === 'string' ? body.model.trim() : '';
+
+  return {
+    provider: parseProvider(body.provider),
+    allowOverLimit: body.allowOverLimit === true,
+    ...(openCodeServerId ? { openCodeServerId } : {}),
+    ...(model ? { model } : {}),
   };
 };
 
@@ -550,6 +744,37 @@ const parseCustomProviderModelPayload = (payload: unknown): CustomProviderModelI
   }
 
   return { model, id };
+};
+
+/** Max length for the client-supplied reset-card idempotency key. */
+const MAX_RESET_CREDIT_IDEMPOTENCY_KEY = 200;
+
+/**
+ * Parses the reset-card redemption body: an idempotency key that names one
+ * logical attempt, plus an optional specific credit to redeem.
+ */
+const parseConsumeCodexResetCreditPayload = (payload: unknown): {
+  idempotencyKey: string;
+  creditId?: string;
+} => {
+  if (!payload || typeof payload !== 'object') {
+    throw new AppError('Request body must be an object.', {
+      code: 'INVALID_REQUEST_BODY',
+      statusCode: 400,
+    });
+  }
+
+  const body = payload as Record<string, unknown>;
+  const idempotencyKey = readOptionalQueryString(body.idempotencyKey);
+  if (!idempotencyKey || idempotencyKey.length > MAX_RESET_CREDIT_IDEMPOTENCY_KEY) {
+    throw new AppError('idempotencyKey is required and must be 200 characters or fewer.', {
+      code: 'CODEX_RESET_CREDIT_IDEMPOTENCY_KEY_REQUIRED',
+      statusCode: 400,
+    });
+  }
+
+  const creditId = readOptionalQueryString(body.creditId);
+  return creditId ? { idempotencyKey, creditId } : { idempotencyKey };
 };
 
 router.get(
@@ -807,8 +1032,14 @@ router.get(
   '/sessions/running',
   asyncHandler(async (req: Request, res: Response) => {
     const sessionId = typeof req.query.sessionId === 'string' ? req.query.sessionId.trim() : undefined;
-    const sessions = await sessionsService.listRunningSessions(sessionId);
-    res.json(createApiSuccessResponse({ sessions }));
+    const sessions = (await sessionsService.listRunningSessions(sessionId)).filter((session) => credentialProfilesService.canAccessSession(requireUserId(req), session.sessionId));
+    // Unread ids ride along with the activity poll so the agent switcher can
+    // dot a background agent that finished while this device was away, without
+    // a second request or a provider-filtered project fetch. Runs still in
+    // flight are dropped: their transcript is unread while it streams.
+    const runningSessionIds = new Set(sessions.map((session) => session.sessionId));
+    const unread = sessionReadService.listUnreadSessions(requireUserId(req), runningSessionIds);
+    res.json(createApiSuccessResponse({ sessions, unread }));
   }),
 );
 
@@ -818,15 +1049,17 @@ router.get(
     const limit = parseBoundedIntegerQuery(req.query.limit, 'limit', 40, 1, 100);
     const offset = parseBoundedIntegerQuery(req.query.offset, 'offset', 0, 0);
     const provider = req.query.provider ? parseProvider(req.query.provider) : undefined;
-    const page = sessionsService.listRecentSessions(limit, offset, provider);
+    const userId = (req as Request & { user?: { id?: number | string } }).user?.id ?? null;
+    const page = await sessionsService.listRecentSessions(limit, offset, provider, userId);
     res.json(createApiSuccessResponse(page));
   }),
 );
 
 router.get(
   '/sessions/archived',
-  asyncHandler(async (_req: Request, res: Response) => {
-    const sessions = sessionsService.listArchivedSessions();
+  asyncHandler(async (req: Request, res: Response) => {
+    const userId = (req as Request & { user?: { id?: number | string } }).user?.id ?? null;
+    const sessions = sessionsService.listArchivedSessions().filter((session) => credentialProfilesService.canAccessSession(userId, session.sessionId));
     res.json(createApiSuccessResponse({ sessions }));
   }),
 );
@@ -845,6 +1078,33 @@ router.get(
   asyncHandler(async (req: Request, res: Response) => {
     const sessionId = parseSessionId(req.params.sessionId);
     const result = await providerTokenUsageService.getSessionTokenUsage(sessionId);
+    res.json(createApiSuccessResponse(result));
+  }),
+);
+
+/**
+ * Marks one session read for the caller, clearing the sidebar's unread dot on
+ * every device. The client sends this when it opens a session and when a run it
+ * is watching settles, so a session read while viewed is not reported unread
+ * after the next cold start.
+ */
+router.post(
+  '/sessions/:sessionId/read',
+  asyncHandler(async (req: Request, res: Response) => {
+    const sessionId = parseSessionId(req.params.sessionId);
+    sessionReadService.markSessionRead(requireUserId(req), sessionId);
+    res.json(createApiSuccessResponse({ sessionId }));
+  }),
+);
+
+// Read-only size estimate for handing this session off to another agent. Kept
+// before the generic `:sessionId` route so its literal path wins.
+router.get(
+  '/sessions/:sessionId/handoff-preview',
+  asyncHandler(async (req: Request, res: Response) => {
+    const sessionId = parseSessionId(req.params.sessionId);
+    const provider = parseProvider(req.query.provider);
+    const result = await sessionsService.previewHandoff(sessionId, provider);
     res.json(createApiSuccessResponse(result));
   }),
 );
@@ -908,6 +1168,21 @@ router.post(
   }),
 );
 
+// Hands the conversation off to a different agent in a new session, carrying
+// the transcript over as context for that agent's first run.
+router.post(
+  '/sessions/:sessionId/handoff',
+  asyncHandler(async (req: Request, res: Response) => {
+    const sessionId = parseSessionId(req.params.sessionId);
+    const result = await sessionsService.handoffSessionById(
+      sessionId,
+      parseSessionHandoffPayload(req.body),
+      providerRuntimeService,
+    );
+    res.status(201).json(createApiSuccessResponse(result));
+  }),
+);
+
 router.put(
   '/sessions/:sessionId',
   asyncHandler(async (req: Request, res: Response) => {
@@ -958,7 +1233,9 @@ router.get('/search/sessions', asyncHandler(async (req: Request, res: Response) 
       signal: abortController.signal,
       onTitleResults: (titleResults) => {
         if (!closed) {
-          res.write(`event: title-results\ndata: ${JSON.stringify({ titleResults })}\n\n`);
+          const userId = (req as Request & { user?: { id?: number | string } }).user?.id ?? null;
+          const visibleTitles = titleResults.filter((session) => credentialProfilesService.canAccessSession(userId, session.sessionId));
+          res.write(`event: title-results\ndata: ${JSON.stringify({ titleResults: visibleTitles })}\n\n`);
         }
       },
       onProgress: ({ projectResult, totalMatches, scannedProjects, totalProjects }) => {

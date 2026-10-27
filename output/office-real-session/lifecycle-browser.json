@@ -1,0 +1,22 @@
+{
+  "originalTask": "c8113d98-520d-4e98-85fa-224714dd3c04",
+  "teamTask": "3274e76a-e77a-4eeb-acec-d4f78670c60f",
+  "logs": [
+    {
+      "path": "/api/tasks/3274e76a-e77a-4eeb-acec-d4f78670c60f/stop",
+      "status": 200
+    },
+    {
+      "path": "/api/tasks/c8113d98-520d-4e98-85fa-224714dd3c04/message",
+      "status": 200
+    },
+    {
+      "path": "/api/tasks/c8113d98-520d-4e98-85fa-224714dd3c04/stop",
+      "status": 200
+    },
+    {
+      "path": "/api/tasks/c8113d98-520d-4e98-85fa-224714dd3c04/message",
+      "status": 200
+    }
+  ]
+}

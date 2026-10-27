@@ -162,14 +162,12 @@ describe('persisted session store', () => {
 
 const project = { projectId: 'project-a', path: '/repo', fullPath: '/repo', displayName: 'Repo', isStarred: false } as Project;
 const session = { id: 'session-a', provider: 'claude' } as ProjectSession;
-const resetStreamingState = vi.fn();
-
 function renderSession() {
   return renderHook(({ isActive, selectedSession }) => {
     const store = useSessionStore('account-a');
     return useChatSessionState({
       isActive, selectedSession, selectedProject: project, sessionStore: store, ws: null,
-      sendMessage: vi.fn(), resetStreamingState, statusCheckSentAtRef: { current: new Map() },
+      sendMessage: vi.fn(), statusCheckSentAtRef: { current: new Map() },
       lastSeqRef: { current: new Map() },
     });
   }, { initialProps: { isActive: true, selectedSession: session } });
@@ -199,6 +197,18 @@ describe('automatic session history loading', () => {
     expect(view.result.current.chatMessages).toHaveLength(250);
     expect(sessionMessages).toHaveBeenCalledTimes(1);
     expect(sessionMessages).toHaveBeenCalledWith('session-a', { limit: 20, offset: 0 }, expect.anything());
+  });
+
+  it('restores older history when a previously complete cache omitted inherited messages', async () => {
+    const messages = Array.from({ length: 120 }, (_, index) => row(index));
+    seed(messages.slice(-20), { fetchedAt: Date.now() - 60_000 });
+    sessionMessages.mockResolvedValueOnce(response(messages.slice(-20), true, messages.length))
+      .mockResolvedValueOnce(response(messages));
+    const view = renderSession();
+    await act(async () => {});
+    expect(view.result.current.chatMessages).toHaveLength(120);
+    expect(view.result.current.hasMoreMessages).toBe(false);
+    expect(sessionMessages).toHaveBeenCalledWith('session-a', { limit: null, offset: 0 }, expect.anything());
   });
 
   it('automatically finishes a partial disk cache without a click', async () => {

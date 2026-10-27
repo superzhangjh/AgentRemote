@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 import { getConnection } from '@/modules/database/connection.js';
 import { projectsDb } from '@/modules/database/repositories/projects.db.js';
+import type { SessionRunOutcome } from '@/shared/types.js';
 import { normalizeProjectPath } from '@/shared/utils.js';
 
 type SessionRow = {
@@ -12,12 +13,25 @@ type SessionRow = {
   project_path: string | null;
   jsonl_path: string | null;
   custom_name: string | null;
+  /** Whether the user explicitly renamed this session in the app. */
+  is_name_customized: number;
   /** Model this session runs with; NULL until the app records one for it. */
   model: string | null;
   /** Reasoning effort this session runs with; NULL until the app records one. */
   effort: string | null;
+  /**
+   * Why this session's most recent run did not succeed: 'error' or
+   * 'interrupted'. NULL once a run succeeds or a new run starts.
+   */
+  last_run_outcome?: string | null;
   /** The app session this one was branched from; NULL unless it is a fork. */
   forked_from_session_id: string | null;
+  /** The app session this one was handed off from; NULL unless it is a handoff. */
+  handoff_from_session_id?: string | null;
+  /** The task this execution session belongs to; NULL until migrated. */
+  task_id?: string | null;
+  /** This session's role in its task: 'main' | 'execution' (boss/worker later). */
+  role?: string | null;
   isArchived: number;
   created_at: string;
   updated_at: string;
@@ -29,7 +43,21 @@ type RecentSessionsPage = {
 };
 
 const SESSION_ROW_COLUMNS =
-  'session_id, provider, provider_session_id, open_code_server_id, project_path, jsonl_path, custom_name, model, effort, forked_from_session_id, isArchived, created_at, updated_at';
+  'session_id, provider, provider_session_id, open_code_server_id, project_path, jsonl_path, custom_name, is_name_customized, model, effort, last_run_outcome, forked_from_session_id, handoff_from_session_id, task_id, role, isArchived, created_at, updated_at';
+
+/**
+ * Sidebar visibility filter for task-layered sessions.
+ *
+ * Only a task's current primary session is a top-level sidebar entry. The
+ * sessions a task switched away from stay in the table — their transcripts must
+ * remain reachable from the task timeline and a switch back resumes them — but
+ * they must not reappear as duplicate conversations. Sessions with no task yet
+ * (rows created before lazy assignment) are always visible, so this filter is a
+ * no-op for every conversation that never switched agents.
+ */
+const TASK_PRIMARY_VISIBILITY_CLAUSE = `
+  (sessions.task_id IS NULL OR trim(sessions.task_id) = ''
+   OR sessions.session_id = (SELECT t.primary_session_id FROM tasks t WHERE t.task_id = sessions.task_id AND t.status <> 'archived'))`;
 
 const SQLITE_UTC_TIMESTAMP_REGEX = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/;
 
@@ -72,6 +100,7 @@ function normalizeProjectPathForProvider(provider: string, projectPath: string):
   return normalizeProjectPath(projectPath);
 }
 
+/** Used by providers, projects, websocket and notifications to persist session metadata. */
 export const sessionsDb = {
   /**
    * Upserts one session row discovered on disk by a provider synchronizer.
@@ -80,8 +109,9 @@ export const sessionsDb = {
    * `provider_session_id` so a session that was first created by the app
    * (with an app-allocated `session_id`) is updated in place once its
    * transcript shows up on disk, instead of producing a duplicate row. An
-   * app-created row keeps its existing name; synchronizer names only update
-   * rows that were themselves created by indexing provider storage.
+   * app-created row keeps its existing name for transcript-based providers.
+   * OpenCode owns live titles, so those rows follow the provider until the
+   * user explicitly renames the session in the app.
    */
   createSession(
     providerSessionId: string,
@@ -118,7 +148,8 @@ export const sessionsDb = {
            jsonl_path = ?,
            isArchived = CASE WHEN ? IS NULL OR julianday(?) > julianday(updated_at) THEN 0 ELSE isArchived END,
            custom_name = CASE
-             WHEN session_id <> provider_session_id AND custom_name IS NOT NULL THEN custom_name
+             WHEN provider = 'opencode' AND is_name_customized = 1 THEN custom_name
+             WHEN provider <> 'opencode' AND session_id <> provider_session_id AND custom_name IS NOT NULL THEN custom_name
              ELSE COALESCE(?, custom_name)
            END
          WHERE session_id = ?`
@@ -153,7 +184,8 @@ export const sessionsDb = {
          jsonl_path = excluded.jsonl_path,
          isArchived = CASE WHEN ? IS NULL OR julianday(excluded.updated_at) > julianday(sessions.updated_at) THEN 0 ELSE sessions.isArchived END,
          custom_name = CASE
-           WHEN sessions.session_id <> sessions.provider_session_id AND sessions.custom_name IS NOT NULL
+           WHEN sessions.provider = 'opencode' AND sessions.is_name_customized = 1 THEN sessions.custom_name
+           WHEN sessions.provider <> 'opencode' AND sessions.session_id <> sessions.provider_session_id AND sessions.custom_name IS NOT NULL
              THEN sessions.custom_name
            ELSE COALESCE(excluded.custom_name, sessions.custom_name)
          END`
@@ -199,6 +231,55 @@ export const sessionsDb = {
     ).run(sessionId, provider, openCodeServerId ?? null, customName ?? null, normalizedProjectPath);
 
     return sessionId;
+  },
+
+  /**
+   * Inserts a session created by handing an existing conversation off to a
+   * different agent.
+   *
+   * Like `createAppSession` the provider-native id stays NULL until the target
+   * runtime announces one, but the carried-over conversation is stored on the
+   * row so the first run can prepend it and then clear it. `handoffFromSessionId`
+   * is informational only — the source session is left untouched.
+   */
+  createHandoffSession(input: {
+    sessionId: string;
+    provider: string;
+    projectPath: string;
+    customName: string;
+    handoffFromSessionId: string;
+    /** Pinned OpenCode instance for an OpenCode handoff; NULL for other providers. */
+    openCodeServerId?: string | null;
+    /** The task this execution session joins; omitted by the legacy handoff path. */
+    taskId?: string | null;
+    /** This session's role within its task; defaults to 'execution'. */
+    role?: string | null;
+  }): string {
+    const db = getConnection();
+    const normalizedProjectPath = normalizeProjectPathForProvider(input.provider, input.projectPath);
+
+    projectsDb.createProjectPath(normalizedProjectPath);
+
+    // is_name_customized = 1: the name is "<source title> → <agent>" and must
+    // survive the OpenCode synchronizer, which otherwise replaces it with a
+    // title generated from the injected handoff context.
+    db.prepare(
+      `INSERT INTO sessions (session_id, provider, provider_session_id, open_code_server_id, custom_name, is_name_customized, project_path, jsonl_path, handoff_from_session_id, task_id, role, isArchived, created_at, updated_at)
+       VALUES (?, ?, NULL, ?, ?, 1, ?, NULL, ?, ?, ?, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`
+    ).run(
+      input.sessionId,
+      input.provider,
+      input.openCodeServerId ?? null,
+      input.customName,
+      normalizedProjectPath,
+      input.handoffFromSessionId,
+      input.taskId ?? null,
+      // A session created under a task is an execution session within it; the
+      // legacy handoff (no task) stands alone, so it is that task's main agent.
+      input.role ?? (input.taskId ? 'execution' : 'main'),
+    );
+
+    return input.sessionId;
   },
 
   /** The OpenCode synchronizer records which discovered instance owns an imported session. */
@@ -455,13 +536,53 @@ export const sessionsDb = {
     ).run(effort, sessionId);
   },
 
-  updateSessionCustomName(sessionId: string, customName: string): void {
+  /**
+   * Records why a session's most recent run did not succeed.
+   *
+   * Pass `null` when a run succeeds or a new run starts, so a reloaded client
+   * stops offering to resend a turn that no longer needs it. Kept on the
+   * session row (rather than the transient `chat_runs` row, which is deleted on
+   * completion) because it must outlive the run itself.
+   */
+  setLastRunOutcome(sessionId: string, outcome: SessionRunOutcome | null): void {
     const db = getConnection();
     db.prepare(
       `UPDATE sessions
-       SET custom_name = ?
+       SET last_run_outcome = ?
        WHERE session_id = ?`
-    ).run(customName, sessionId);
+    ).run(outcome, sessionId);
+  },
+
+  /**
+   * The model the user most recently ran a provider with.
+   *
+   * A handoff that arrives without an explicit model reuses this rather than
+   * the provider catalog default, which for OpenCode is a free model with a
+   * hard usage cap. Returns null when the provider has no modelled session yet.
+   */
+  getLatestSessionModel(provider: string): string | null {
+    const db = getConnection();
+    const row = db
+      .prepare(
+        `SELECT model FROM sessions
+         WHERE provider = ? AND model IS NOT NULL AND trim(model) <> ''
+         ORDER BY datetime(COALESCE(updated_at, created_at)) DESC, session_id DESC
+         LIMIT 1`
+      )
+      .get(provider) as { model: string } | undefined;
+
+    return row?.model ?? null;
+  },
+
+  /** The rename service marks explicit user edits; provider indexers only refresh the title. */
+  updateSessionCustomName(sessionId: string, customName: string, isUserRename = false): void {
+    const db = getConnection();
+    db.prepare(
+      `UPDATE sessions
+       SET custom_name = ?,
+           is_name_customized = CASE WHEN ? THEN 1 ELSE is_name_customized END
+       WHERE session_id = ?`
+    ).run(customName, isUserRename ? 1 : 0, sessionId);
   },
 
   getSessionById(sessionId: string, provider?: string): SessionRow | null {
@@ -560,33 +681,40 @@ export const sessionsDb = {
    * and correctly ordered across projects instead of flattening only the
    * per-project slices already loaded by the client.
    */
-  getRecentSessionsPage(limit: number, offset: number, provider?: string): RecentSessionsPage {
+  getRecentSessionsPage(limit: number, offset: number, provider?: string, userId?: number | string | null): RecentSessionsPage {
     const db = getConnection();
     const visibilityClause = `
       sessions.isArchived = 0
       AND (projects.isArchived IS NULL OR projects.isArchived = 0)
+      AND ${TASK_PRIMARY_VISIBILITY_CLAUSE}
     `;
     const providerClause = provider ? ' AND sessions.provider = ?' : '';
     const providerArgs = provider ? [provider] : [];
+    const ownerClause = userId !== undefined ? ` AND (
+      sessions.open_code_server_id IS NULL OR sessions.open_code_server_id NOT LIKE 'credential:%'
+      OR EXISTS (SELECT 1 FROM user_credentials WHERE credential_type = 'agentremote_api_profile'
+        AND user_id = ? AND 'credential:credential-' || id = sessions.open_code_server_id)
+    )` : '';
+    const queryArgs = [...providerArgs, ...(userId !== undefined ? [userId] : [])];
     const rows = db
       .prepare(
         `SELECT sessions.*
          FROM sessions
          LEFT JOIN projects ON projects.project_path = sessions.project_path
-         WHERE ${visibilityClause}${providerClause}
+         WHERE ${visibilityClause}${providerClause}${ownerClause}
          ORDER BY julianday(COALESCE(sessions.updated_at, sessions.created_at)) DESC,
                   sessions.session_id DESC
          LIMIT ? OFFSET ?`
       )
-      .all(...providerArgs, limit, offset) as SessionRow[];
+      .all(...queryArgs, limit, offset) as SessionRow[];
     const countRow = db
       .prepare(
         `SELECT COUNT(*) AS count
          FROM sessions
          LEFT JOIN projects ON projects.project_path = sessions.project_path
-         WHERE ${visibilityClause}${providerClause}`
+         WHERE ${visibilityClause}${providerClause}${ownerClause}`
       )
-      .get(...providerArgs) as { count: number } | undefined;
+      .get(...queryArgs) as { count: number } | undefined;
 
     return {
       sessions: normalizeSessionRows(rows),
@@ -620,7 +748,8 @@ export const sessionsDb = {
         `SELECT ${SESSION_ROW_COLUMNS}
          FROM sessions
          WHERE project_path = ?
-           AND isArchived = 0`
+           AND isArchived = 0
+           AND ${TASK_PRIMARY_VISIBILITY_CLAUSE}`
       )
       .all(normalizedProjectPath) as SessionRow[];
 
@@ -655,6 +784,7 @@ export const sessionsDb = {
          FROM sessions
          WHERE project_path = ?
            AND isArchived = 0
+           AND ${TASK_PRIMARY_VISIBILITY_CLAUSE}
            ${providerClause}
          ORDER BY datetime(COALESCE(updated_at, created_at)) DESC, session_id DESC
          LIMIT ? OFFSET ?`
@@ -673,7 +803,8 @@ export const sessionsDb = {
         `SELECT COUNT(*) AS count
          FROM sessions
          WHERE project_path = ?
-           AND isArchived = 0${providerClause}`
+           AND isArchived = 0
+           AND ${TASK_PRIMARY_VISIBILITY_CLAUSE}${providerClause}`
       )
       .get(normalizedProjectPath, ...(provider ? [provider] : [])) as { count: number } | undefined;
 

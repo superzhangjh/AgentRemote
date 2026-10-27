@@ -1,3 +1,4 @@
+import { showWebDialog } from '@/shared/ui/webDialog';
 import { useState } from 'react';
 
 import { cn } from '@/shared/utils';
@@ -43,7 +44,7 @@ export default function PrdEditorWorkspace({
 
   const handleOpenGenerateTasks = () => {
     if (!content.trim()) {
-      alert('Please add content to the PRD before generating tasks.');
+      void showWebDialog('Please add content to the PRD before generating tasks.');
       return;
     }
 

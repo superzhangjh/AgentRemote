@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { closeConnection, initializeDatabase, sessionsDb } from '@/modules/database/index.js';
+import { chatRunsDb, closeConnection, initializeDatabase, sessionsDb } from '@/modules/database/index.js';
 import { sessionsService } from '@/modules/providers/index.js';
+import { getGlobalImageAssetsDir } from '@/shared/image-attachments.js';
 import { handleChatConnection } from '@/modules/websocket/services/chat-websocket.service.js';
 import { chatRunRegistry } from '@/modules/websocket/services/chat-run-registry.service.js';
 import { connectedClients } from '@/modules/websocket/services/websocket-state.service.js';
@@ -155,6 +156,42 @@ test('an edit resumes through the turn before the one being replaced', async () 
     // Inclusive of the row it names, so this is the last turn KEPT.
     assert.equal(runs[0].options.resumeAnchorId, 'e-a1');
     assert.equal(runs[0].options.resumeFromScratch, false);
+  });
+});
+
+test('a normal send is persisted while it runs so a restart can resume it', async () => {
+  await withGateway('claude', async ({ socket }) => {
+    holdTheNextRun();
+    socket.emit('message', JSON.stringify({
+      type: 'chat.send',
+      sessionId: SESSION_ID,
+      content: 'a long deploy',
+      options: { model: 'claude-opus-5' },
+    }));
+    await waitFor(() => chatRunsDb.listInterrupted().length === 1);
+
+    const row = chatRunsDb.listInterrupted()[0];
+    assert.equal(row.content, 'a long deploy');
+    assert.equal(JSON.parse(row.options).model, 'claude-opus-5');
+
+    // Settling the turn clears the row, so it is not resumed on the next boot.
+    releaseHeldRun?.();
+    await waitFor(() => chatRunsDb.listInterrupted().length === 0);
+  });
+});
+
+test('an edit-send is not persisted, because replaying its rewind is not safe', async () => {
+  await withGateway('claude', async ({ socket, runs }) => {
+    holdTheNextRun();
+    socket.emit('message', JSON.stringify({
+      type: 'chat.edit-send',
+      sessionId: SESSION_ID,
+      anchorId: 'e-u2',
+      content: 'a replacement turn',
+    }));
+    await waitFor(() => runs.length === 1);
+
+    assert.equal(chatRunsDb.listInterrupted().length, 0);
   });
 });
 
@@ -314,4 +351,39 @@ test('a provider that has to branch to rewind is rewound before the run, not dur
     assert.ok(socket.frames.some((frame) => frame.kind === 'history_truncated'));
     assert.equal(truncatedBeforeRewind, true);
   }, CODEX_TRANSCRIPT_ROWS);
+});
+
+test('a path-delivery provider receives attachment paths in the command instead of native content', async () => {
+  const assetsRoot = getGlobalImageAssetsDir();
+  await mkdir(assetsRoot, { recursive: true });
+  const asset = path.join(assetsRoot, `gateway-path-image-${Date.now()}.png`);
+  const fileAsset = path.join(assetsRoot, `gateway-path-file-${Date.now()}.txt`);
+  await writeFile(asset, 'image-bytes');
+  await writeFile(fileAsset, 'file-bytes');
+  try {
+    await withGateway('cursor', async ({ socket, runs }) => {
+      socket.emit('message', JSON.stringify({
+        type: 'chat.send',
+        sessionId: SESSION_ID,
+        content: '看看这张图和附件',
+        options: {
+          images: [{ path: asset, name: '截图.png', mimeType: 'image/png' }],
+          files: [{ path: fileAsset, name: 'notes.txt', mimeType: 'text/plain' }],
+        },
+      }));
+      await waitFor(() => runs.length === 1);
+
+      assert.match(runs[0].command, /<images_input>/);
+      assert.match(runs[0].command, /<files_input>/);
+      assert.ok(runs[0].command.includes(asset));
+      assert.ok(runs[0].command.includes(fileAsset));
+      assert.deepEqual(runs[0].options.images, []);
+      assert.deepEqual(runs[0].options.files, []);
+      assert.equal(runs[0].options.imageDelivery, 'path');
+      assert.equal(runs[0].options.fileDelivery, 'path');
+    });
+  } finally {
+    await rm(asset, { force: true });
+    await rm(fileAsset, { force: true });
+  }
 });

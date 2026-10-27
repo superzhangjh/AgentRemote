@@ -26,20 +26,23 @@ const initialState: LoginFormState = {
  */
 export default function LoginForm() {
   const { t } = useTranslation('auth');
-  const { error: sessionError, login } = useAuth();
+  const { error: sessionError, login, clearError } = useAuth();
 
   const [formState, setFormState] = useState<LoginFormState>(initialState);
   const [errorMessage, setErrorMessage] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const updateField = useCallback((field: keyof LoginFormState, value: string) => {
+    if (errorMessage) setErrorMessage('');
+    if (sessionError) clearError();
     setFormState((previous) => ({ ...previous, [field]: value }));
-  }, []);
+  }, [clearError, errorMessage, sessionError]);
 
   const handleSubmit = useCallback(
     async (event: FormEvent<HTMLFormElement>) => {
       event.preventDefault();
       setErrorMessage('');
+      clearError();
 
       // Keep form validation local so each auth screen owns its own UI feedback.
       if (!formState.username.trim() || !formState.password) {
@@ -54,7 +57,7 @@ export default function LoginForm() {
       }
       setIsSubmitting(false);
     },
-    [formState.password, formState.username, login, t],
+    [clearError, formState.password, formState.username, login, t],
   );
 
   return (

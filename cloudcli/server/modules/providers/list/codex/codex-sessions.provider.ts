@@ -1,4 +1,5 @@
 import fsSync from 'node:fs';
+import os from 'node:os';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import readline from 'node:readline';
@@ -208,7 +209,7 @@ function extractCodexTextContent(content: unknown): string {
 
       const record = item as AnyRecord;
       if (
-        (record.type === 'input_text' || record.type === 'output_text' || record.type === 'text')
+        (record.type === 'input_text' || record.type === 'output_text' || record.type === 'text' || record.type === 'Text')
         && typeof record.text === 'string'
       ) {
         return record.text;
@@ -218,6 +219,31 @@ function extractCodexTextContent(content: unknown): string {
     })
     .filter(Boolean)
     .join('\n');
+}
+
+/** Async Codex deliveries use `title` and string options rather than the blocking question schema. */
+function readCodexAsyncQuestions(value: unknown): NormalizedMessage['asyncQuestions'] {
+  if (!Array.isArray(value)) return undefined;
+  const questions: NonNullable<NormalizedMessage['asyncQuestions']> = [];
+  for (const entry of value) {
+    const record = readObjectRecord(entry);
+    const question = readNonEmptyString(record?.question) ?? readNonEmptyString(record?.title);
+    if (!record || !question) continue;
+    const options = (Array.isArray(record.options) ? record.options : []).flatMap((entry) => {
+      if (typeof entry === 'string' && entry.trim()) return [{ label: entry }];
+      const option = readObjectRecord(entry);
+      return typeof option?.label === 'string' && option.label.trim()
+        ? [{ label: option.label, ...(readNonEmptyString(option.description) ? { description: option.description } : {}) }]
+        : [];
+    });
+    questions.push({ question, ...(readNonEmptyString(record.header) ? { header: record.header } : {}), options, multiSelect: false });
+  }
+  return questions.length > 0 ? questions : undefined;
+}
+
+/** Prose fallback also keeps questions readable in exported transcripts. */
+function asyncQuestionsText(questions: NonNullable<NormalizedMessage['asyncQuestions']>): string {
+  return questions.map((question) => [question.question, ...question.options.map((option) => `- ${option.label}`)].join('\n')).join('\n\n');
 }
 
 /**
@@ -565,17 +591,46 @@ type CodexShellOutput = {
 };
 
 /**
- * Strips the two nested envelopes Codex wraps shell output in.
+ * Strips the nested envelopes Codex wraps shell output in.
  *
- * The outer one reports on the sandbox *script* (`Script completed`, its wall
- * time, and `Output:`); the inner one reports on the *command* (`Exit code`,
- * its own wall time, an optional line count). Neither is useful in a chat
- * transcript, but the exit code decides whether the row is shown as failed, so
- * it is lifted out before the text is discarded.
+ * Two envelopes reach a persisted transcript. `exec` scripts use the older
+ * sandbox-script one (`Script completed`, wall time, `Output:`); the newer
+ * `exec_command` / `write_stdin` function calls use a chunk one (`Chunk ID`,
+ * wall time, `Process running with session ID` / `Process exited with code`,
+ * `Original token count`, `Output:`). An exit code decides whether the row is
+ * shown as failed, and a running session id is what lets the transcript fold
+ * later `write_stdin` polls back into the command they belong to, so both are
+ * lifted out before the envelope text is discarded.
  *
  * Exported for tests.
  */
 export function cleanCodexShellOutput(rawOutput: string): CodexShellOutput {
+  const chunkMatch = /^Chunk ID:[^\n]*\n?/i.exec(rawOutput);
+  if (chunkMatch) {
+    // Function-call envelope. Its line order is fixed: wall time, then the
+    // process state, then token count and `Output:`.
+    let output = rawOutput.slice(chunkMatch[0].length);
+    output = output.replace(/^Wall time[^\n]*\n?/i, '');
+
+    let exitCode: number | undefined;
+    let runningCellId: string | undefined;
+    const runningMatch = /^Process running with session ID\s+(\S+)[^\n]*\n?/i.exec(output);
+    if (runningMatch) {
+      runningCellId = runningMatch[1];
+      output = output.slice(runningMatch[0].length);
+    } else {
+      const exitedMatch = /^Process exited with code\s*(-?\d+)[^\n]*\n?/i.exec(output);
+      if (exitedMatch) {
+        exitCode = Number.parseInt(exitedMatch[1], 10);
+        output = output.slice(exitedMatch[0].length);
+      }
+    }
+
+    output = output.replace(/^Original token count:[^\n]*\n?/i, '');
+    output = output.replace(/^Output:\s*\n?/i, '');
+    return { output, exitCode, runningCellId, truncated: false };
+  }
+
   let output = rawOutput;
   let exitCode: number | undefined;
   let runningCellId: string | undefined;
@@ -866,20 +921,39 @@ function parseCodexSubagentMessage(payload: AnyRecord): {
 }
 
 /**
- * Codex names a spawned agent's rollout file `rollout-<timestamp>-<threadId>`
- * and writes it next to the parent's. Look there first, then widen to the
- * enclosing day/month directories so a run that crosses midnight still
- * resolves, and give up rather than walking the whole archive.
+ * Codex names a rollout file `rollout-<timestamp>-<threadId>.jsonl`. A thread
+ * that is itself a fork appends its parent's id first and joins the two with an
+ * underscore (`rollout-<timestamp>-<ancestorId>_<threadId>.jsonl`), so the id a
+ * child references can sit behind either `-` or `_`.
+ */
+function codexRolloutSuffixes(threadId: string): string[] {
+  return [`-${threadId}.jsonl`, `_${threadId}.jsonl`];
+}
+
+/**
+ * Resolves the rollout that backs a Codex thread referenced by another file.
+ *
+ * Used both for spawned agents and for paginated history, so a miss means a
+ * transcript reads as missing rather than merely incomplete. The filename is
+ * tried first because it resolves the common case without reading any file:
+ * next to the referencing file, then the enclosing day/month directories so a
+ * run that crosses midnight still resolves, then `~/.codex/archived_sessions`,
+ * where Codex moves old rollouts out of the sessions tree entirely.
+ *
+ * Filename matching is only a guess, though — Codex has changed how it names
+ * forks, and a parent that is itself a fork is `.` `_<id>.jsonl`. When every
+ * filename guess misses, the thread id is looked up in an index built from the
+ * rollouts' own `session_meta`, which no naming change can break.
  */
 async function findCodexSubagentRollout(
   parentFilePath: string,
   agentThreadId: string,
 ): Promise<string | null> {
-  const suffix = `-${agentThreadId}.jsonl`;
+  const suffixes = codexRolloutSuffixes(agentThreadId);
   let directory = path.dirname(parentFilePath);
 
   for (let level = 0; level <= SUBAGENT_LOOKUP_PARENT_LEVELS; level += 1) {
-    const match = await findFileWithSuffix(directory, suffix, level === 0 ? 0 : level);
+    const match = await findFileWithSuffix(directory, suffixes, level === 0 ? 0 : level);
     if (match) {
       return match;
     }
@@ -890,11 +964,21 @@ async function findCodexSubagentRollout(
     directory = parent;
   }
 
-  return null;
+  const archived = await findFileWithSuffix(
+    path.join(os.homedir(), '.codex', 'archived_sessions'),
+    suffixes,
+    1,
+  );
+  if (archived) {
+    return archived;
+  }
+
+  const index = await getCodexRolloutIndex();
+  return index.get(agentThreadId) ?? null;
 }
 
-/** Depth-limited search for a file whose name ends with `suffix`. */
-async function findFileWithSuffix(directory: string, suffix: string, depth: number): Promise<string | null> {
+/** Depth-limited search for a file whose name ends with any of `suffixes`. */
+async function findFileWithSuffix(directory: string, suffixes: string[], depth: number): Promise<string | null> {
   let entries;
   try {
     entries = await fsp.readdir(directory, { withFileTypes: true });
@@ -908,7 +992,7 @@ async function findFileWithSuffix(directory: string, suffix: string, depth: numb
       subdirectories.push(path.join(directory, entry.name));
       continue;
     }
-    if (entry.name.endsWith(suffix)) {
+    if (suffixes.some((suffix) => entry.name.endsWith(suffix))) {
       return path.join(directory, entry.name);
     }
   }
@@ -918,13 +1002,150 @@ async function findFileWithSuffix(directory: string, suffix: string, depth: numb
   }
 
   for (const subdirectory of subdirectories) {
-    const match = await findFileWithSuffix(subdirectory, suffix, depth - 1);
+    const match = await findFileWithSuffix(subdirectory, suffixes, depth - 1);
     if (match) {
       return match;
     }
   }
 
   return null;
+}
+
+/**
+ * How long an index of rollouts-by-thread-id is trusted before it is rebuilt.
+ *
+ * Short enough that a fork created after this process started is found within
+ * one history read, long enough that the (bounded) directory walk is not
+ * repeated for every render of a paginated transcript.
+ */
+const CODEX_ROLLOUT_INDEX_TTL_MS = 30_000;
+
+/** Cap on remembered Codex homes; production has one, the tests patch many. */
+const CODEX_ROLLOUT_INDEX_MAX_HOMES = 16;
+
+type CodexRolloutIndex = {
+  builtAt: number;
+  byThreadId: Map<string, string>;
+};
+
+/**
+ * Rollout paths by the thread id inside each rollout's `session_meta`, keyed by
+ * Codex home directory.
+ *
+ * The filename search resolves the common case without opening a file, but it
+ * is a guess about Codex's naming. Reading every rollout's first line once per
+ * TTL replaces that guess with the identity the file itself records, so a
+ * paginated parent that was archived, renamed, or is itself a fork is still
+ * found.
+ */
+const codexRolloutIndexes = new Map<string, CodexRolloutIndex>();
+
+async function collectRolloutFiles(root: string, depth: number): Promise<string[]> {
+  if (depth < 0) {
+    return [];
+  }
+  let entries;
+  try {
+    entries = await fsp.readdir(root, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+
+  const files: string[] = [];
+  const subdirectories: string[] = [];
+  for (const entry of entries) {
+    if (entry.isDirectory()) {
+      if (depth > 0) {
+        subdirectories.push(path.join(root, entry.name));
+      }
+      continue;
+    }
+    if (entry.name.endsWith('.jsonl')) {
+      files.push(path.join(root, entry.name));
+    }
+  }
+  for (const subdirectory of subdirectories) {
+    files.push(...(await collectRolloutFiles(subdirectory, depth - 1)));
+  }
+  return files;
+}
+
+/** Reads the thread id a rollout records in its first `session_meta` line. */
+async function readRolloutThreadId(filePath: string): Promise<string | null> {
+  const stream = fsSync.createReadStream(filePath);
+  const reader = readline.createInterface({ input: stream, crlfDelay: Infinity });
+  try {
+    for await (const line of reader) {
+      const trimmed = line.trim();
+      if (!trimmed) {
+        continue;
+      }
+      try {
+        const entry = JSON.parse(trimmed) as AnyRecord;
+        if (entry.type === 'session_meta') {
+          const payload = readObjectRecord(entry.payload);
+          return readNonEmptyString(payload?.id) ?? readNonEmptyString(payload?.session_id) ?? null;
+        }
+      } catch {
+        // A malformed header contributes no id.
+      }
+      return null;
+    }
+  } finally {
+    reader.close();
+    stream.destroy();
+  }
+  return null;
+}
+
+/** Runs `worker` over `items` with a bounded number in flight at once. */
+async function mapWithConcurrency<T, R>(
+  items: T[],
+  limit: number,
+  worker: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results: R[] = new Array(items.length);
+  let cursor = 0;
+  const runners = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    for (;;) {
+      const index = cursor;
+      cursor += 1;
+      if (index >= items.length) {
+        return;
+      }
+      results[index] = await worker(items[index]);
+    }
+  });
+  await Promise.all(runners);
+  return results;
+}
+
+async function getCodexRolloutIndex(): Promise<Map<string, string>> {
+  const codexHome = path.join(os.homedir(), '.codex');
+  const cached = codexRolloutIndexes.get(codexHome);
+  if (cached && Date.now() - cached.builtAt < CODEX_ROLLOUT_INDEX_TTL_MS) {
+    return cached.byThreadId;
+  }
+
+  const files = [
+    ...(await collectRolloutFiles(path.join(codexHome, 'sessions'), 4)),
+    ...(await collectRolloutFiles(path.join(codexHome, 'archived_sessions'), 2)),
+  ];
+  const threadIds = await mapWithConcurrency(files, 24, readRolloutThreadId);
+
+  const byThreadId = new Map<string, string>();
+  files.forEach((filePath, index) => {
+    const threadId = threadIds[index];
+    if (threadId && !byThreadId.has(threadId)) {
+      byThreadId.set(threadId, filePath);
+    }
+  });
+
+  if (codexRolloutIndexes.size >= CODEX_ROLLOUT_INDEX_MAX_HOMES && !codexRolloutIndexes.has(codexHome)) {
+    codexRolloutIndexes.clear();
+  }
+  codexRolloutIndexes.set(codexHome, { builtAt: Date.now(), byThreadId });
+  return byThreadId;
 }
 
 type CodexSubagentTranscript = {
@@ -1154,9 +1375,98 @@ const CODEX_COLLABORATION_CONTROL_TOOLS = new Set([
 // ─── Transcript reader ──────────────────────────────────────────────────────
 
 /**
+ * Reads the paginated-history reference out of a rollout's `session_meta`.
+ *
+ * Returns null for an ordinary (single-file) rollout and for a malformed
+ * reference. Validation lives here so both the line reader and the history
+ * cache's dependency resolver agree on what counts as a usable parent.
+ */
+async function readCodexHistoryBase(
+  filePath: string,
+): Promise<{ parentId: string; endByteOffset: number } | null> {
+  const headerStream = fsSync.createReadStream(filePath);
+  const headerReader = readline.createInterface({ input: headerStream, crlfDelay: Infinity });
+  let metadata: AnyRecord | null = null;
+  try {
+    for await (const line of headerReader) {
+      if (!line.trim()) continue;
+      try {
+        const entry = JSON.parse(line) as AnyRecord;
+        if (entry.type === 'session_meta') metadata = readObjectRecord(entry.payload);
+      } catch {
+        // A malformed header line is treated as "no reference".
+      }
+      break;
+    }
+  } finally {
+    headerReader.close();
+    headerStream.destroy();
+  }
+
+  const base = readObjectRecord(metadata?.history_base);
+  if (metadata?.history_mode !== 'paginated' || !base) {
+    return null;
+  }
+  const parentId = typeof base.thread_id === 'string' ? base.thread_id : null;
+  const boundary = base.end_byte_offset;
+  if (
+    !parentId
+    || !/^[a-zA-Z0-9-]+$/.test(parentId)
+    || typeof boundary !== 'number'
+    || !Number.isSafeInteger(boundary)
+    || boundary < 0
+  ) {
+    return null;
+  }
+  return { parentId, endByteOffset: boundary };
+}
+
+/**
  * Reads one Codex rollout file and produces the compact per-message records
  * `normalizeHistoryEntry` turns into `NormalizedMessage`s.
+ *
+ * A paginated rollout is stitched onto the earlier rollout it forks from, up to
+ * the byte offset recorded at fork time. When that parent cannot be resolved
+ * (it was archived somewhere unexpected, renamed, or the reference is
+ * malformed) the fork's own rows are still yielded rather than the whole
+ * transcript reading as empty — losing the prefix is bad, losing everything is
+ * worse.
  */
+async function* readCodexRolloutLines(
+  filePath: string,
+  endByteOffset?: number,
+  visited = new Set<string>(),
+): AsyncGenerator<string> {
+  if (visited.has(filePath)) {
+    console.warn(`[CodexProvider] Circular Codex history reference at ${filePath}; ignoring repeat`);
+    return;
+  }
+  visited.add(filePath);
+
+  const base = await readCodexHistoryBase(filePath);
+  if (base) {
+    const parentPath = await findCodexSubagentRollout(filePath, base.parentId);
+    if (parentPath) {
+      yield* readCodexRolloutLines(parentPath, base.endByteOffset, visited);
+    } else {
+      console.warn('[CodexProvider] Paginated history parent not found; reading the fork alone', {
+        file: path.basename(filePath),
+        parentId: base.parentId,
+      });
+    }
+  }
+
+  if (endByteOffset === 0) return;
+  const fileStream = fsSync.createReadStream(filePath, endByteOffset === undefined ? {} : { end: endByteOffset - 1 });
+  const reader = readline.createInterface({ input: fileStream, crlfDelay: Infinity });
+  try {
+    for await (const line of reader) yield line;
+  } finally {
+    reader.close();
+    fileStream.destroy();
+  }
+}
+
 async function getCodexSessionMessages(sessionId: string): Promise<CodexHistoryResult> {
   const sessionFilePath = sessionsDb.getSessionById(sessionId)?.jsonl_path;
 
@@ -1198,9 +1508,10 @@ async function getCodexSessionMessages(sessionId: string): Promise<CodexHistoryR
   const turns = createCodexTurnTracker();
   /** Turns whose prompt already carries the anchor, so only the first does. */
   const anchoredTurnIds = new Set<string>();
+  const visibleUserKeys = new Set<string>();
+  // The function call and its out-of-band delivery are the same question row.
+  const asyncQuestionMessages = new Map<string, AnyRecord>();
 
-  const fileStream = fsSync.createReadStream(sessionFilePath);
-  const rl = readline.createInterface({ input: fileStream, crlfDelay: Infinity });
 
   /** Emits a tool_result row unless the call already produced one. */
   const pushToolResult = (callId: string, timestamp: string, output: string, isError: boolean) => {
@@ -1211,7 +1522,7 @@ async function getCodexSessionMessages(sessionId: string): Promise<CodexHistoryR
     messages.push({ type: 'tool_result', timestamp, toolCallId: callId, output, isError });
   };
 
-  for await (const line of rl) {
+  for await (const line of readCodexRolloutLines(sessionFilePath)) {
     if (!line.trim()) {
       continue;
     }
@@ -1235,6 +1546,26 @@ async function getCodexSessionMessages(sessionId: string): Promise<CodexHistoryR
 
     // ── event_msg ──────────────────────────────────────────────────────────
     if (entry.type === 'event_msg') {
+      const item = readObjectRecord(payload.item);
+      if (payload.type === 'item_completed' && item && ['AgentMessage', 'agentMessage', 'agent_message'].includes(item.type)) {
+        const questions = readCodexAsyncQuestions(item.questions);
+        if (questions) {
+          const callId = readNonEmptyString(item.id) ?? generateMessageId('codex-question');
+          const message = {
+            uuid: callId,
+            type: 'assistant',
+            timestamp,
+            message: { role: 'assistant', content: extractCodexTextContent(item.text ?? item.content) || asyncQuestionsText(questions) },
+            asyncQuestions: questions,
+          };
+          const existing = asyncQuestionMessages.get(callId);
+          if (existing) Object.assign(existing, message);
+          else messages.push(message);
+          asyncQuestionMessages.set(callId, existing ?? message);
+          ignoredToolCallIds.add(callId);
+        }
+        continue;
+      }
       if (payload.type === 'token_count' && payload.info) {
         const info = payload.info as AnyRecord;
         if (info.total_token_usage) {
@@ -1318,6 +1649,9 @@ async function getCodexSessionMessages(sessionId: string): Promise<CodexHistoryR
         // into it — and the cut is per turn, so anchoring the second would
         // quietly take the first with it when the user edited only the second.
         const turnId = turns.getCurrentTurnId();
+        const userKey = `${turnId ?? ''}:${String(payload.message).trim()}`;
+        if (turnId && visibleUserKeys.has(userKey)) continue;
+        if (turnId) visibleUserKeys.add(userKey);
         const isFirstPromptOfTurn = Boolean(turnId) && !anchoredTurnIds.has(turnId as string);
         if (isFirstPromptOfTurn) {
           anchoredTurnIds.add(turnId as string);
@@ -1338,7 +1672,30 @@ async function getCodexSessionMessages(sessionId: string): Promise<CodexHistoryR
     }
 
     // ── response_item ──────────────────────────────────────────────────────
+    if (payload.type === 'message' && payload.role === 'user') {
+      const metadata = readObjectRecord(payload.internal_chat_message_metadata_passthrough);
+      const kinds = Array.isArray(metadata?.content_item_kinds) ? metadata.content_item_kinds : [];
+      const content = Array.isArray(payload.content) ? payload.content : [];
+      const text = content.filter((_item, index) => kinds[index] === 'user.text')
+        .map((item) => extractCodexTextContent([item])).join('\n');
+      if (!text.trim()) continue;
+      const turnId = readNonEmptyString(metadata?.turn_id) ?? turns.getCurrentTurnId();
+      const userKey = `${turnId ?? ''}:${text.trim()}`;
+      if (turnId && visibleUserKeys.has(userKey)) continue;
+      if (turnId) visibleUserKeys.add(userKey);
+      const firstPrompt = Boolean(turnId) && !anchoredTurnIds.has(turnId as string);
+      if (firstPrompt) anchoredTurnIds.add(turnId as string);
+      messages.push({ type: 'user', timestamp, message: { role: 'user', content: text }, ...(firstPrompt ? { turnId } : {}) });
+      continue;
+    }
     if (payload.type === 'message' && payload.role === 'assistant') {
+      // Codex stores short progress updates as `commentary` messages and then
+      // writes the user-facing answer as `final_answer`. Showing both makes a
+      // single turn look like many fragmented assistant replies.
+      if (typeof payload.phase === 'string' && payload.phase !== 'final_answer') {
+        continue;
+      }
+
       const cited = readCodexMemoryCitations(extractCodexTextContent(payload.content));
       const textContent = cited.text;
       if (!textContent.trim()) {
@@ -1442,6 +1799,27 @@ async function getCodexSessionMessages(sessionId: string): Promise<CodexHistoryR
       const name = readNonEmptyString(payload.name) ?? 'tool';
       const rawInput = payload.type === 'custom_tool_call' ? payload.input : payload.arguments;
 
+      if (name === 'request_user_input_async') {
+        ignoredToolCallIds.add(callId);
+        let input: AnyRecord | null = null;
+        try {
+          input = readObjectRecord(typeof rawInput === 'string' ? JSON.parse(rawInput) : rawInput);
+        } catch {
+          // A later structured delivery can still recover malformed call arguments.
+        }
+        const questions = readCodexAsyncQuestions(input?.questions);
+        if (questions && !asyncQuestionMessages.has(callId)) {
+          const message = {
+            uuid: callId, type: 'assistant', timestamp,
+            message: { role: 'assistant', content: asyncQuestionsText(questions) },
+            asyncQuestions: questions,
+          };
+          messages.push(message);
+          asyncQuestionMessages.set(callId, message);
+        }
+        continue;
+      }
+
       if (name === 'spawn_agent') {
         let taskName = 'agent';
         let prompt: string | undefined;
@@ -1487,6 +1865,26 @@ async function getCodexSessionMessages(sessionId: string): Promise<CodexHistoryR
         }
         ignoredToolCallIds.add(callId);
         continue;
+      }
+
+      if (name === 'write_stdin') {
+        // A `write_stdin` call is a poll of a command still running under
+        // `session_id`, not a tool action of its own. Folding it into the
+        // command it belongs to keeps the transcript from filling with
+        // identical empty-poll cards; unresolved polls stay visible.
+        let execCallId: string | undefined;
+        try {
+          const args = JSON.parse(String(rawInput || '{}')) as AnyRecord;
+          const sessionId = args.session_id == null ? '' : String(args.session_id);
+          execCallId = execCallByCellId.get(sessionId) ?? runningExecCallId ?? undefined;
+        } catch {
+          // Fall through and show the call when its payload cannot be read.
+        }
+        if (execCallId) {
+          waitCallToExecCall.set(callId, execCallId);
+          ignoredToolCallIds.add(callId);
+          continue;
+        }
       }
 
       if (CODEX_COLLABORATION_CONTROL_TOOLS.has(name)) {
@@ -1791,6 +2189,41 @@ async function attachCodexSubagentTranscripts(
 
 export class CodexSessionsProvider implements IProviderSessions {
   /**
+   * Transcripts this session's history reads in addition to its own rollout.
+   *
+   * A paginated fork stitches the rollout it was branched from onto its own
+   * rows, so the history cache must treat that earlier file as part of the
+   * transcript: a cached page has to be invalidated when the ancestor changes
+   * or disappears, not only when the newest file does. Walks the fork chain
+   * because a thread can be forked more than once, and returns `[]` for an
+   * ordinary single-file rollout.
+   */
+  async historyDependencyPaths(sessionId: string): Promise<string[]> {
+    const mainPath = sessionsDb.getSessionById(sessionId)?.jsonl_path;
+    if (!mainPath) {
+      return [];
+    }
+
+    const parents: string[] = [];
+    const visited = new Set<string>([mainPath]);
+    let current = mainPath;
+    for (;;) {
+      const base = await readCodexHistoryBase(current);
+      if (!base) {
+        break;
+      }
+      const parentPath = await findCodexSubagentRollout(current, base.parentId);
+      if (!parentPath || visited.has(parentPath)) {
+        break;
+      }
+      parents.unshift(parentPath);
+      visited.add(parentPath);
+      current = parentPath;
+    }
+    return parents;
+  }
+
+  /**
    * Resolves the last turn to keep when the turn `anchorId` names is replaced.
    *
    * `thread/fork`'s `lastTurnId` is inclusive of the turn it names, which is
@@ -1962,6 +2395,7 @@ export class CodexSessionsProvider implements IProviderSessions {
         role: 'assistant',
         content,
         memoryCitations: raw.memoryCitations,
+        asyncQuestions: readCodexAsyncQuestions(raw.asyncQuestions),
       })];
     }
 
@@ -2006,7 +2440,10 @@ export class CodexSessionsProvider implements IProviderSessions {
       return [];
     }
 
-    if (raw.message?.role) {
+    // Live app-server items also carry `message.role`. Only compact transcript
+    // rows should take the history path; otherwise final agent messages from
+    // the live stream are mistaken for history entries and silently dropped.
+    if (raw.type !== 'item' && raw.message?.role) {
       return this.normalizeHistoryEntry(raw, sessionId);
     }
 
@@ -2047,6 +2484,7 @@ export class CodexSessionsProvider implements IProviderSessions {
             role: 'assistant',
             content: text,
             memoryCitations: cited.memoryCitations,
+            asyncQuestions: readCodexAsyncQuestions(raw.questions),
           })];
         }
         case 'reasoning':

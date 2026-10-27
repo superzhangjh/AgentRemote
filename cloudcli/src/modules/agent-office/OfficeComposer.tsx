@@ -1,0 +1,284 @@
+import { useEffect, useRef, useState } from 'react';
+import type { KeyboardEvent, ReactNode } from 'react';
+import { AlertTriangle, ArrowUp, Bot, ClipboardList, FileText, Hand, ImagePlus, LoaderCircle, Mic, Paperclip, RotateCcw, RotateCw, ShieldQuestion, Smile, Square, X } from 'lucide-react';
+
+import { useVoiceInput } from '@/modules/chat';
+import type { AgentKind } from '@/modules/agent-office/modals/AgentIcon';
+import { AnimalAvatar } from '@/modules/agent-office/modals/AnimalAvatar';
+import { api } from '@/shared/api';
+import { hasNativeVoice } from '@/shared/nativeVoice';
+import type { ChatAttachment, PermissionMode, TaskRoleTemplate } from '@/shared/types';
+import '@/modules/agent-office/office-composer.css';
+
+/** A selectable agent in the office composer's @ mention list; resolved from the task's lead and workers. */
+export type OfficeMentionOption = {
+  id: string;
+  label: string;
+  animalId: string | null;
+  agent: AgentKind | null;
+  workItemId: string | null;
+  running: boolean;
+  role?: TaskRoleTemplate;
+};
+
+type OfficeComposerProps = {
+  value: string;
+  onChange: (value: string) => void;
+  onSend: (content: string, attachments: ChatAttachment[]) => Promise<boolean>;
+  disabled?: boolean;
+  active?: boolean;
+  sendDisabled?: boolean;
+  busy?: boolean;
+  runningLabel?: string;
+  onStop?: () => void;
+  placeholder?: string;
+  submitLabel?: string;
+  options?: ReactNode;
+  toolbarOptions?: ReactNode;
+  mentions?: OfficeMentionOption[];
+  onConfigureRoles?: () => void;
+  /** Current permission mode for the task's boss and writable worker turns. */
+  permissionMode?: PermissionMode;
+  /** Permission modes the active provider supports; the picker is hidden when empty. */
+  permissionModes?: PermissionMode[];
+  /** Human label of the active provider, used in the picker's accessible text. */
+  providerLabel?: string;
+  onPermissionModeChange?: (mode: PermissionMode) => void;
+  attachmentMode?: 'enabled' | 'disabled';
+  /** Whether the task has failed or was interrupted, turning the send action into a retry action. */
+  isFailedOrInterrupted?: boolean;
+  /** Callback to resume or retry the failed/interrupted task when draft is empty. */
+  onRetry?: () => void;
+};
+
+type DraftAttachment = {
+  id: number;
+  file: File;
+  preview?: string;
+  status: 'uploading' | 'ready' | 'failed';
+  uploaded?: ChatAttachment;
+  error?: string;
+};
+
+// Office permission picker appearance, mirroring the direct-chat composer's modes.
+const PERMISSION_APPEARANCE: Record<PermissionMode, { icon: typeof Hand; label: string }> = {
+  default: { icon: Hand, label: '默认' },
+  auto: { icon: Bot, label: '自动' },
+  acceptEdits: { icon: Smile, label: '自动通过编辑' },
+  bypassPermissions: { icon: AlertTriangle, label: '全部通过' },
+  plan: { icon: ClipboardList, label: '只读计划' },
+};
+
+/** Compact office-styled permission picker; used only by the office composer. */
+function ComposerPermissionPicker({ permissionMode, permissionModes, providerLabel, onChange, disabled }: { permissionMode: PermissionMode; permissionModes: PermissionMode[]; providerLabel: string; onChange: (mode: PermissionMode) => void; disabled: boolean }) {
+  const details = useRef<HTMLDetailsElement>(null);
+  if (!permissionModes.length) return null;
+  const active = PERMISSION_APPEARANCE[permissionMode] ?? PERMISSION_APPEARANCE.default;
+  const ActiveIcon = active.icon;
+  return <details ref={details} className="office-permission-menu" data-mode={permissionMode}>
+    <summary aria-label={`选择权限模式：当前${active.label}`} title={`${providerLabel} 的权限模式`} aria-disabled={disabled}><ActiveIcon size={16} aria-hidden /><span>{active.label}</span></summary>
+    <div className="office-permission-options" role="menu" aria-label={`${providerLabel} 权限模式`}>
+      {permissionModes.map((mode) => {
+        const appearance = PERMISSION_APPEARANCE[mode] ?? { icon: ShieldQuestion, label: mode };
+        const ModeIcon = appearance.icon;
+        return <button type="button" role="menuitemradio" aria-checked={mode === permissionMode} disabled={disabled} key={mode} onClick={() => { onChange(mode); if (details.current) details.current.open = false; }}><ModeIcon size={15} aria-hidden /><span>{appearance.label}</span></button>;
+      })}
+    </div>
+  </details>;
+}
+
+/** Used by the office project and task screens for durable uploads and explicit dictation. */
+export function OfficeComposer({ value, onChange, onSend, disabled = false, active = true, sendDisabled = false, busy = false, runningLabel, onStop, placeholder = '输入要求，或添加图片和文件…', submitLabel = '发送', options, toolbarOptions, mentions = [], onConfigureRoles, permissionMode = 'default', permissionModes = [], providerLabel = 'Agent', onPermissionModeChange, attachmentMode = 'enabled', isFailedOrInterrupted = false, onRetry }: OfficeComposerProps) {
+  // Retains successful uploads across failed sends so retries never upload them twice.
+  const [attachments, setAttachments] = useState<DraftAttachment[]>([]);
+  // Reports upload, recording and send failures within the composer, preserving the draft.
+  const [error, setError] = useState<string | null>(null);
+  // Locks duplicate submission until the caller has accepted or rejected this exact draft.
+  const [sending, setSending] = useState(false);
+  // The caret-anchored index of the '@' that opened the mention list; null when it is closed.
+  const [mentionStart, setMentionStart] = useState<number | null>(null);
+  // The unmatched text after '@' that filters mention labels.
+  const [mentionQuery, setMentionQuery] = useState('');
+  // The highlighted mention row, always clamped to the filtered list when used.
+  const [mentionIndex, setMentionIndex] = useState(0);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const imageInput = useRef<HTMLInputElement>(null);
+  const textarea = useRef<HTMLTextAreaElement>(null);
+  const sequence = useRef(0);
+  const submitLock = useRef(false);
+  const mounted = useRef(true);
+  const previews = useRef(new Set<string>());
+  const draftRef = useRef(value);
+  const activeRef = useRef(active);
+  useEffect(() => { draftRef.current = value; activeRef.current = active; }, [value, active]);
+
+  const voice = useVoiceInput((text) => {
+    if (!activeRef.current) return;
+    onChange(`${draftRef.current}${draftRef.current.trim() ? '\n' : ''}${text}`);
+    textarea.current?.focus();
+  }, (message) => setError(`语音输入失败：${message}`));
+  const cancelVoice = voice.cancel;
+
+  useEffect(() => {
+    if (!active) cancelVoice();
+  }, [active, cancelVoice]);
+
+  useEffect(() => {
+    mounted.current = true;
+    const retainedPreviews = previews.current;
+    return () => {
+      mounted.current = false;
+      retainedPreviews.forEach((url) => URL.revokeObjectURL(url));
+      retainedPreviews.clear();
+    };
+  }, []);
+
+  useEffect(() => {
+    const input = textarea.current;
+    if (!input) return;
+    input.style.height = 'auto';
+    input.style.height = `${Math.min(input.scrollHeight, 144)}px`;
+  }, [value]);
+
+  const locked = !active || disabled || busy || sending;
+  const uploading = attachments.some((attachment) => attachment.status === 'uploading');
+  const failed = attachments.some((attachment) => attachment.status === 'failed');
+  // While a role runs, an empty draft turns the send control into a stop control;
+  // typing restores the send control so guidance can still be sent.
+  const showStop = Boolean(runningLabel && onStop) && !value.trim() && attachments.length === 0 && voice.state === 'idle';
+  const filteredMentions = mentionStart === null ? [] : mentions.filter((option) => option.label.toLowerCase().includes(mentionQuery.toLowerCase()));
+
+  // Opening/refresh happens on every change so pasting or moving the caret keeps the list in sync.
+  const syncMention = (input: HTMLTextAreaElement) => {
+    const caret = input.selectionStart ?? input.value.length;
+    const before = input.value.slice(0, caret);
+    const at = before.lastIndexOf('@');
+    if (at === -1 || /\s/.test(before.slice(at + 1))) { setMentionStart(null); return; }
+    setMentionStart(at);
+    setMentionQuery(before.slice(at + 1));
+    setMentionIndex(0);
+  };
+
+  // Replaces '@query' with '@label ' and restores the caret after the inserted mention.
+  const chooseMention = (option: OfficeMentionOption) => {
+    if (mentionStart === null) return;
+    const caret = textarea.current?.selectionStart ?? value.length;
+    const caretTarget = mentionStart + option.label.length + 2;
+    onChange(`${value.slice(0, mentionStart)}@${option.label} ${value.slice(caret)}`);
+    setMentionStart(null);
+    setMentionQuery('');
+    requestAnimationFrame(() => { const input = textarea.current; if (input) { input.focus(); input.setSelectionRange(caretTarget, caretTarget); } });
+  };
+
+  // Mention keys are handled first so Enter picks a row instead of submitting the draft.
+  const handleMentionKeys = (event: KeyboardEvent<HTMLTextAreaElement>): void => {
+    if (mentionStart === null || !filteredMentions.length) return;
+    if (event.key === 'ArrowDown') { event.preventDefault(); setMentionIndex((index) => Math.min(index + 1, filteredMentions.length - 1)); }
+    else if (event.key === 'ArrowUp') { event.preventDefault(); setMentionIndex((index) => Math.max(index - 1, 0)); }
+    else if (event.key === 'Enter' || event.key === 'Tab') { event.preventDefault(); chooseMention(filteredMentions[Math.min(mentionIndex, filteredMentions.length - 1)]); }
+    else if (event.key === 'Escape') { event.preventDefault(); setMentionStart(null); }
+  };
+
+  const upload = async (attachment: DraftAttachment) => {
+    setAttachments((current) => current.map((entry) => entry.id === attachment.id ? { ...entry, status: 'uploading', error: undefined } : entry));
+    try {
+      const form = new FormData();
+      form.append('files', attachment.file);
+      const response = await api.assets.uploadFiles(form);
+      const result = await response.json().catch(() => null);
+      if (!response.ok) throw new Error(typeof result?.error === 'string' ? result.error : '上传失败，请重试');
+      const uploaded = result?.attachments?.[0] as ChatAttachment | undefined;
+      if (!uploaded?.path) throw new Error('上传结果不完整，请重试');
+      if (mounted.current) setAttachments((current) => current.map((entry) => entry.id === attachment.id ? { ...entry, status: 'ready', uploaded } : entry));
+    } catch (failure) {
+      if (mounted.current) setAttachments((current) => current.map((entry) => entry.id === attachment.id ? { ...entry, status: 'failed', error: failure instanceof Error ? failure.message : '上传失败，请重试' } : entry));
+    }
+  };
+
+  const addFiles = (files: File[]) => {
+    if (locked || attachmentMode === 'disabled') return;
+    const available = Math.max(0, 10 - attachments.length);
+    if (files.length > available || files.some((file) => file.size > 10 * 1024 * 1024)) {
+      setError(files.length > available ? '每条消息最多 10 个附件，请减少选择数量。' : '单个附件不能超过 10 MB。');
+      return;
+    }
+    setError(null);
+    const next = files.map((file): DraftAttachment => {
+      const preview = file.type.startsWith('image/') ? URL.createObjectURL(file) : undefined;
+      if (preview) previews.current.add(preview);
+      return { id: ++sequence.current, file, preview, status: 'uploading' };
+    });
+    setAttachments((current) => [...current, ...next]);
+    next.forEach((entry) => void upload(entry));
+  };
+
+  const remove = (attachment: DraftAttachment) => {
+    if (attachment.preview) {
+      URL.revokeObjectURL(attachment.preview);
+      previews.current.delete(attachment.preview);
+    }
+    setAttachments((current) => current.filter((entry) => entry.id !== attachment.id));
+  };
+
+  const canSubmit = Boolean(value.trim() || attachments.length);
+
+  const submit = async () => {
+    if (submitLock.current || locked || sendDisabled || uploading || failed || voice.state !== 'idle' || (!value.trim() && !attachments.length)) return;
+    submitLock.current = true;
+    setSending(true);
+    setError(null);
+    try {
+      const accepted = await onSend(value.trim(), attachments.flatMap((attachment) => attachment.uploaded ? [attachment.uploaded] : []));
+      if (accepted && mounted.current) {
+        attachments.forEach((attachment) => { if (attachment.preview) { URL.revokeObjectURL(attachment.preview); previews.current.delete(attachment.preview); } });
+        const submittedIds = new Set(attachments.map((attachment) => attachment.id));
+        setAttachments((current) => current.filter((attachment) => !submittedIds.has(attachment.id)));
+      }
+    } catch (failure) {
+      if (mounted.current) setError(failure instanceof Error ? failure.message : '发送失败，草稿已保留。');
+    } finally {
+      submitLock.current = false;
+      if (mounted.current) setSending(false);
+    }
+  };
+
+  return <form className="office-composer" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
+    {options && <div className="office-composer-options">{options}</div>}
+    {attachments.length > 0 && <ul className="office-composer-attachments" aria-label="待发送附件">
+      {attachments.map((attachment) => <li key={attachment.id} className={`office-composer-attachment ${attachment.status === 'failed' ? 'is-failed' : ''}`}>
+        {attachment.preview ? <img src={attachment.preview} alt={attachment.file.name} /> : <FileText size={20} aria-hidden />}
+        <span className="office-composer-attachment-name" title={attachment.file.name}>{attachment.file.name}<small>{attachment.status === 'uploading' ? '上传中…' : attachment.status === 'failed' ? attachment.error : '已上传'}</small></span>
+        {attachment.status === 'failed' && <button type="button" aria-label={`重试上传 ${attachment.file.name}`} disabled={locked} onClick={() => void upload(attachment)}><RotateCcw size={15} /></button>}
+        <button type="button" aria-label={`移除 ${attachment.file.name}`} disabled={locked} onClick={() => remove(attachment)}><X size={15} /></button>
+      </li>)}
+    </ul>}
+    <div className="office-composer-mention-wrap">
+      <textarea ref={textarea} aria-label="消息内容" value={value} onChange={(event) => { onChange(event.target.value); syncMention(event.target); }} placeholder={runningLabel ? `给 ${runningLabel} 发送引导或排队消息…` : placeholder} disabled={!active || disabled} rows={2} maxLength={20000} onKeyDown={handleMentionKeys} onBlur={() => setMentionStart(null)} onPaste={(event) => {
+        const files = Array.from(event.clipboardData.files);
+        if (files.length && attachmentMode === 'enabled') { event.preventDefault(); addFiles(files); }
+      }} />
+      {mentionStart !== null && filteredMentions.length > 0 && <div className="office-composer-mentions" aria-label="提及 Agent">{filteredMentions.map((option, index) => <button key={option.id} type="button" aria-selected={index === Math.min(mentionIndex, filteredMentions.length - 1)} onMouseDown={(event) => { event.preventDefault(); chooseMention(option); }}><AnimalAvatar animalId={option.animalId} role={option.role} size={22} agent={option.agent} /><span>{option.label}</span></button>)}</div>}
+    </div>
+    {(error || voice.state !== 'idle') && <div className="office-composer-status" role={error ? 'alert' : 'status'}>{error || (voice.state === 'recording' ? voice.partialTranscript || '正在听，请说话…' : '正在转写语音…')}</div>}
+    <div className="office-composer-toolbar">
+      <div className="office-composer-tools">
+        {attachmentMode === 'enabled' && <>
+          <input ref={imageInput} aria-label="选择图片" type="file" accept="image/*" multiple hidden onChange={(event) => { addFiles(Array.from(event.target.files ?? [])); event.target.value = ''; }} />
+          <input ref={fileInput} aria-label="选择附件" type="file" multiple hidden onChange={(event) => { addFiles(Array.from(event.target.files ?? [])); event.target.value = ''; }} />
+          <button type="button" aria-label="添加图片" title="添加图片" disabled={locked} onClick={() => imageInput.current?.click()}><ImagePlus size={19} /></button>
+          <button type="button" aria-label="添加附件" title="添加附件" disabled={locked} onClick={() => fileInput.current?.click()}><Paperclip size={19} /></button>
+        </>}
+        <button type="button" aria-label={voice.state === 'recording' ? '结束语音输入' : '语音输入'} title={voice.state === 'recording' ? '结束语音输入' : '语音输入'} className={voice.state === 'recording' ? 'is-recording' : ''} disabled={(locked && voice.state !== 'recording') || voice.state === 'transcribing'} onClick={() => {
+          if (!hasNativeVoice() && !navigator.mediaDevices?.getUserMedia) { setError('当前浏览器无法访问麦克风，请使用 HTTPS 或在 Android 测试版内使用语音输入。'); return; }
+          setError(null); voice.toggle();
+        }}>{voice.state === 'transcribing' ? <LoaderCircle size={19} className="office-composer-spin" /> : voice.state === 'recording' ? <Square size={17} /> : <Mic size={19} />}</button>
+        {onConfigureRoles && <button type="button" className="office-composer-configure" disabled={locked} onClick={onConfigureRoles}>角色</button>}
+        {onPermissionModeChange && <ComposerPermissionPicker permissionMode={permissionMode} permissionModes={permissionModes} providerLabel={providerLabel} onChange={onPermissionModeChange} disabled={locked} />}
+      </div>
+      {toolbarOptions && <div className="office-composer-toolbar-options">{toolbarOptions}</div>}
+      <div className="office-composer-submit-actions">{showStop
+        ? <button type="button" className="office-composer-send office-composer-stop" aria-label="停止当前角色" title="停止当前角色" disabled={!active || disabled} onClick={onStop}><Square size={18} /></button>
+        : <button type="submit" className="office-composer-send" aria-label={submitLabel} title={submitLabel} disabled={locked || sendDisabled || uploading || failed || voice.state !== 'idle' || !canSubmit}>{sending || busy ? <LoaderCircle size={20} className="office-composer-spin" /> : <ArrowUp size={22} />}</button>}</div>
+    </div>
+  </form>;
+}
