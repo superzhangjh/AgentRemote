@@ -3,10 +3,10 @@ import express from 'express';
 import type { ProviderRuntimeGateway } from '@/modules/websocket/index.js';
 import type { OfficeMemoryService } from '@/modules/office-memory/index.js';
 import { officeMemoryService } from '@/modules/office-memory/index.js';
-import { ROLE_ANIMALS, ROLE_PRESETS } from '@/modules/tasks/role-presets.js';
+import { ROLE_ANIMALS, ROLE_PRESETS, isTaskDiscipline } from '@/modules/tasks/role-presets.js';
 import { validateTaskAttachments } from '@/modules/tasks/services/task-attachments.service.js';
 import type { GatewayEnvelope } from '@/modules/tasks/services/gateway-protocol.service.js';
-import type { LLMProvider, RoleAgentConfig } from '@/shared/types.js';
+import type { LLMProvider, RoleAgentConfig, TaskDiscipline } from '@/shared/types.js';
 import { AppError, asyncHandler, createApiSuccessResponse, readTaskPermissionMode } from '@/shared/utils.js';
 
 /** The providers a task can switch its main agent to, or a work item can run on. */
@@ -137,10 +137,11 @@ function readOptionalNumber(value: unknown, fallback: number): number {
 
 /** Message controls are deliberately strict so misspelled toggles cannot start paid work. */
 function parseMessageControls(body: Record<string, unknown>) {
+  if (body.decisionEventId !== undefined && (!Number.isSafeInteger(body.decisionEventId) || Number(body.decisionEventId) <= 0)) throw new AppError('decisionEventId must be a positive integer.', { code: 'INVALID_TASK_DECISION', statusCode: 400 });
   if (body.autoAssignRoles !== undefined && typeof body.autoAssignRoles !== 'boolean') throw new AppError('autoAssignRoles must be a boolean.', { code: 'INVALID_MESSAGE_CONTROLS', statusCode: 400 });
   if (body.mode !== undefined && !['send', 'steer', 'queue'].includes(String(body.mode))) throw new AppError('Invalid message mode.', { code: 'INVALID_MESSAGE_CONTROLS', statusCode: 400 });
   if (body.permissionMode !== undefined && readTaskPermissionMode(body.permissionMode) === undefined) throw new AppError('Invalid permissionMode.', { code: 'INVALID_MESSAGE_CONTROLS', statusCode: 400 });
-  return { autoAssignRoles: body.autoAssignRoles as boolean | undefined, mode: body.mode as 'send' | 'steer' | 'queue' | undefined, permissionMode: readTaskPermissionMode(body.permissionMode) };
+  return { autoAssignRoles: body.autoAssignRoles as boolean | undefined, decisionEventId: body.decisionEventId as number | undefined, mode: body.mode as 'send' | 'steer' | 'queue' | undefined, permissionMode: readTaskPermissionMode(body.permissionMode) };
 }
 
 /** Validates an optional ordered Agent chain; each entry must name a real provider. */
@@ -162,6 +163,18 @@ function parseRoleAgents(value: unknown): RoleAgentConfig[] | undefined {
       fastMode: agent.fastMode === true,
     };
   });
+}
+
+/**
+ * Parses an ordered discipline priority list. Unknown identifiers, duplicates
+ * and more than five entries are rejected rather than silently reordered.
+ */
+function parseDisciplines(value: unknown): TaskDiscipline[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.length > 5 || value.some((entry) => !isTaskDiscipline(entry)) || new Set(value).size !== value.length) {
+    throw new AppError('职能优先级无效。', { code: 'INVALID_TASK_ROLE', statusCode: 400 });
+  }
+  return value as TaskDiscipline[];
 }
 
 function parseRolePayload(body: Record<string, unknown>, creating: boolean) {
@@ -200,6 +213,7 @@ function parseRolePayload(body: Record<string, unknown>, creating: boolean) {
     effort: body.effort === null ? null : readOptionalString(body.effort),
     fastMode: body.fastMode as boolean | undefined,
     projectId: readOptionalString(body.projectId),
+    disciplines: parseDisciplines(body.disciplines),
     agents: parseRoleAgents(body.agents),
   };
 }

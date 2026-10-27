@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 
-import { findStoredOpenCodeSessions } from '@/modules/providers/list/opencode/opencode-sessions.provider.js';
+import { findStoredOpenCodeSessions, hasStoredSuccessfulOpenCodeTurn } from '@/modules/providers/list/opencode/opencode-sessions.provider.js';
 
 /** One session whose transcript availability is being resolved. */
 export type SessionTranscriptCandidate = {
@@ -20,14 +20,22 @@ export type SessionTranscriptCandidate = {
 const FILE_BACKED_PROVIDERS = new Set(['claude', 'codex', 'gemini']);
 
 /**
- * Transcript-availability service used by the Projects payload to mark a
- * sidebar session whose conversation can no longer be opened.
+ * Projects uses transcript availability to mark unreadable sidebar sessions;
+ * Tasks startup recovery requires native terminal evidence before delivering
+ * a worker whose detached completion callback was lost.
  *
- * This is a presence check, not a read: it never parses a transcript, so it
- * stays cheap enough to run for every project page. The sidebar relies on it to
- * tell "finished conversation" apart from "conversation whose history is gone".
+ * Availability checks do not parse transcripts, keeping project-page reads
+ * cheap. Completion checks inspect only the native terminal record and never
+ * infer success from assistant prose or a missing runtime.
  */
 export const sessionTranscriptService = {
+  /** Tasks startup recovery requires positive native success evidence for this exact turn; unsupported providers stay interrupted. */
+  async hasSuccessfulTurn(candidate: SessionTranscriptCandidate, startedAfter: number): Promise<boolean> {
+    return candidate.provider === 'opencode' && Boolean(candidate.providerSessionId)
+      ? hasStoredSuccessfulOpenCodeTurn(candidate.providerSessionId!, startedAfter)
+      : false;
+  },
+
   /**
    * Resolves which of the given sessions no longer have a readable transcript.
    *

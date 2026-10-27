@@ -220,6 +220,31 @@ export const tasksDb = {
     getConnection().prepare('UPDATE tasks SET selected_roles = ?, updated_at = CURRENT_TIMESTAMP WHERE task_id = ?').run(JSON.stringify(roles), taskId);
   },
 
+  /**
+   * Applies a role's new discipline order to its snapshot in the user's active
+   * tasks. Archived tasks keep their historical order, and no other snapshot
+   * field changes, so planning and dispatch react to the edit without rewriting
+   * past assignments.
+   */
+  syncRoleDisciplines(userId: number, roleId: string, disciplines: string[]): void {
+    const rows = getConnection()
+      .prepare("SELECT task_id, selected_roles FROM tasks WHERE user_id = ? AND status != 'archived'")
+      .all(userId) as Array<{ task_id: string; selected_roles: string | null }>;
+    const update = getConnection().prepare('UPDATE tasks SET selected_roles = ?, updated_at = CURRENT_TIMESTAMP WHERE task_id = ?');
+    getConnection().transaction(() => {
+      for (const row of rows) {
+        let roles: unknown;
+        try {
+          roles = JSON.parse(row.selected_roles || '[]');
+        } catch {
+          continue;
+        }
+        if (!Array.isArray(roles) || !roles.some((role) => (role as { roleId?: string } | null)?.roleId === roleId)) continue;
+        update.run(JSON.stringify(roles.map((role) => (role as { roleId?: string }).roleId === roleId ? { ...(role as object), disciplines } : role)), row.task_id);
+      }
+    })();
+  },
+
   /** Stores the permission mode applied to this task's boss and writable worker turns. */
   setTaskPermissionMode(taskId: string, permissionMode: string | null): void {
     getConnection().prepare('UPDATE tasks SET permission_mode = ?, updated_at = CURRENT_TIMESTAMP WHERE task_id = ?').run(permissionMode, taskId);

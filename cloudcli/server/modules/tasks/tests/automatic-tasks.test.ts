@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { closeConnection, getConnection, initializeDatabase, projectsDb, sessionsDb, tasksDb, userDb } from '@/modules/database/index.js';
+import { closeConnection, getConnection, initializeDatabase, projectsDb, sessionsDb, tasksDb, userDb, workItemsDb } from '@/modules/database/index.js';
 import { noopOfficeMemoryService } from '@/modules/office-memory/index.js';
 import { createWorkItemsService } from '@/modules/tasks/services/work-items.service.js';
 import { createTasksService } from '@/modules/tasks/tasks.service.js';
@@ -51,13 +51,7 @@ async function withAutomaticFixture(run: (fixture: {
   const scheduler = createWorkItemsService({ memory: noopOfficeMemoryService,
     runtime, prepareTarget: async (input) => ({ ...input, credentialId: input.credentialId ?? undefined }), createExecutionSession,
     dispatchTurn: (input) => {
-      turns.set(input.sessionId, input);
-      if (input.content.startsWith('===== 员工交付汇总 =====')) {
-        const ids = [...input.content.matchAll(/^工作单 ID：(.+)$/gm)].map((match) => match[1]);
-        history.set(input.sessionId, JSON.stringify({ approvedWorkItems: ids, rework: [], summary: '已核对交付' }));
-        return Promise.resolve({ started: true, error: null });
-      }
-      active.add(input.sessionId);
+      turns.set(input.sessionId, input); active.add(input.sessionId);
       return new Promise((resolve) => pending.set(input.sessionId, resolve));
     },
     fetchHistory: async (sessionId) => ({ messages: [{ kind: 'text', role: 'assistant', content: history.get(sessionId) ?? '' }] }) as never,
@@ -502,8 +496,49 @@ test('automatic team planning binds jobs to roles and dispatches dependencies wi
     assert.equal(started.status, 'running');
     finish(started.assigneeSessionId!, '验证完成');
     await settle();
-    assert.ok(service.getTaskView(task.taskId).workItems.every((item) => item.status === 'accepted'));
-    assert.equal(service.getTaskView(task.taskId).status, 'completed', 'Boss automatically reviews and accepts all read-only deliveries');
+    assert.ok(service.getTaskView(task.taskId).workItems.every((item) => item.status === 'delivered'));
+    assert.equal(service.getTaskView(task.taskId).autoConfiguration?.status, 'paused', 'delivered work waits for integration instead of pretending to run forever');
+  });
+});
+
+test('planning carries role discipline priorities into work items and worker prompts', async () => {
+  await withAutomaticFixture(async ({ service, runtime, userId, projectId, turns, finish }) => {
+    const architect = service.listRoles(userId).find((role) => role.presetId === 'architect')!;
+    const backend = service.listRoles(userId).find((role) => role.presetId === 'backend')!;
+    service.updateRole(userId, architect.roleId, { disciplines: ['design', 'review'] });
+    service.updateRole(userId, backend.roleId, { disciplines: ['implement', 'verify'] });
+    const task = await service.createAutomaticTask({ userId, projectId, goal: '设计并实现接口' }, runtime);
+    const planningPrompt = turns.get(task.primarySessionId!)?.content ?? '';
+    assert.ok(planningPrompt.includes('"disciplines":["design","review"]'), 'the role catalog exposes priority order');
+    assert.ok(planningPrompt.includes('每张工作单必须带 discipline'));
+
+    finish(task.primarySessionId!, JSON.stringify({ mode: 'team', workItems: [
+      { key: 'design', roleId: architect.roleId, discipline: 'design', title: '设计接口', canModifyRepo: false, dependsOn: [] },
+      { key: 'impl', roleId: backend.roleId, discipline: 'implement', title: '实现接口', canModifyRepo: false, dependsOn: ['design'] },
+      { key: 'docs', roleId: backend.roleId, discipline: 'document', title: '补充说明', canModifyRepo: false, dependsOn: ['design'] },
+    ] }));
+    await settle();
+    const planned = service.getTaskView(task.taskId);
+    const design = planned.workItems.find((item) => item.title === '设计接口')!;
+    const impl = planned.workItems.find((item) => item.title === '实现接口')!;
+    const docs = planned.workItems.find((item) => item.title === '补充说明')!;
+    assert.equal(design.discipline, 'design');
+    assert.equal(impl.discipline, 'implement');
+    assert.equal(docs.discipline, 'implement', 'an unclaimed discipline falls back to the role first priority');
+    assert.equal(design.status, 'running');
+    const designPrompt = turns.get(design.assigneeSessionId!)?.content ?? '';
+    assert.ok(designPrompt.includes('工作职能：设计'));
+    assert.ok(designPrompt.includes('执行侧重：设计 → 审查'));
+
+    finish(design.assigneeSessionId!, '设计完成');
+    await settle();
+    const afterDesign = service.getTaskView(task.taskId).workItems;
+    for (const title of ['实现接口', '补充说明']) {
+      const item = afterDesign.find((entry) => entry.title === title)!;
+      assert.equal(item.status, 'running');
+      finish(item.assigneeSessionId!, `${title}完成`);
+    }
+    await settle();
   });
 });
 
@@ -627,10 +662,6 @@ test('team workers and subsequent rework or provider retry retain original and f
       await settle();
       const history = await service.getHistory(task.taskId);
       assert.ok(history.messages.some((message) => message.content === '根据问题图返工' && JSON.stringify(message.images) === JSON.stringify([feedback])));
-      // A normal rework delivery is reviewed and accepted automatically; a later
-      // explicit provider switch still keeps the original and feedback media.
-      assert.equal(service.getTaskView(task.taskId).status, 'completed');
-      assert.equal(scheduler.getWorkItem(item.workItemId).status, 'accepted');
       const retry = await scheduler.retryWorkItem(item.workItemId, { provider: 'opencode', feedback: '换 Agent 复检' });
       assert.deepEqual(turns.get(retry.assigneeSessionId!)?.options?.attachments, [original, feedback]);
       finish(retry.assigneeSessionId!, '完成');
@@ -680,9 +711,11 @@ test('a read-only work item and its delivery review inherit the task permission 
     assert.equal(turns.get(item.assigneeSessionId!)?.options?.permissionMode, 'bypassPermissions');
     finish(item.assigneeSessionId!, '检查完成');
     await settle();
-    assert.ok(service.getTaskView(created.taskId).timeline.some((event) => event.type === 'integration_reviewing'));
+    const review = await scheduler.integrateTask(created.taskId, { userId });
+    assert.equal(review.started, true);
     assert.equal(turns.get(created.primarySessionId!)?.options?.permissionMode, 'bypassPermissions');
-
+    finish(created.primarySessionId!, JSON.stringify({ approvedWorkItems: [item.workItemId], rework: [], summary: '通过' }));
+    await settle();
     assert.equal(service.getTaskView(created.taskId).status, 'completed');
   });
 });
@@ -796,6 +829,80 @@ test('a failed planner switches its actual primary execution before retrying on 
   });
 });
 
+test('the owner integrates delivered work without waiting for a manual acceptance click', async () => {
+  await withAutomaticFixture(async ({ service, runtime, userId, projectId, turns, finish }) => {
+    const backend = service.listRoles(userId).find((role) => role.presetId === 'backend')!;
+    const task = await service.createAutomaticTask({ userId, projectId, goal: '自动整合验收' }, runtime);
+    finish(task.primarySessionId!, JSON.stringify({ mode: 'team', workItems: [{ key: 'backend', roleId: backend.roleId, title: '实现', canModifyRepo: false }] }));
+    await settle();
+    const item = service.getTaskView(task.taskId).workItems[0];
+    finish(item.assigneeSessionId!, '已完成');
+    await settle();
+    service.recoveryDue = () => true;
+    assert.ok(await service.autoRecoverFailedTasks(runtime) >= 1);
+    assert.ok(turns.get(task.primarySessionId!)?.content.includes('员工交付汇总'), 'maintenance starts the owner review automatically');
+    finish(task.primarySessionId!, JSON.stringify({ approvedWorkItems: [item.workItemId], rework: [], summary: '通过' }));
+    await settle();
+    // A read-only delivery finishes at review; no unrelated build command is forced.
+    assert.equal(service.getTaskView(task.taskId).status, 'completed');
+  });
+});
+
+test('a Boss rework request is rerun by recovery with its feedback instead of stalling', async () => {
+  await withAutomaticFixture(async ({ service, scheduler, runtime, userId, projectId, turns, finish }) => {
+    const backend = service.listRoles(userId).find((role) => role.presetId === 'backend')!;
+    const task = await service.createAutomaticTask({ userId, projectId, goal: '返工自动续跑' }, runtime);
+    finish(task.primarySessionId!, JSON.stringify({ mode: 'team', workItems: [{ key: 'backend', roleId: backend.roleId, title: '实现', canModifyRepo: false }] }));
+    await settle();
+    const item = service.getTaskView(task.taskId).workItems[0];
+    finish(item.assigneeSessionId!, '已完成');
+    await settle();
+    service.recoveryDue = () => true;
+    await service.autoRecoverFailedTasks(runtime);
+    finish(task.primarySessionId!, JSON.stringify({ approvedWorkItems: [], rework: [{ workItemId: item.workItemId, feedback: '补充错误处理' }], summary: '需要返工' }));
+    await settle();
+    const requested = service.getTaskView(task.taskId).workItems[0];
+    assert.equal(requested.status, 'failed');
+    assert.equal(await service.autoRecoverFailedTasks(runtime), 1);
+    const retried = service.getTaskView(task.taskId).workItems[0];
+    assert.equal(retried.status, 'running');
+    assert.ok(turns.get(retried.assigneeSessionId!)?.content.includes('补充错误处理'));
+    finish(retried.assigneeSessionId!, '已补充错误处理');
+    await settle();
+    await service.autoRecoverFailedTasks(runtime);
+    finish(task.primarySessionId!, JSON.stringify({ approvedWorkItems: [item.workItemId], rework: [], summary: '通过' }));
+    await settle();
+    // A read-only delivery finishes at review, so no separate validation turn follows.
+    assert.equal(service.getTaskView(task.taskId).status, 'completed');
+    assert.ok(scheduler.listWorkItemRuns(item.workItemId).length >= 2);
+  });
+});
+
+test('a busy task leaves a global slot for a queued task instead of starving it', async () => {
+  await withAutomaticFixture(async ({ service, scheduler, runtime, userId, projectId, finish }) => {
+    const boss = service.listRoles(userId).find((role) => role.kind === 'boss')!;
+    const backend = service.listRoles(userId).find((role) => role.presetId === 'backend')!;
+    const busyTask = await service.createTask({ userId, projectId, goal: '占满并发的任务', roleIds: [boss.roleId] }, runtime);
+    const busy = [1, 2, 3].map((index) => scheduler.createWorkItem(busyTask.taskId, { title: `忙碌工作 ${index}`, roleId: backend.roleId, provider: 'codex', canModifyRepo: false }));
+    await scheduler.dispatchTask(busyTask.taskId);
+    assert.equal(busy.filter((item) => scheduler.getWorkItem(item.workItemId).status === 'running').length, 2);
+    const queuedTask = await service.createTask({ userId, projectId, goal: '排队任务', roleIds: [boss.roleId] }, runtime);
+    const queued = scheduler.createWorkItem(queuedTask.taskId, { title: '排队工作', roleId: backend.roleId, provider: 'codex', canModifyRepo: false });
+    await scheduler.dispatchTask(queuedTask.taskId);
+    assert.equal(scheduler.getWorkItem(queued.workItemId).status, 'pending', 'the global cap is already full');
+    finish(scheduler.getWorkItem(busy[0].workItemId).assigneeSessionId!, '完成');
+    await settle();
+    assert.equal(scheduler.getWorkItem(busy[2].workItemId).status, 'pending', 'the busy task must not refill the freed slot it just released');
+    assert.equal(scheduler.getWorkItem(queued.workItemId).status, 'running', 'the queued task claims the freed slot');
+    for (let round = 0; round < 4; round += 1) {
+      const active = [...scheduler.listWorkItems(busyTask.taskId), scheduler.getWorkItem(queued.workItemId)].filter((item) => item.status === 'running');
+      if (!active.length) break;
+      for (const item of active) finish(item.assigneeSessionId!, '完成');
+      await settle();
+    }
+  }, { maxConcurrentWorkers: () => 2 });
+});
+
 test('the latest plan leaves replaced failures and pending work historical during recovery and dispatch', async () => {
   await withAutomaticFixture(async ({ service, scheduler, runtime, userId, projectId, finish }) => {
     const backend = service.listRoles(userId).find((role) => role.presetId === 'backend')!;
@@ -822,7 +929,7 @@ test('the latest plan leaves replaced failures and pending work historical durin
   });
 });
 
-test('workspace preparation failures have a retry bound even before a provider run starts', async () => {
+test('workspace preparation failures hand off to the owner after the retry bound instead of looping', async () => {
   let preparations = 0;
   await withAutomaticFixture(async ({ service, runtime, userId, projectId, finish }) => {
     const backend = service.listRoles(userId).find((role) => role.presetId === 'backend')!;
@@ -836,6 +943,13 @@ test('workspace preparation failures have a retry bound even before a provider r
     assert.equal(item.runAttempts, 0);
     assert.equal(preparations, 3);
     assert.equal(service.getTaskView(task.taskId).timeline.filter((event) => event.type === 'boss_agent_fallback').length, 0);
+    assert.equal(service.getTaskView(task.taskId).timeline.filter((event) => event.type === 'work_item_coordination_started').length, 1, 'the owner takes over once automatic retries are exhausted');
+    finish(task.primarySessionId!, 'BLOCKED: 需要用户确认冲突解决方式');
+    await settle();
+    const blocked = service.getTaskView(task.taskId);
+    assert.ok(blocked.timeline.some((event) => event.type === 'work_item_coordination_blocked'));
+    assert.equal(blocked.workItems[0].status, 'failed', 'a decision request does not silently retry');
+    assert.equal(preparations, 3);
   }, {
     readProjectBranch: async () => 'main',
     worktrees: { ...worktreeServices, create: async ({ projectPath, branch }) => ({ worktreePath: `${projectPath}-worker`, branch, createdBranch: true }) },
@@ -863,4 +977,152 @@ test('legacy plan scope uses its creation time and includes older explicit depen
     finish(scheduler.getWorkItem(next.workItemId).assigneeSessionId!, '新计划完成');
     await settle();
   });
+});
+
+test('historical dirty integration failures become one actionable decision and never retry the owner automatically', async () => {
+  await withAutomaticFixture(async ({ service, scheduler, runtime, userId, projectId, turns, finish }) => {
+    const boss = service.listRoles(userId).find((role) => role.kind === 'boss')!;
+    const task = await service.createTask({ userId, projectId, goal: '反馈整合阻塞', roleIds: [boss.roleId] }, runtime);
+    const item = scheduler.createWorkItem(task.taskId, { title: '已验收成果', canModifyRepo: false });
+    await scheduler.dispatchTask(task.taskId);
+    finish(scheduler.getWorkItem(item.workItemId).assigneeSessionId!, '成果完成');
+    await settle();
+    scheduler.acceptWorkItem(item.workItemId);
+    const failureEventId = tasksDb.recordEvent({ taskId: task.taskId, type: 'integration_failed', payload: { error: 'The base worktree (main) has uncommitted changes — commit or stash them first' } });
+    tasksDb.recordEvent({ taskId: task.taskId, executionId: task.primarySessionId, type: 'execution_stop_requested', payload: {} });
+    tasksDb.recordEvent({ taskId: task.taskId, type: 'scheduler_paused', payload: {} });
+    service.recoveryDue = () => true;
+    for (let index = 0; index < 4; index += 1) await service.autoRecoverFailedTasks(runtime);
+    let view = service.getTaskView(task.taskId);
+    const blocked = view.timeline.filter((event) => event.type === 'integration_coordination_blocked');
+    assert.equal(blocked.length, 1);
+    assert.equal(blocked[0].payload.failureEventId, failureEventId);
+    assert.equal(blocked[0].payload.requiresDecision, true);
+    assert.equal(blocked[0].payload.code, 'WORKTREE_TARGET_DIRTY');
+    assert.ok(String(blocked[0].payload.reason).includes('未提交'));
+    assert.ok(blocked[0].payload.impact);
+    assert.ok(Array.isArray(blocked[0].payload.suggestedActions));
+    assert.equal(turns.has(task.primarySessionId!), false, 'the owner must not commit or stash the dirty shared checkout');
+    tasksDb.recordEvent({ taskId: task.taskId, type: 'user_message', payload: { content: '先等等，我看一下' } });
+    await service.autoRecoverFailedTasks(runtime);
+    view = service.getTaskView(task.taskId);
+    assert.equal(view.timeline.filter((event) => event.type === 'integration_coordination_blocked').length, 1);
+    assert.equal(view.timeline.filter((event) => event.type === 'integration_reviewing').length, 0);
+  }, { readChangedFiles: async () => ' M user-change.ts' });
+});
+
+test('decision replies retain owner context, bypass automatic replanning and only unblock after a fresh verified DONE', async () => {
+  await withAutomaticFixture(async ({ service, scheduler, runtime, userId, projectId, turns, finish }) => {
+    const boss = service.listRoles(userId).find((role) => role.kind === 'boss')!;
+    const task = await service.createTask({ userId, projectId, goal: '等待用户决定', roleIds: [boss.roleId] }, runtime);
+    const item = scheduler.createWorkItem(task.taskId, { title: '可恢复整合的交付', canModifyRepo: false });
+    workItemsDb.updateWorkItemStatus(item.workItemId, 'accepted');
+    tasksDb.recordEvent({ taskId: task.taskId, type: 'scheduler_paused', payload: {} });
+    const decisionEventId = tasksDb.recordEvent({ taskId: task.taskId, type: 'integration_coordination_blocked', payload: { reason: '主工作区存在用户改动', impact: '最终整合暂停', suggestedActions: ['我会先处理已有改动'], requiresDecision: true } });
+    assert.deepEqual(await service.sendMessage(task.taskId, { userId, content: '改动已经处理，请继续整合', decisionEventId, autoAssignRoles: true }, runtime), { started: true, error: null });
+    const turn = turns.get(service.getTaskView(task.taskId).primarySessionId!)!;
+    assert.ok(turn.content.includes('主工作区存在用户改动'));
+    assert.ok(turn.content.includes('改动已经处理，请继续整合'));
+    assert.ok(turn.content.includes('不要重新分工'));
+    assert.equal(scheduler.isPlanning(task.taskId), false);
+    assert.equal(service.getTaskView(task.taskId).timeline.filter((event) => event.type === 'auto_task_created').length, 0);
+    finish(service.getTaskView(task.taskId).primarySessionId!, 'DONE: 已确认主工作区干净，可继续系统整合');
+    await settle();
+    const view = service.getTaskView(task.taskId);
+    assert.ok(view.timeline.some((event) => event.type === 'integration_coordination_completed' && event.payload.decisionEventId === decisionEventId));
+    assert.equal(view.status, 'active', 'decision completion does not claim that integration or validation passed');
+    assert.equal(view.timeline.some((event) => event.type === 'integration_completed'), false);
+    await assert.rejects(service.sendMessage(task.taskId, { userId, content: '重复决定', decisionEventId }, runtime), (error) => error instanceof AppError && error.code === 'TASK_DECISION_EXPIRED');
+    assert.ok(view.timeline.some((event) => event.type === 'scheduler_configured' && event.payload.decisionEventId === decisionEventId));
+    assert.ok(await service.autoRecoverFailedTasks(runtime) >= 1);
+    assert.equal(service.getTaskView(task.taskId).status, 'completed', 'the existing integration flow resumes only after the owner verified the user decision');
+  }, { readChangedFiles: async () => '' });
+});
+
+test('queued decisions preserve identity and BLOCKED replies keep waiting for the user', async () => {
+  await withAutomaticFixture(async ({ service, runtime, userId, projectId, finish }) => {
+    const boss = service.listRoles(userId).find((role) => role.kind === 'boss')!;
+    const task = await service.createTask({ userId, projectId, goal: '暂缓整合', roleIds: [boss.roleId] }, runtime);
+    const decisionEventId = tasksDb.recordEvent({ taskId: task.taskId, type: 'integration_coordination_blocked', payload: { reason: '需要决定冲突处理方式', requiresDecision: true } });
+    assert.equal((await service.sendMessage(task.taskId, { userId, content: '暂缓，等待我处理', decisionEventId, autoAssignRoles: true, mode: 'queue' }, runtime)).queued, true);
+    await settle();
+    const queued = service.getTaskView(task.taskId).timeline.find((event) => event.type === 'message_queued')!;
+    assert.equal(queued.payload.decisionEventId, decisionEventId);
+    assert.equal(queued.payload.autoAssignRoles, false);
+    finish(service.getTaskView(task.taskId).primarySessionId!, 'BLOCKED: {"reason":"用户决定暂缓","impact":"整合暂停，成果保留","suggestedActions":["处理后回复继续"]}');
+    await settle();
+    const blocked = service.getTaskView(task.taskId).timeline.filter((event) => event.type === 'integration_coordination_blocked').at(-1)!;
+    assert.equal(blocked.payload.reason, '用户决定暂缓');
+    assert.equal(blocked.payload.impact, '整合暂停，成果保留');
+    assert.equal(blocked.payload.requiresDecision, true);
+  }, { readChangedFiles: async () => '' });
+});
+
+test('decisions reject other tasks, superseded requests and invalid identifiers before dispatch', async () => {
+  await withAutomaticFixture(async ({ service, runtime, userId, projectId, turns }) => {
+    const boss = service.listRoles(userId).find((role) => role.kind === 'boss')!;
+    const first = await service.createTask({ userId, projectId, goal: '任务一', roleIds: [boss.roleId] }, runtime);
+    const second = await service.createTask({ userId, projectId, goal: '任务二', roleIds: [boss.roleId] }, runtime);
+    const decisionEventId = tasksDb.recordEvent({ taskId: first.taskId, type: 'integration_coordination_blocked', payload: { reason: '用户决定' } });
+    await assert.rejects(service.sendMessage(second.taskId, { userId, content: '继续', decisionEventId }, runtime), (error) => error instanceof AppError && error.code === 'TASK_DECISION_EXPIRED');
+    await assert.rejects(service.sendMessage(first.taskId, { userId, content: '继续', decisionEventId: -1 }, runtime), (error) => error instanceof AppError && error.code === 'INVALID_TASK_DECISION');
+    tasksDb.recordEvent({ taskId: first.taskId, type: 'work_plan_created', payload: { workItemIds: [] } });
+    await assert.rejects(service.sendMessage(first.taskId, { userId, content: '继续', decisionEventId }, runtime), (error) => error instanceof AppError && error.code === 'TASK_DECISION_EXPIRED');
+    assert.equal(turns.size, 0);
+  });
+});
+
+test('a stale DONE or dirty workspace cannot silently clear a decision', async () => {
+  for (const staleReply of [false, true]) {
+    await withAutomaticFixture(async ({ service, runtime, userId, projectId, finish }) => {
+      const boss = service.listRoles(userId).find((role) => role.kind === 'boss')!;
+      const task = await service.createTask({ userId, projectId, goal: '复核阻塞', roleIds: [boss.roleId] }, runtime);
+      const decisionEventId = tasksDb.recordEvent({ taskId: task.taskId, type: 'integration_coordination_blocked', payload: { reason: '等待安全整合', requiresDecision: true } });
+      if (staleReply) finish(task.primarySessionId!, 'DONE: 旧回复');
+      await service.sendMessage(task.taskId, { userId, content: '确认后继续', decisionEventId }, runtime);
+      finish(service.getTaskView(task.taskId).primarySessionId!, staleReply ? 'DONE: 旧回复' : 'DONE: 声称处理完成');
+      await settle();
+      const view = service.getTaskView(task.taskId);
+      assert.equal(view.timeline.some((event) => event.type === 'integration_coordination_completed'), false);
+      const blocked = view.timeline.filter((event) => event.type === 'integration_coordination_blocked').at(-1)!;
+      assert.notEqual(blocked.eventId, decisionEventId);
+      assert.equal(blocked.payload.requiresDecision, true);
+    }, { readChangedFiles: async () => staleReply ? '' : ' M user-change.ts' });
+  }
+});
+
+test('stopping the owner during a decision prevents late DONE from restarting work', async () => {
+  await withAutomaticFixture(async ({ service, runtime, userId, projectId, finish }) => {
+    const boss = service.listRoles(userId).find((role) => role.kind === 'boss')!;
+    const task = await service.createTask({ userId, projectId, goal: '停止协调', roleIds: [boss.roleId] }, runtime);
+    const decisionEventId = tasksDb.recordEvent({ taskId: task.taskId, type: 'integration_coordination_blocked', payload: { reason: '等待决定', requiresDecision: true } });
+    await service.sendMessage(task.taskId, { userId, content: '继续', decisionEventId }, runtime);
+    const owner = service.getTaskView(task.taskId).primarySessionId!;
+    tasksDb.recordEvent({ taskId: task.taskId, executionId: owner, type: 'execution_stop_requested', payload: {} });
+    finish(owner, 'DONE: 已解除阻塞');
+    await settle();
+    const view = service.getTaskView(task.taskId);
+    assert.equal(view.timeline.some((event) => event.type === 'integration_coordination_completed'), false);
+    assert.equal(view.timeline.some((event) => event.type === 'integration_completed'), false);
+  }, { readChangedFiles: async () => '' });
+});
+
+test('a verified work-item decision restarts that item and resumes its paused scheduler', async () => {
+  await withAutomaticFixture(async ({ service, scheduler, runtime, userId, projectId, finish }) => {
+    const boss = service.listRoles(userId).find((role) => role.kind === 'boss')!;
+    const task = await service.createTask({ userId, projectId, goal: '解除员工阻塞', roleIds: [boss.roleId] }, runtime);
+    const item = scheduler.createWorkItem(task.taskId, { title: '继续已有工作', canModifyRepo: false });
+    workItemsDb.updateWorkItemStatus(item.workItemId, 'failed');
+    tasksDb.recordEvent({ taskId: task.taskId, type: 'scheduler_paused', payload: {} });
+    const decisionEventId = tasksDb.recordEvent({ taskId: task.taskId, workItemId: item.workItemId, type: 'work_item_coordination_blocked', payload: { reason: '需要用户决定职责范围', requiresDecision: true } });
+    await service.sendMessage(task.taskId, { userId, content: '按已确认的范围继续', decisionEventId }, runtime);
+    finish(service.getTaskView(task.taskId).primarySessionId!, 'DONE: 已确认职责范围并检查工作区');
+    await settle();
+    const resumed = scheduler.getWorkItem(item.workItemId);
+    assert.equal(resumed.status, 'running', 'the decision coordination lock must not block its own follow-up retry');
+    assert.equal(resumed.runAttempts, 1);
+    assert.ok(service.getTaskView(task.taskId).timeline.some((event) => event.type === 'work_item_coordination_completed' && event.payload.decisionEventId === decisionEventId));
+    finish(resumed.assigneeSessionId!, '完成剩余工作');
+    await settle();
+  }, { readChangedFiles: async () => '' });
 });

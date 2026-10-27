@@ -4,7 +4,7 @@ import {
   storeAuthToken,
 } from '@/shared/authToken';
 import { IS_PLATFORM } from '@/shared/utils';
-import type { ChatAttachment, CredentialProfileInput, CredentialProfileKind, LLMProvider, PermissionMode, RoleAgentConfig, TaskDefaultAgent, TaskRoleTemplate } from '@/shared/types';
+import type { ChatAttachment, CredentialProfileInput, CredentialProfileKind, LLMProvider, PermissionMode, RoleAgentConfig, TaskDefaultAgent, TaskDiscipline, TaskRoleTemplate } from '@/shared/types';
 import { readVoiceConfig, voiceConfigHeaders } from '@/shared/voiceConfig';
 
 // Headers are a plain record rather than the full `HeadersInit` union so the
@@ -409,9 +409,9 @@ export const api = {
     rolePresets: () => get('/api/tasks/role-presets'),
     defaultAgent: () => get('/api/tasks/default-agent'),
     updateDefaultAgent: (body: TaskDefaultAgent) => patch('/api/tasks/default-agent', body),
-    createRole: (body: { presetId: string | null; provider: LLMProvider | null; model: string | null; note?: string; credentialId?: string | null; effort?: string | null; fastMode?: boolean; animalId?: string; accessory?: TaskRoleTemplate['accessory']; level?: TaskRoleTemplate['level']; openCodeServerId?: string; name?: string; responsibility?: string; kind?: 'boss' | 'worker' | 'solo'; agents?: RoleAgentConfig[] }) =>
+    createRole: (body: { presetId: string | null; provider: LLMProvider | null; model: string | null; note?: string; credentialId?: string | null; effort?: string | null; fastMode?: boolean; animalId?: string; accessory?: TaskRoleTemplate['accessory']; level?: TaskRoleTemplate['level']; openCodeServerId?: string; name?: string; responsibility?: string; kind?: 'boss' | 'worker' | 'solo'; disciplines?: TaskDiscipline[]; agents?: RoleAgentConfig[] }) =>
       post('/api/tasks/roles', body),
-    updateRole: (roleId: string, body: { useDefaultAgent: true } | { presetId?: string | null; name?: string; responsibility?: string; kind?: 'boss' | 'worker' | 'solo'; provider?: LLMProvider | null; model?: string | null; note?: string; credentialId?: string | null; effort?: string | null; fastMode?: boolean; animalId?: string; accessory?: TaskRoleTemplate['accessory']; level?: TaskRoleTemplate['level']; openCodeServerId?: string | null; agents?: RoleAgentConfig[] }) =>
+    updateRole: (roleId: string, body: { useDefaultAgent: true } | { presetId?: string | null; name?: string; responsibility?: string; kind?: 'boss' | 'worker' | 'solo'; provider?: LLMProvider | null; model?: string | null; note?: string; credentialId?: string | null; effort?: string | null; fastMode?: boolean; animalId?: string; accessory?: TaskRoleTemplate['accessory']; level?: TaskRoleTemplate['level']; openCodeServerId?: string | null; disciplines?: TaskDiscipline[]; agents?: RoleAgentConfig[] }) =>
       patch(`/api/tasks/roles/${encodeURIComponent(roleId)}`, body),
     deleteRole: (roleId: string) => del(`/api/tasks/roles/${encodeURIComponent(roleId)}`),
     requirements: (roleId?: string) => get(`/api/tasks/requirements${roleId ? `?roleId=${encodeURIComponent(roleId)}` : ''}`),
@@ -431,7 +431,7 @@ export const api = {
     skillDownloadUrl: (taskId: string) => `/api/tasks/${encodeURIComponent(taskId)}/skill/download`,
     downloadSkill: (taskId: string) => get(`/api/tasks/${encodeURIComponent(taskId)}/skill/download`),
     saveSkill: (taskId: string, body: { name?: string } = {}) => post(`/api/tasks/${encodeURIComponent(taskId)}/skill`, body),
-    message: (taskId: string, body: { content: string; attachments?: ChatAttachment[]; sessionId?: string; autoAssignRoles?: boolean; mode?: 'send' | 'steer' | 'queue'; permissionMode?: PermissionMode }) =>
+    message: (taskId: string, body: { content: string; attachments?: ChatAttachment[]; sessionId?: string; autoAssignRoles?: boolean; decisionEventId?: number; mode?: 'send' | 'steer' | 'queue'; permissionMode?: PermissionMode }) =>
       post(`/api/tasks/${encodeURIComponent(taskId)}/message`, body),
     stop: (taskId: string) => post(`/api/tasks/${encodeURIComponent(taskId)}/stop`),
     stopBoss: (taskId: string, sessionId: string) => post(`/api/tasks/${encodeURIComponent(taskId)}/stop`, { sessionId }),

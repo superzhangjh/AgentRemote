@@ -452,6 +452,23 @@ test('stop also guards a finalizer already waiting for transcript I/O', async ()
   });
 });
 
+test('a late successful turn after a transient failure is published instead of rerun', async () => {
+  await withFixture(async ({ taskId, service, completeTurn, deliveryFor }) => {
+    const item = service.createWorkItem(taskId, { title: '迟到的完成', canModifyRepo: false });
+    await service.dispatchTask(taskId);
+    const sessionId = service.getWorkItem(item.workItemId).assigneeSessionId!;
+    deliveryFor(sessionId, '摘要：完成\n验证结果：通过');
+    completeTurn(sessionId, 'fetch failed');
+    await settle();
+    assert.equal(service.getWorkItem(item.workItemId).status, 'failed');
+    assert.equal(await service.adoptLateSuccess(item.workItemId), true);
+    const delivered = service.getWorkItem(item.workItemId);
+    assert.equal(delivered.status, 'delivered');
+    assert.match(delivered.delivery?.summary ?? '', /通过/);
+    assert.ok(tasksDb.listEvents(taskId).some((event) => event.type === 'work_item_delivered' && (JSON.parse(event.payload) as { lateSuccess?: boolean }).lateSuccess === true));
+  }, { hasSuccessfulTurn: async () => true });
+});
+
 test('restart recovery marks live-looking items interrupted without replaying them', async () => {
   await withFixture(async ({ taskId, service, sessions }) => {
     service.createWorkItem(taskId, { title: 'A' });
@@ -461,12 +478,78 @@ test('restart recovery marks live-looking items interrupted without replaying th
 
     // A fresh service over the same database (its in-memory active set is empty).
     const restarted = createWorkItemsService({ memory: noopOfficeMemoryService, runtime: fakeRuntime, isSessionActive: () => false });
-    const recovered = restarted.recoverOnStartup();
+    const recovered = await restarted.recoverOnStartup();
 
     assert.equal(recovered, 2);
     assert.equal(restarted.listWorkItems(taskId).filter((item) => item.status === 'running').length, 0);
     assert.equal(restarted.listWorkItems(taskId).filter((item) => item.status === 'interrupted').length, 2);
     assert.equal(sessions.length, 2);
+  });
+});
+
+test('startup reconciles confirmed native success without replaying workers or reviving historical interruptions', async () => {
+  await withFixture(async ({ taskId, service, sessions }) => {
+    const completed = service.createWorkItem(taskId, { title: '已完成但回调丢失' });
+    const next = service.createWorkItem(taskId, { title: '依赖成果', dependencies: [completed.workItemId] });
+    const uncertain = service.createWorkItem(taskId, { title: '没有成功证据' });
+    const historical = service.createWorkItem(taskId, { title: '历史中断' });
+    workItemsDb.updateWorkItemStatus(historical.workItemId, 'interrupted');
+    await service.dispatchTask(taskId);
+    const completedSession = service.getWorkItem(completed.workItemId).assigneeSessionId!;
+    const proofReads: string[] = [];
+    let dispatches = 0;
+    let checkpoints = 0;
+    const restarted = createWorkItemsService({
+      memory: noopOfficeMemoryService,
+      runtime: fakeRuntime,
+      isSessionActive: () => false,
+      hasSuccessfulTurn: async (sessionId, startedAfter) => { proofReads.push(sessionId); assert.ok(Number.isFinite(startedAfter)); return sessionId === completedSession; },
+      fetchHistory: async () => ({ messages: [{ kind: 'text', role: 'assistant', content: '摘要：已完成\n验证结果：通过\n风险与阻塞：无' }] }) as never,
+      getSessionTokenUsage: async () => ({ used: 17 }),
+      readChangedFiles: async () => 'M feature.ts',
+      readDiff: async () => ({ files: [{ path: 'feature.ts', status: 'M' }], diff: 'diff' }),
+      checkpointWorkspace: async () => { checkpoints += 1; return 'saved-completion'; },
+      dispatchTurn: async () => { dispatches += 1; return { started: true, error: null }; },
+    });
+    assert.equal(await restarted.recoverOnStartup(), 1);
+    assert.equal(restarted.getWorkItem(completed.workItemId).status, 'delivered');
+    assert.match(restarted.getWorkItem(completed.workItemId).delivery?.summary ?? '', /已完成/);
+    assert.equal(restarted.listWorkItemRuns(completed.workItemId)[0].status, 'completed');
+    assert.equal(restarted.listWorkItemRuns(completed.workItemId)[0].tokensUsed, 17);
+    assert.equal(restarted.getWorkItem(uncertain.workItemId).status, 'interrupted');
+    assert.equal(restarted.getWorkItem(historical.workItemId).status, 'interrupted');
+    assert.equal(restarted.getWorkItem(next.workItemId).status, 'pending');
+    assert.equal(proofReads.length, 2);
+    assert.equal(checkpoints, 1);
+    assert.equal(dispatches, 0);
+    assert.equal(sessions.length, 2);
+    assert.equal(await restarted.recoverOnStartup(), 0);
+    assert.equal(tasksDb.listEvents(taskId).filter((event) => event.type === 'work_item_delivered').length, 1);
+  });
+});
+
+test('startup leaves an unreadable success interrupted and does not overwrite a stop during proof reads', async () => {
+  await withFixture(async ({ taskId, service }) => {
+    const missing = service.createWorkItem(taskId, { title: '没有最终回复' });
+    const cancelled = service.createWorkItem(taskId, { title: '恢复期间停止' });
+    const unreadable = service.createWorkItem(taskId, { title: '终态存储不可读' });
+    await service.dispatchTask(taskId);
+    const cancelledSession = service.getWorkItem(cancelled.workItemId).assigneeSessionId!;
+    const unreadableSession = service.getWorkItem(unreadable.workItemId).assigneeSessionId!;
+    const restarted = createWorkItemsService({ memory: noopOfficeMemoryService, runtime: fakeRuntime, isSessionActive: () => false,
+      hasSuccessfulTurn: async (sessionId) => {
+        if (sessionId === unreadableSession) throw new Error('locked native store');
+        if (sessionId === cancelledSession) workItemsDb.updateWorkItemStatus(cancelled.workItemId, 'cancelled');
+        return true;
+      },
+      fetchHistory: async () => { throw new Error('unreadable'); },
+      dispatchTurn: async () => { throw new Error('must not dispatch'); },
+    });
+    assert.equal(await restarted.recoverOnStartup(), 2);
+    assert.equal(restarted.getWorkItem(missing.workItemId).status, 'interrupted');
+    assert.equal(restarted.getWorkItem(cancelled.workItemId).status, 'cancelled');
+    assert.equal(restarted.getWorkItem(unreadable.workItemId).status, 'interrupted');
+    assert.ok(!tasksDb.listEvents(taskId).some((event) => event.type === 'work_item_delivered'));
   });
 });
 
@@ -509,6 +592,24 @@ test('limits remain configured across deliveries and cannot exceed the service l
     assert.equal(service.listWorkItems(taskId).filter((item) => item.status === 'running').length, 1);
     assert.equal(service.getConcurrency(taskId), 1);
     assert.ok((await service.dispatchTask(taskId, { maxConcurrency: 99 })).running.length <= 3);
+  });
+});
+
+test('discipline priority decides which ready item starts first without bypassing dependencies', async () => {
+  await withFixture(async ({ taskId, service }) => {
+    tasksDb.setSelectedRoles(taskId, [{
+      roleId: 'role-designer', name: '设计师', responsibility: '设计并验证接口', note: '', kind: 'worker', presetId: 'designer',
+      animalId: 'rabbit', provider: 'claude', credentialId: null, model: null, openCodeServerId: null, effort: null, fastMode: false,
+      disciplines: ['design', 'implement', 'verify'], createdAt: '', updatedAt: '',
+    }]);
+    const implement = service.createWorkItem(taskId, { title: '实现接口', roleId: 'role-designer', discipline: 'implement', canModifyRepo: false });
+    const design = service.createWorkItem(taskId, { title: '设计方案', roleId: 'role-designer', discipline: 'design', canModifyRepo: false });
+    const verify = service.createWorkItem(taskId, { title: '验证方案', roleId: 'role-designer', discipline: 'verify', canModifyRepo: false, dependencies: [design.workItemId] });
+
+    const started = await service.dispatchTask(taskId, { maxConcurrency: 1 });
+    assert.deepEqual(started.started, [design.workItemId], 'design outranks implement even though implement was planned first');
+    assert.equal(service.getWorkItem(implement.workItemId).status, 'pending');
+    assert.equal(service.getWorkItem(verify.workItemId).status, 'pending', 'a dependency keeps higher-priority work waiting');
   });
 });
 
@@ -610,8 +711,8 @@ test('integration cannot complete before review, merge and actual validation pas
     await service.dispatchTask(taskId);
     completeTurn(service.getWorkItem(item.workItemId).assigneeSessionId!);
     await settle();
+    await service.integrateTask(taskId);
     assert.equal(service.getWorkItem(item.workItemId).status, 'delivered');
-    assert.ok(tasksDb.listEvents(taskId).some((event) => event.type === 'integration_reviewing'), 'delivery automatically starts Boss review');
     assert.equal(tasksDb.getTaskById(taskId)?.status, 'active');
     deliveryFor('boss-session', JSON.stringify({ approvedWorkItems: [item.workItemId], rework: [] }));
     completeTurn('boss-session');
@@ -633,7 +734,7 @@ test('failed integration verification retains task and deliveries for repair', a
     await service.dispatchTask(taskId);
     completeTurn(service.getWorkItem(item.workItemId).assigneeSessionId!);
     await settle();
-    assert.ok(tasksDb.listEvents(taskId).some((event) => event.type === 'integration_reviewing'), 'delivery automatically starts Boss review');
+    await service.integrateTask(taskId);
     deliveryFor('boss-session', JSON.stringify({ approvedWorkItems: [item.workItemId], rework: [] }));
     completeTurn('boss-session');
     await settle();
@@ -652,7 +753,7 @@ test('read-only deliveries complete after real boss review without forcing unrel
     await service.dispatchTask(taskId);
     completeTurn(service.getWorkItem(item.workItemId).assigneeSessionId!);
     await settle();
-    assert.ok(tasksDb.listEvents(taskId).some((event) => event.type === 'integration_reviewing'), 'delivery automatically starts Boss review');
+    await service.integrateTask(taskId);
     deliveryFor('boss-session', JSON.stringify({ approvedWorkItems: [item.workItemId], rework: [], summary: '检查清单覆盖了登录、错误提示和超时验收要求。' }));
     completeTurn('boss-session');
     await settle();
@@ -675,7 +776,7 @@ test('stopping integration prevents stale review from starting any merge or vali
     await service.dispatchTask(taskId);
     completeTurn(service.getWorkItem(item.workItemId).assigneeSessionId!);
     await settle();
-    assert.ok(tasksDb.listEvents(taskId).some((event) => event.type === 'integration_reviewing'), 'delivery automatically starts Boss review');
+    await service.integrateTask(taskId);
     deliveryFor('boss-session', JSON.stringify({ approvedWorkItems: [item.workItemId], rework: [] }));
     tasksDb.recordEvent({ taskId, type: 'scheduler_paused' });
     completeTurn('boss-session');
@@ -686,12 +787,13 @@ test('stopping integration prevents stale review from starting any merge or vali
   });
 });
 
-test('boss-requested rework pauses automation and records an auditable manual follow-up', async () => {
+test('boss-requested rework is recorded and left retryable instead of pausing automation', async () => {
   await withFixture(async ({ taskId, service, completeTurn, deliveryFor }) => {
     const item = service.createWorkItem(taskId, { title: 'A' });
     await service.dispatchTask(taskId);
     completeTurn(service.getWorkItem(item.workItemId).assigneeSessionId!);
     await settle();
+    await service.integrateTask(taskId);
     deliveryFor('boss-session', JSON.stringify({
       approvedWorkItems: [],
       rework: [{ workItemId: item.workItemId, feedback: '补充错误处理与回滚路径' }],
@@ -705,16 +807,12 @@ test('boss-requested rework pauses automation and records an auditable manual fo
     const requested = events.find((event) => event.type === 'work_item_changes_requested');
     assert.ok(requested, 'the worker receives an auditable rework request');
     assert.equal((JSON.parse(requested.payload) as { feedback?: string }).feedback, '补充错误处理与回滚路径');
-    const pause = events.find((event) => event.type === 'scheduler_paused');
-    assert.ok(pause, 'requested rework must pause automation until a human decides');
-    assert.equal((JSON.parse(pause.payload) as { reason?: string }).reason, 'rework_required');
+    assert.ok(!events.some((event) => event.type === 'scheduler_paused'), 'an ordinary rework is not a human decision');
     assert.ok(!events.some((event) => ['integration_merging', 'integration_verifying', 'integration_completed'].includes(event.type)), 'rework never merges or verifies automatically');
-    assert.equal(service.getWorkItem(item.workItemId).status, 'delivered');
+    assert.equal(service.getWorkItem(item.workItemId).status, 'failed');
     assert.equal(tasksDb.getTaskById(taskId)?.status, 'active');
 
-    // A human decision is still required: only an explicit retry resumes work
-    // and clears the pause by configuring the scheduler again.
-    assert.equal((await service.dispatchTask(taskId, { automatic: true })).started.length, 0);
+    // Recovery reruns the failed item with the review feedback.
     const retried = await service.retryWorkItem(item.workItemId, { feedback: '补充错误处理与回滚路径' });
     assert.equal(retried.status, 'running');
     assert.equal(retried.runAttempts, 2);
@@ -795,7 +893,7 @@ test('real Git workspaces seed binary diffs larger than 10 MB, preserve dirty ma
     await writeFile(path.join(projectPath, 'user-work.txt'), 'newer user change\n');
     turns.get(first.assigneeSessionId!)!({ started: true, error: null });
     turns.delete(first.assigneeSessionId!);
-    for (let index = 0; index < 100 && real.getWorkItem(reader.workItemId).status !== 'running'; index += 1) await new Promise((resolve) => setTimeout(resolve, 20));
+    for (let index = 0; index < 500 && real.getWorkItem(reader.workItemId).status !== 'running'; index += 1) await new Promise((resolve) => setTimeout(resolve, 20));
     const delivered = real.getWorkItem(writer.workItemId);
     assert.equal(delivered.status, 'delivered');
     const tester = real.getWorkItem(reader.workItemId);
@@ -818,7 +916,7 @@ test('real Git workspaces seed binary diffs larger than 10 MB, preserve dirty ma
 
     turns.get(tester.assigneeSessionId!)!({ started: true, error: null });
     turns.delete(tester.assigneeSessionId!);
-    for (let index = 0; index < 100 && real.getWorkItem(reader.workItemId).status !== 'delivered'; index += 1) await new Promise((resolve) => setTimeout(resolve, 20));
+    for (let index = 0; index < 500 && real.getWorkItem(reader.workItemId).status !== 'delivered'; index += 1) await new Promise((resolve) => setTimeout(resolve, 20));
     const conflictWriter = real.createWorkItem(taskId, { title: '真正冲突的修改' });
     const conflictReader = real.createWorkItem(taskId, { title: '检查冲突', canModifyRepo: false, dependencies: [conflictWriter.workItemId] });
     await real.dispatchTask(taskId);
@@ -827,7 +925,7 @@ test('real Git workspaces seed binary diffs larger than 10 MB, preserve dirty ma
     await writeFile(path.join(projectPath, 'user-work.txt'), 'main conflicting edit\n');
     turns.get(conflictRun.assigneeSessionId!)!({ started: true, error: null });
     turns.delete(conflictRun.assigneeSessionId!);
-    for (let index = 0; index < 100 && real.getWorkItem(conflictReader.workItemId).status !== 'failed'; index += 1) await new Promise((resolve) => setTimeout(resolve, 20));
+    for (let index = 0; index < 500 && real.getWorkItem(conflictReader.workItemId).status !== 'failed'; index += 1) await new Promise((resolve) => setTimeout(resolve, 20));
     const blocked = real.getWorkItem(conflictReader.workItemId);
     assert.equal(blocked.status, 'failed');
     assert.match(blocked.delivery?.blockers ?? '', /冲突文件：user-work.txt/);

@@ -26,6 +26,7 @@ export function RoleDetail({ role }: { role: TaskRoleTemplate }) {
     {detail && <>
       <section className="office-role-usage-summary" data-state={detail.quota.state} aria-label="角色额度概况">
         <div className="office-role-usage-heading"><strong>当前额度</strong><span>{QUOTA_STATE_LABELS[detail.quota.state]}</span></div>
+        {detail.quota.fatiguePercent !== null && <small className="office-role-usage-source">来源：{detail.quota.source === 'api_key' ? 'API Key 配置' : '电脑账号（本机登录）'}</small>}
         {detail.quota.fatiguePercent !== null && <div className="office-role-usage-meter"><div><strong>{Math.round(detail.quota.fatiguePercent)}%</strong><span>已使用</span></div><progress aria-label={`额度已使用 ${Math.round(detail.quota.fatiguePercent)}%`} max={100} value={detail.quota.fatiguePercent} /></div>}
         <div className="office-role-usage-recovery"><small>预计恢复</small><strong>{recovery ? new Date(recovery < 1e12 ? recovery * 1000 : recovery).toLocaleString() : '暂未提供恢复时间'}</strong></div>
       </section>

@@ -64,3 +64,48 @@ test('session transcript service resolves OpenCode sessions from the SQLite stor
     assert.deepEqual([...missing], ['app-gone']);
   });
 });
+
+test('native v2 completion requires the latest idle success after this attempt started', async () => {
+  await withTempDataHome(async () => {
+    const directory = path.join(process.env.XDG_DATA_HOME!, 'opencode');
+    await mkdir(directory, { recursive: true });
+    const { default: Database } = await import('better-sqlite3');
+    const db = new Database(path.join(directory, 'opencode.db'));
+    db.exec('CREATE TABLE session_message (id text, session_id text, seq integer, type text, data text)');
+    const insert = db.prepare('INSERT INTO session_message VALUES (?, ?, ?, ?, ?)');
+    const candidate = { sessionId: 'app-worker', provider: 'opencode', providerSessionId: 'native-worker', jsonlPath: null };
+    insert.run('assistant', 'native-worker', 1, 'assistant', JSON.stringify({ finish: 'stop', time: { completed: 2000 } }));
+    assert.equal(await sessionTranscriptService.hasSuccessfulTurn(candidate, 1000), false, 'text alone cannot prove the turn settled');
+    insert.run('idle', 'native-worker', 2, 'idle', JSON.stringify({ outcome: 'succeeded', time: { created: 2001 } }));
+    assert.equal(await sessionTranscriptService.hasSuccessfulTurn(candidate, 1000), true);
+    assert.equal(await sessionTranscriptService.hasSuccessfulTurn(candidate, 3000), false, 'an old success cannot finish a newer attempt');
+    db.prepare('UPDATE session_message SET data = ? WHERE id = ?').run(JSON.stringify({ outcome: 'failed', time: { created: 2001 } }), 'idle');
+    assert.equal(await sessionTranscriptService.hasSuccessfulTurn(candidate, 1000), false);
+    db.prepare('UPDATE session_message SET data = ? WHERE id = ?').run(JSON.stringify({ outcome: 'succeeded', time: { created: 2001 } }), 'idle');
+    insert.run('user', 'native-worker', 3, 'user', JSON.stringify({ text: 'new turn', time: { created: 2002 } }));
+    assert.equal(await sessionTranscriptService.hasSuccessfulTurn(candidate, 1000), false, 'a later turn supersedes the old success');
+    assert.equal(await sessionTranscriptService.hasSuccessfulTurn({ ...candidate, provider: 'codex' }, 1000), false);
+    db.close();
+  });
+});
+
+test('legacy native completion rejects tool steps, errors and unavailable stores', async () => {
+  await withTempDataHome(async () => {
+    const directory = path.join(process.env.XDG_DATA_HOME!, 'opencode');
+    await mkdir(directory, { recursive: true });
+    const { default: Database } = await import('better-sqlite3');
+    const db = new Database(path.join(directory, 'opencode.db'));
+    db.exec('CREATE TABLE message (id text, session_id text, time_created integer, data text)');
+    const insert = db.prepare('INSERT INTO message VALUES (?, ?, ?, ?)');
+    const candidate = { sessionId: 'app-worker', provider: 'opencode', providerSessionId: 'native-worker', jsonlPath: null };
+    insert.run('final', 'native-worker', 1500, JSON.stringify({ role: 'assistant', finish: 'stop', time: { completed: 2000 } }));
+    assert.equal(await sessionTranscriptService.hasSuccessfulTurn(candidate, 1000), true);
+    assert.equal(await sessionTranscriptService.hasSuccessfulTurn(candidate, 3000), false);
+    db.prepare('UPDATE message SET data = ?').run(JSON.stringify({ role: 'assistant', finish: 'tool-calls', time: { completed: 2000 } }));
+    assert.equal(await sessionTranscriptService.hasSuccessfulTurn(candidate, 1000), false);
+    db.prepare('UPDATE message SET data = ?').run(JSON.stringify({ role: 'assistant', finish: 'stop', error: { message: 'failed' }, time: { completed: 2000 } }));
+    assert.equal(await sessionTranscriptService.hasSuccessfulTurn(candidate, 1000), false);
+    assert.equal(await sessionTranscriptService.hasSuccessfulTurn({ ...candidate, providerSessionId: 'missing' }, 1000), false);
+    db.close();
+  });
+});

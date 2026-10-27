@@ -156,6 +156,34 @@ test('matching provider request ids on different executions retain separate page
   await waitFor(() => expect(api.tasks.resolveApproval).toHaveBeenLastCalledWith('task-a', 'question-a', { executionId: 'worker-a', runId: 'run-a', allow: true, updatedInput: { ...question.input as object, answers: { '使用哪种数据库？': 'SQLite' } } }));
 });
 
+test('the workbench edits ordered discipline priorities and persists the whole order', async () => {
+  const role: TaskRoleTemplate = { roleId: 'role-engineer', builtin: true, agentOverride: false, presetId: 'backend', animalId: 'fox', name: '工程师', responsibility: '实现接口', note: '', kind: 'worker', provider: 'codex', model: null, openCodeServerId: null, effort: null, fastMode: false, disciplines: ['implement', 'verify'], createdAt: '', updatedAt: '' };
+  const updateRole = vi.spyOn(api.tasks, 'updateRole').mockImplementation(() => ok(role));
+  vi.spyOn(api.tasks, 'requirements').mockImplementation(() => ok([]));
+  render(<PanelHarness approvals={[]} task={{ ...task, selectedRoles: [role] }} worker={{ ...worker, roleId: role.roleId, discipline: 'implement' }} />);
+  const workbench = screen.getByRole('region', { name: '本任务的职责' });
+  expect(within(workbench).getByText('开发', { selector: '.office-discipline-chip' })).toBeTruthy();
+  const section = screen.getByRole('region', { name: '职能优先级' });
+  expect(within(section).getByText('开发')).toBeTruthy();
+  expect(within(section).getByText('验证')).toBeTruthy();
+
+  fireEvent.click(within(section).getByRole('button', { name: '下移 开发' }));
+  fireEvent.click(within(section).getByRole('button', { name: '保存职能优先级' }));
+  await waitFor(() => expect(updateRole).toHaveBeenCalledWith(role.roleId, { disciplines: ['verify', 'implement'] }));
+
+  fireEvent.change(within(section).getByLabelText('添加职能'), { target: { value: 'design' } });
+  expect(within(section).getByText('设计')).toBeTruthy();
+  fireEvent.click(within(section).getByRole('button', { name: '排障主导' }));
+  const rows = within(section).getAllByRole('listitem');
+  expect(rows.map((row) => row.textContent)).toEqual([
+    expect.stringContaining('排障'),
+    expect.stringContaining('开发'),
+    expect.stringContaining('验证'),
+  ]);
+  fireEvent.click(within(section).getByRole('button', { name: '移除 开发' }));
+  expect(within(section).queryByText('开发')).toBeNull();
+});
+
 test('the workbench lists a role requirements by scope and saves a new project-scoped one', async () => {
   const role: TaskRoleTemplate = { roleId: 'role-engineer', projectId: null, presetId: null, animalId: 'fox', name: '工程师', responsibility: '实现接口', note: '', kind: 'worker', provider: 'codex', credentialId: null, model: null, openCodeServerId: null, effort: null, fastMode: false, createdAt: '', updatedAt: '' };
   vi.spyOn(api.tasks, 'requirements').mockImplementation(() => ok([

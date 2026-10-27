@@ -1614,6 +1614,10 @@ export type TaskView = {
 
 //----------------- PROJECT OFFICE ROLES ------------
 /** A reusable role profile that can join tasks in any project. */
+/** Standardized work discipline a role can claim; ordered priorities decide who does what first. */
+export type TaskDiscipline = 'design' | 'implement' | 'diagnose' | 'verify' | 'review' | 'document' | 'research' | 'operate';
+
+/** Reusable role template: identity, ordered disciplines and Agent fallback chain. */
 export type TaskRoleTemplate = {
   /** Preferred parallel workers and hard role-wide limit (also constrained globally). */
   workCoreCount?: number;
@@ -1648,6 +1652,8 @@ export type TaskRoleTemplate = {
   openCodeServerId: string | null;
   /** Ordered Agent fallback chain; the first entry mirrors the scalar provider fields. */
   agents?: RoleAgentConfig[];
+  /** Ordered work disciplines, highest priority first; empty means no preference. */
+  disciplines?: TaskDiscipline[];
   createdAt: string;
   updatedAt: string;
 };
@@ -1751,6 +1757,8 @@ export type WorkItemView = {
   resultFormat: string | null;
   canModifyRepo: boolean;
   status: WorkItemStatus;
+  /** Planned work discipline; absent on work items created before priorities existed. */
+  discipline?: TaskDiscipline | null;
   assigneeSessionId: string | null;
   provider: LLMProvider | null;
   model: string | null;

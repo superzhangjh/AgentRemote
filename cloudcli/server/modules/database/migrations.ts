@@ -693,6 +693,8 @@ const initializeTasksSchema = (db: Database): void => {
 const initializeWorkItemsSchema = (db: Database): void => {
   db.exec(WORK_ITEMS_TABLE_SCHEMA_SQL);
   addColumnToTableIfNotExists(db, 'work_items', getTableInfo(db, 'work_items').map((column) => column.name), 'role_id', 'TEXT');
+  // Planned work discipline; legacy items stay NULL and keep their original order.
+  addColumnToTableIfNotExists(db, 'work_items', getTableInfo(db, 'work_items').map((column) => column.name), 'discipline', 'TEXT');
   db.exec('CREATE INDEX IF NOT EXISTS idx_work_items_task ON work_items(task_id, created_at)');
   db.exec('CREATE INDEX IF NOT EXISTS idx_work_items_status ON work_items(status)');
   db.exec(WORK_ITEM_RUNS_TABLE_SCHEMA_SQL);
@@ -787,6 +789,9 @@ export const runMigrations = (db: Database) => {
       ['agents', "TEXT NOT NULL DEFAULT '[]'"],
       ['work_core_count', 'INTEGER NOT NULL DEFAULT 1'],
       ['max_concurrency', 'INTEGER NOT NULL DEFAULT 3'],
+      // Null means the role predates discipline priorities; built-in jobs then
+      // read their preset order, while custom roles read as no preference.
+      ['disciplines', 'TEXT'],
     ] as const) addColumnToTableIfNotExists(db, 'task_roles', getTableInfo(db, 'task_roles').map((column) => column.name), name, definition);
     // Older role tables required a provider; unconfigured roles now remain nullable.
     if (getTableInfo(db, 'task_roles').find((column) => column.name === 'provider')?.notnull) {
