@@ -586,7 +586,9 @@ test('a prompt left unanswered on an idle session is cancelled after the stale T
     await waitUntil(() => posts.some((post) => post.path === '/question/stale-question/reject'), 1500);
     assert.deepEqual(posts.at(-1), { path: '/question/stale-question/reject', body: {} });
     await waitUntil(() => openCodePermissionGateway.listPending(APP_ID).length === 0);
-    assert.equal(listExternalBusySessions().some((entry) => entry.sessionId === APP_ID), false);
+    // Clearing the phone's "processing" state probes the server before flipping
+    // the activity, so an empty pending list does not mean that has landed yet.
+    await waitUntil(() => !listExternalBusySessions().some((entry) => entry.sessionId === APP_ID));
     assert.ok(frames.some((frame) => frame.kind === 'permission_cancelled' && frame.requestId === 'stale-question'));
   } finally {
     stopOpenCodeBridge();

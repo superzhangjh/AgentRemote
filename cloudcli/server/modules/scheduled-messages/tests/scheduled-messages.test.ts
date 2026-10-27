@@ -8,6 +8,8 @@ import { closeConnection, initializeDatabase, scheduledMessagesDb, sessionDrafts
 import { dispatchDueScheduledMessages, dispatchQueuedMessages } from '@/modules/scheduled-messages/services/scheduled-message-dispatcher.service.js';
 import { scheduledMessagesService } from '@/modules/scheduled-messages/services/scheduled-messages.service.js';
 import { chatRunRegistry } from '@/modules/websocket/index.js';
+import type { NormalizedMessage, ProviderRuntimeWriter } from '@/shared/types.js';
+import { createCompleteMessage } from '@/shared/utils.js';
 
 const SESSION_ID = 'scheduled-session';
 
@@ -40,11 +42,20 @@ type RunCall = { provider: string; command: string; options: Record<string, unkn
 function createRuntime(runs: RunCall[], behaviour: 'ok' | 'throw' = 'ok', aborts: string[] = []) {
   return {
     hasRuntime: () => true,
-    run: async (provider: string, command: string, options: Record<string, unknown>) => {
+    run: async (
+      provider: NormalizedMessage['provider'],
+      command: string,
+      options: Record<string, unknown>,
+      writer: ProviderRuntimeWriter,
+    ) => {
       if (behaviour === 'throw') {
         throw new Error('provider exploded');
       }
       runs.push({ provider, command, options });
+      // A real runtime always ends its turn with a terminal `complete`. A silent
+      // runtime is reported to detached callers as a failed turn, which would
+      // hide the "was this message sent?" outcome these tests assert on.
+      writer.send(createCompleteMessage({ provider, exitCode: 0 }));
     },
     abort: async (_provider: string, sessionId: string) => {
       aborts.push(sessionId);

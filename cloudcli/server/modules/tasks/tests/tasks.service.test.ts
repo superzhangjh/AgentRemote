@@ -12,7 +12,7 @@ import { createTasksService } from '@/modules/tasks/tasks.service.js';
 const tasksService = createTasksService({ memory: noopOfficeMemoryService, prepareTarget: async (input) => ({ ...input, credentialId: input.credentialId ?? undefined }) });
 import { chatRunRegistry, setExternalSessionActivity } from '@/modules/websocket/index.js';
 import type { ProviderRuntimeGateway } from '@/modules/websocket/index.js';
-import { AppError } from '@/shared/utils.js';
+import { AppError, createCompleteMessage } from '@/shared/utils.js';
 
 async function withIsolatedDatabase(runTest: (projectPath: string) => void | Promise<void>): Promise<void> {
   const previousDatabasePath = process.env.DATABASE_PATH;
@@ -39,12 +39,16 @@ async function withIsolatedDatabase(runTest: (projectPath: string) => void | Pro
 }
 
 /**
- * Runtime stub: the switch's handoff turn is dispatched detached, and this only
- * has to resolve so the fire-and-forget promise settles.
+ * Runtime stub: the switch's handoff turn is dispatched detached, so this
+ * resolves like a real runtime does — after emitting its terminal `complete`.
+ * A silent runtime is reported as a failed turn, which would roll the switch
+ * back and make these tests assert against the wrong session.
  */
 const fakeRuntime: ProviderRuntimeGateway = {
   hasRuntime: () => true,
-  run: async () => undefined,
+  run: async (provider, _command, _options, writer) => {
+    writer.send(createCompleteMessage({ provider, exitCode: 0 }));
+  },
   abort: async () => true,
   resolveToolApproval: () => {},
   getPendingApprovalsForSession: () => [],
@@ -277,7 +281,7 @@ test('messages use the current execution settings after provider switches and sa
     const service = createTasksService({ memory: noopOfficeMemoryService, prepareTarget: async (input) => ({ ...input, credentialId: input.credentialId ?? undefined }), fetchHistory: async () => ({ messages: [] }) as never });
     const role = service.createRole(userId, { presetId: 'solo', provider: 'codex', model: 'original-model', effort: 'high', fastMode: true });
     const calls: Array<{ provider: string; command: string; options: Record<string, unknown> }> = [];
-    const runtime: ProviderRuntimeGateway = { ...fakeRuntime, run: async (provider, command, options) => { calls.push({ provider, command, options }); } };
+    const runtime: ProviderRuntimeGateway = { ...fakeRuntime, run: async (provider, command, options, writer) => { calls.push({ provider, command, options }); writer.send(createCompleteMessage({ provider, exitCode: 0 })); } };
     const task = await service.createTask({ userId, projectId: project.project_id, goal: '继续同一个任务', roleIds: [role.roleId] }, runtime);
     const waitForTurn = async (sessionId: string, count: number) => {
       const deadline = Date.now() + 1000;
@@ -352,7 +356,15 @@ test('confirmed boss stop releases sending and late completion cannot unlock or 
     sessionsDb.createAppSession('held-boss', 'opencode', projectPath, '运行中');
     const task = tasksService.ensureTaskForSession('held-boss');
     const releases: Array<() => void> = [];
-    const runtime = { ...fakeRuntime, run: async () => new Promise<void>((resolve) => { releases.push(resolve); }) };
+    const runtime: ProviderRuntimeGateway = { ...fakeRuntime, run: async (_provider, _command, _options, writer) => new Promise<void>((resolve) => {
+      // Each turn ends with its own terminal `complete`, including the one that
+      // resolves late after being stopped — that late event must not settle the
+      // newer turn.
+      releases.push(() => {
+        writer.send(createCompleteMessage({ provider: 'opencode', exitCode: 0 }));
+        resolve();
+      });
+    }) };
     const waitFor = async (predicate: () => boolean) => {
       const deadline = Date.now() + 1000;
       while (!predicate()) { assert.ok(Date.now() < deadline, 'runtime did not reach expected state'); await new Promise((resolve) => setImmediate(resolve)); }

@@ -17,16 +17,20 @@ const tasksService = createTasksService({ memory: noopOfficeMemoryService, prepa
 import { createWorkItemsService } from '@/modules/tasks/services/work-items.service.js';
 import { workItemsService } from '@/modules/tasks/work-items.module.js';
 import type { ProviderRuntimeGateway } from '@/modules/websocket/index.js';
-import { AppError } from '@/shared/utils.js';
+import { AppError, createCompleteMessage } from '@/shared/utils.js';
 import { getGlobalImageAssetsDir } from '@/shared/image-attachments.js';
 
 /**
- * Runtime stub: the switch dispatches its handoff turn detached, so this only
- * has to resolve for the fire-and-forget promise to settle.
+ * Runtime stub: the switch dispatches its handoff turn detached, so this
+ * resolves like a real runtime does — after emitting its terminal `complete`.
+ * A silent stub is reported as a failed turn, which would roll a completed
+ * switch back and make the route assertions inspect the source session.
  */
 const fakeRuntime: ProviderRuntimeGateway = {
   hasRuntime: () => true,
-  run: async () => undefined,
+  run: async (provider, _command, _options, writer) => {
+    writer.send(createCompleteMessage({ provider, exitCode: 0 }));
+  },
   abort: async () => true,
   resolveToolApproval: () => {},
   getPendingApprovalsForSession: () => [],
@@ -291,7 +295,10 @@ test('role presets expose animal catalog and Codex effort and fast mode reach th
     assert.equal(task.selectedRoles[0].effort, 'high');
     const commands: Array<{ options: Record<string, unknown> }> = [];
     const originalRun = fakeRuntime.run;
-    fakeRuntime.run = async (_provider, _command, options) => { commands.push({ options }); };
+    fakeRuntime.run = async (provider, _command, options, writer) => {
+      commands.push({ options });
+      writer.send(createCompleteMessage({ provider, exitCode: 0 }));
+    };
     try {
       const sent = await fetch(`${baseUrl}/api/tasks/${task.taskId}/message`, { method: 'POST', headers, body: JSON.stringify({ content: '开始工作' }) });
       assert.equal(sent.status, 200);
@@ -343,7 +350,10 @@ test('solo responsibility reaches the first agent turn only once', async () => {
     const headers = { 'content-type': 'application/json', 'x-test-user': 'yes' };
     const commands: string[] = [];
     const originalRun = fakeRuntime.run;
-    fakeRuntime.run = async (_provider, command) => { commands.push(command); };
+    fakeRuntime.run = async (provider, command, _options, writer) => {
+      commands.push(command);
+      writer.send(createCompleteMessage({ provider, exitCode: 0 }));
+    };
     try {
       const roleResponse = await fetch(`${baseUrl}/api/tasks/roles`, { method: 'POST', headers, body: JSON.stringify({ projectId: project.project_id, name: '牛马', kind: 'solo', responsibility: '独立设计开发测试', provider: 'codex' }) });
       const roleId = (await roleResponse.json() as { data: { roleId: string } }).data.roleId;
