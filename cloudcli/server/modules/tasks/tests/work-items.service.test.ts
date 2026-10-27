@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { closeConnection, initializeDatabase, sessionsDb, tasksDb, workItemsDb } from '@/modules/database/index.js';
+import { closeConnection, getConnection, initializeDatabase, sessionsDb, tasksDb, workItemsDb } from '@/modules/database/index.js';
 import { noopOfficeMemoryService } from '@/modules/office-memory/index.js';
 import { createWorkItemsService } from '@/modules/tasks/services/work-items.service.js';
 import { createTasksService } from '@/modules/tasks/tasks.service.js';
@@ -603,7 +603,7 @@ test('integration cannot complete before review, merge and actual validation pas
     completeTurn(service.getWorkItem(item.workItemId).assigneeSessionId!);
     await settle();
     assert.equal(service.getWorkItem(item.workItemId).status, 'delivered');
-    await service.integrateTask(taskId);
+    assert.ok(tasksDb.listEvents(taskId).some((event) => event.type === 'integration_reviewing'), 'delivery automatically starts Boss review');
     assert.equal(tasksDb.getTaskById(taskId)?.status, 'active');
     deliveryFor('boss-session', JSON.stringify({ approvedWorkItems: [item.workItemId], rework: [] }));
     completeTurn('boss-session');
@@ -624,7 +624,7 @@ test('failed integration verification retains task and deliveries for repair', a
     await service.dispatchTask(taskId);
     completeTurn(service.getWorkItem(item.workItemId).assigneeSessionId!);
     await settle();
-    await service.integrateTask(taskId);
+    assert.ok(tasksDb.listEvents(taskId).some((event) => event.type === 'integration_reviewing'), 'delivery automatically starts Boss review');
     deliveryFor('boss-session', JSON.stringify({ approvedWorkItems: [item.workItemId], rework: [] }));
     completeTurn('boss-session');
     await settle();
@@ -643,7 +643,7 @@ test('read-only deliveries complete after real boss review without forcing unrel
     await service.dispatchTask(taskId);
     completeTurn(service.getWorkItem(item.workItemId).assigneeSessionId!);
     await settle();
-    await service.integrateTask(taskId);
+    assert.ok(tasksDb.listEvents(taskId).some((event) => event.type === 'integration_reviewing'), 'delivery automatically starts Boss review');
     deliveryFor('boss-session', JSON.stringify({ approvedWorkItems: [item.workItemId], rework: [], summary: '检查清单覆盖了登录、错误提示和超时验收要求。' }));
     completeTurn('boss-session');
     await settle();
@@ -666,7 +666,7 @@ test('stopping integration prevents stale review from starting any merge or vali
     await service.dispatchTask(taskId);
     completeTurn(service.getWorkItem(item.workItemId).assigneeSessionId!);
     await settle();
-    await service.integrateTask(taskId);
+    assert.ok(tasksDb.listEvents(taskId).some((event) => event.type === 'integration_reviewing'), 'delivery automatically starts Boss review');
     deliveryFor('boss-session', JSON.stringify({ approvedWorkItems: [item.workItemId], rework: [] }));
     tasksDb.recordEvent({ taskId, type: 'scheduler_paused' });
     completeTurn('boss-session');

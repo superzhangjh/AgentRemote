@@ -66,7 +66,7 @@ const AUTOMATIC_ERROR_MESSAGES: Record<string, string> = {
 };
 
 function toRoleView(row: TaskRoleRow): TaskRoleTemplate {
-  return { roleId: row.role_id, projectId: row.project_id || null, name: row.name, responsibility: row.responsibility, note: row.note, credentialId: row.credential_id, kind: row.kind, presetId: row.preset_id, animalId: row.animal_id, accessory: row.accessory, level: row.level, provider: row.provider, model: row.model, openCodeServerId: row.open_code_server_id, effort: row.effort, fastMode: Boolean(row.fast_mode), agents: parseRoleAgents(row.agents), createdAt: row.created_at, updatedAt: row.updated_at };
+  return { roleId: row.role_id, projectId: row.project_id || null, name: row.name, responsibility: row.responsibility, note: row.note, credentialId: row.credential_id, kind: row.kind, presetId: row.preset_id, animalId: row.animal_id, accessory: row.accessory, level: row.level, provider: row.provider, model: row.model, openCodeServerId: row.open_code_server_id, effort: row.effort, fastMode: Boolean(row.fast_mode), agents: parseRoleAgents(row.agents), workCoreCount: row.work_core_count ?? 1, maxConcurrency: row.max_concurrency ?? 3, createdAt: row.created_at, updatedAt: row.updated_at };
 }
 
 /** Parses a persisted role Agent chain, keeping only usable entries. */
@@ -140,9 +140,12 @@ function effectiveRoleModel(role: TaskRoleTemplate, agent: TaskDefaultAgent, use
   return null;
 }
 
-type RoleInput = Pick<TaskRoleTemplate, 'provider'> & Partial<Pick<TaskRoleTemplate, 'name' | 'responsibility' | 'note' | 'credentialId' | 'kind' | 'presetId' | 'animalId' | 'accessory' | 'level' | 'model' | 'openCodeServerId' | 'effort' | 'fastMode' | 'projectId' | 'agents'>>;
+type RoleInput = Pick<TaskRoleTemplate, 'provider'> & Partial<Pick<TaskRoleTemplate, 'name' | 'responsibility' | 'note' | 'credentialId' | 'kind' | 'presetId' | 'animalId' | 'accessory' | 'level' | 'model' | 'openCodeServerId' | 'effort' | 'fastMode' | 'projectId' | 'agents' | 'workCoreCount' | 'maxConcurrency'>>;
 
 function normalizeRole(input: RoleInput, current?: TaskRoleRow): Omit<TaskRoleRow, 'created_at' | 'updated_at'> {
+  const workCoreCount = input.workCoreCount ?? current?.work_core_count ?? 1;
+  const maxConcurrency = input.maxConcurrency ?? current?.max_concurrency ?? 3;
+  if (![workCoreCount, maxConcurrency].every((value) => Number.isInteger(value) && value >= 1 && value <= 64) || workCoreCount > maxConcurrency) throw new AppError('工作核心数应为 1 到最大并发数之间的整数，最大并发数不超过 64。', { code: 'INVALID_TASK_ROLE', statusCode: 400 });
   const preset = input.presetId ? ROLE_PRESETS.find((entry) => entry.id === input.presetId) : undefined;
   if (input.presetId && !preset) throw new AppError('未知角色职务。', { code: 'INVALID_TASK_ROLE', statusCode: 400 });
 
@@ -203,6 +206,7 @@ function normalizeRole(input: RoleInput, current?: TaskRoleRow): Omit<TaskRoleRo
     open_code_server_id: openCodeServerId,
     effort, fast_mode: Number(fastMode),
     agents: JSON.stringify(provider ? agents : []),
+    work_core_count: workCoreCount, max_concurrency: maxConcurrency,
   };
 }
 
@@ -828,7 +832,7 @@ export function createTasksService(overrides: { prepareTarget?: typeof sessionsS
       return row ? { ...toRoleView(row), ...(row.agent_override ? {} : { ...agent, agents: agent.agents }), builtin: true, agentOverride: Boolean(row.agent_override) } : {
         roleId, builtin: true, agentOverride: false, projectId: null, presetId: preset.id,
         name: preset.name, responsibility: preset.responsibility, note: '', kind: preset.kind, animalId: preset.animalId,
-        ...agent, createdAt: '', updatedAt: '',
+        ...agent, workCoreCount: 1, maxConcurrency: 3, createdAt: '', updatedAt: '',
       };
     });
     return [...builtins, ...rows.filter((row) => !row.role_id.startsWith(builtinPrefix)).map((row) => ({ ...toRoleView(row), builtin: false, agentOverride: true }))].map((role) => ({ ...role, effectiveModel: effectiveRoleModel(role, agent, userId) }));
@@ -1354,6 +1358,32 @@ export function createTasksService(overrides: { prepareTarget?: typeof sessionsS
         if (attachments.length) Object.assign(native, media);
         if (event.payload.mode === 'steer') native.text = 'message_steered';
       } else messages.push({ id: `office-task-event-${event.eventId}`, sessionId, executionId: sessionId, kind: 'text', role: 'user', content, ...(queueOutcome ? { text: queueOutcome } : event.payload.mode === 'steer' ? { text: 'message_steered' } : {}), timestamp: event.createdAt, provider: execution?.provider ?? task.provider ?? 'claude', roleInTask: execution?.role ?? 'main', workItemId: workItem?.workItemId ?? null, authorRoleId: null, authorAnimalId: 'cat', authorNote: '', authorName: '你', ...(execution ? executionSettings(execution, task.timeline, event.createdAt) : { model: null, effort: null, fastMode: null }), ...media });
+    }
+    const statusLabels: Record<string, string> = {
+      auto_configuration_started: '正在评估目标并分配人员', work_planning_started: '正在规划并分配工作',
+      work_item_started: '正在执行工作单', work_item_delivered: '已交付，等待负责人审查',
+      work_item_failed: '执行失败，需要人工处理', work_item_accepted: '已验收工作单',
+      work_item_changes_requested: '要求返工，需要人工处理', integration_reviewing: '正在审查员工交付',
+      integration_merging: '正在整合已验收的交付', integration_verifying: '正在运行整合验证',
+      integration_completed: '审查与验收已完成', integration_failed: '整合或验证失败，需要人工处理',
+      integration_rework_required: '审查要求返工，等待处理', integration_cancelled: '已停止整合',
+      work_plan_failed: '工作规划失败，需要人工处理', scheduler_paused: '调度已暂停，等待处理',
+    };
+    for (const event of task.timeline) {
+      if (!statusLabels[event.type]) continue;
+      const item = task.workItems.find((entry) => entry.workItemId === event.workItemId);
+      const workerEvent = ['work_item_started', 'work_item_delivered', 'work_item_failed'].includes(event.type);
+      const statusSessionId = event.executionId ?? (workerEvent ? item?.assigneeSessionId : task.primarySessionId) ?? task.primarySessionId;
+      if (!statusSessionId || (executionId && statusSessionId !== executionId)) continue;
+      const execution = executions.find((entry) => entry.sessionId === statusSessionId);
+      const recorded = readObjectRecord(event.payload.role) as TaskRoleTemplate | null;
+      const catalog = readTaskRoleSnapshot(JSON.stringify(task.timeline.find((entry) => entry.type === 'auto_task_created')?.payload.roles ?? []));
+      const author = recorded ?? (workerEvent ? task.selectedRoles.find((role) => role.roleId === item?.roleId) : leadRole(task.selectedRoles) ?? catalog.find((role) => role.kind === 'boss'));
+      messages.push({ id: `office-status-${event.eventId}`, sessionId: statusSessionId, executionId: statusSessionId, kind: 'status', role: 'assistant', text: event.type,
+        content: `${statusLabels[event.type]}${item ? `：${item.title}` : ''}`, timestamp: taskTimestamp(event.createdAt),
+        provider: execution?.provider ?? author?.provider ?? task.provider ?? 'claude', roleInTask: execution?.role ?? (workerEvent ? 'worker' : 'main'), workItemId: event.workItemId,
+        authorRoleId: author?.roleId ?? null, authorAnimalId: author?.animalId ?? 'cat', authorNote: author?.note ?? '', authorName: author?.name ?? (workerEvent ? item?.title ?? '员工' : '负责人'),
+        ...(execution ? executionSettings(execution, task.timeline, event.createdAt) : { model: null, effort: null, fastMode: null }) });
     }
     for (const event of task.timeline.filter((entry) => entry.type === 'employee_joined')) {
       const sessionId = event.executionId ?? task.primarySessionId;

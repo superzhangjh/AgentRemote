@@ -643,6 +643,10 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
     return item?.status === 'running';
   };
 
+  // Setup reservations and running rows can refer to the same worker.
+  const occupiedWorkers = () => new Set([...starting, ...workItemsDb.listRunningWorkItems().map((item) => item.work_item_id)]);
+  const roleUsage = (roleId: string | null) => [...occupiedWorkers()].filter((id) => workItemsDb.getWorkItem(id)?.role_id === roleId).length;
+
   const currentPlanItems = (taskId: string): WorkItemRow[] => {
     const items = workItemsDb.listWorkItems(taskId);
     const events = tasksDb.listEvents(taskId);
@@ -1229,7 +1233,7 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
       const running = items.filter((item) => item.status === 'running');
       const state = getSchedulerState(taskId);
       const cap = state.maxConcurrency;
-      const slots = Math.max(0, Math.min(cap - running.length, dependencies.maxConcurrentWorkers() - workItemsDb.listRunningWorkItems().length - starting.size));
+      const slots = Math.max(0, Math.min(cap - running.length, dependencies.maxConcurrentWorkers() - occupiedWorkers().size));
 
       const runnable: WorkItemRow[] = [];
       const blocked: string[] = [];
@@ -1245,10 +1249,29 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
       }
 
       const started: string[] = [];
-      for (const item of runnable.slice(0, slots)) {
-        if (workItemsDb.listRunningWorkItems().length + starting.size >= dependencies.maxConcurrentWorkers()) break;
-        await startWorkItem(item);
-        if (workItemsDb.getWorkItem(item.work_item_id)?.status === 'running') started.push(item.work_item_id);
+      const roles = readTaskRoleSnapshot(task.selected_roles);
+      const setups: Promise<void>[] = [];
+      // Give each configured role its preferred cores before lending spare capacity.
+      while (runnable.length && setups.length < slots && occupiedWorkers().size < dependencies.maxConcurrentWorkers()) {
+        const preferred = runnable.findIndex((item) => !item.role_id || roleUsage(item.role_id) < (roles.find((role) => role.roleId === item.role_id)?.workCoreCount ?? 1));
+        const index = preferred >= 0 ? preferred : runnable.findIndex((item) => !item.role_id || roleUsage(item.role_id) < (roles.find((role) => role.roleId === item.role_id)?.maxConcurrency ?? 3));
+        if (index < 0) break;
+        const [item] = runnable.splice(index, 1);
+        // startWorkItem reserves synchronously, before any provider/worktree I/O.
+        setups.push(startWorkItem(item).then(() => {
+          if (workItemsDb.getWorkItem(item.work_item_id)?.status === 'running') started.push(item.work_item_id);
+        }));
+      }
+      await Promise.all(setups);
+      const current = workItemsDb.listWorkItems(taskId);
+      const lastReview = [...tasksDb.listEvents(taskId)].reverse().find((event) => ['integration_reviewing', 'work_item_delivered', 'work_item_retried'].includes(event.type));
+      if (task.status === 'active' && current.length && current.every((item) => ['delivered', 'accepted'].includes(item.status)) && !integratingTasks.has(taskId) && !planningTasks.has(taskId) && !dependencies.isSessionActive(task.primary_session_id ?? '') && lastReview?.type !== 'integration_reviewing') {
+        try {
+          await service.integrateTask(taskId, { userId: task.user_id });
+        } catch (error) {
+          recordEvent({ taskId, executionId: task.primary_session_id, type: 'integration_failed', payload: { error: error instanceof Error ? error.message : String(error) } });
+          recordEvent({ taskId, type: 'scheduler_paused', payload: { reason: 'integration_failed' } });
+        }
       }
 
       return {
@@ -1266,7 +1289,7 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
     }
   }
 
-  return {
+  const service = {
     listWorkItems,
     /** Tasks distinguishes live planning from a persisted run interrupted by restart. */
     isPlanning: (taskId: string): boolean => planningTasks.has(taskId),
@@ -1547,7 +1570,7 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
         });
       }
       if (starting.has(workItemId)) throw new AppError('旧工作区仍在准备，请稍后再重试。', { code: 'WORK_ITEM_STARTING', statusCode: 409 });
-      if (!RETRYABLE_STATUSES.has(item.status) && !(item.status === 'accepted' && options.feedback?.trim())) {
+      if (!RETRYABLE_STATUSES.has(item.status) && !(item.status === 'accepted' && (options.feedback?.trim() || options.provider))) {
         throw new AppError('这个工作单当前不能重试。', {
           code: 'WORK_ITEM_NOT_RETRYABLE',
           statusCode: 409,
@@ -1817,6 +1840,7 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
             recordEvent({ taskId, workItemId: item.work_item_id, type: 'work_item_changes_requested', payload: { feedback: requested.feedback } });
           }
           recordEvent({ taskId, executionId: bossSessionId, type: 'integration_rework_required', payload: review });
+          recordEvent({ taskId, type: 'scheduler_paused', payload: { reason: 'rework_required' } });
           return;
         }
         if (new Set(review.approvedWorkItems).size !== items.length) throw new Error('Boss 尚未验收全部工作单');
@@ -1845,6 +1869,7 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
       }).catch((error: unknown) => {
         if (tasksDb.getTaskById(taskId)?.status !== 'archived') tasksDb.setTaskStatus(taskId, 'active');
         recordEvent({ taskId, executionId: bossSessionId, type: error instanceof AppError && error.code === 'INTEGRATION_CANCELLED' ? 'integration_cancelled' : 'integration_failed', payload: { error: error instanceof Error ? error.message : String(error) } });
+        recordEvent({ taskId, type: 'scheduler_paused', payload: { reason: 'integration_failed' } });
       }).finally(() => integratingTasks.delete(taskId));
       return { started: true, error: null };
     },
@@ -1944,4 +1969,5 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
       return recovered;
     },
   };
+  return service;
 }
