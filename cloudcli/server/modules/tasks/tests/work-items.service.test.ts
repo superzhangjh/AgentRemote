@@ -743,6 +743,8 @@ test('failed integration verification retains task and deliveries for repair', a
     await settle();
     assert.equal(tasksDb.getTaskById(taskId)?.status, 'active');
     assert.ok(tasksDb.listEvents(taskId).some((event) => event.type === 'integration_failed'));
+    assert.equal(service.isTaskBusy(taskId), false, 'a failed verification releases the integration lock');
+    assert.equal(service.isMainBusy(taskId), false);
     assert.equal(service.getWorkItem(item.workItemId).status, 'accepted');
   });
 });

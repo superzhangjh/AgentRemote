@@ -310,6 +310,8 @@ export type TaskExecutionView = {
   effort: string | null;
   /** Actual latest run setting; null means older records did not retain it. */
   fastMode: boolean | null;
+  /** Native work can outlive a failed monitor connection; this is separate from task completion. */
+  status?: string;
   /** Actual current/latest execution timing, reconstructed from runs and task events. */
   startedAt?: string | null;
   finishedAt?: string | null;
@@ -1213,10 +1215,10 @@ export function createTasksService(overrides: { prepareTarget?: typeof sessionsS
     for (const row of rows) {
       if (row.status === 'archived' || row.status === 'completed' || row.user_id == null) continue;
       let view = this.getTaskView(row.task_id);
-      if (view.isRunning) continue;
       // Reporting an existing blocker is safe while paused; it must never replay the stopped owner.
       scheduler.reportIntegrationDecision(row.task_id);
       view = this.getTaskView(row.task_id);
+      if (view.isRunning) continue;
       if ([...view.timeline].reverse().find((entry) => ['scheduler_paused', 'scheduler_configured'].includes(entry.type))?.type === 'scheduler_paused') continue;
       const defaultAgents = this.getDefaultAgent(row.user_id).agents;
       const latestRequest = [...view.timeline].reverse().find((entry) => entry.type === 'auto_task_created');
@@ -1740,6 +1742,8 @@ export function createTasksService(overrides: { prepareTarget?: typeof sessionsS
     if (view.primarySessionId && view.provider === 'codex' && view.bossStatus === 'idle' && await sessionsService.isExternalCodexSessionRunning(view.primarySessionId)) {
       view.bossStatus = 'running';
       view.isRunning = true;
+      const primary = view.executions.find((execution) => execution.isPrimary);
+      if (primary) primary.status = 'running';
       view.pipeline = buildTaskPipeline({ ...view, isPlanning: scheduler.isPlanning(taskId), roles: view.selectedRoles, isRunning: true });
       if (view.autoConfiguration && view.autoConfiguration.status === 'paused') view.autoConfiguration.status = 'running';
     }
@@ -1883,14 +1887,15 @@ export function createTasksService(overrides: { prepareTarget?: typeof sessionsS
       updatedAt: execution.updated_at,
     }));
 
-    const timeline = tasksDb.listEvents(taskId).map((event) => ({
+    const pendingDecisionIds = scheduler.getPendingDecisionIds(taskId);
+    const timeline: TaskTimelineEntry[] = tasksDb.listEvents(taskId).map((event) => ({
       eventId: event.event_id,
       sequence: event.event_id,
       type: event.type,
       executionId: event.execution_id,
       workItemId: event.work_item_id,
       createdAt: taskTimestamp(event.created_at),
-      payload: parseEventPayload(event.payload),
+      payload: { ...parseEventPayload(event.payload), ...(['integration_coordination_blocked', 'work_item_coordination_blocked'].includes(event.type) && !pendingDecisionIds.has(event.event_id) ? { superseded: true, requiresDecision: false } : {}) },
     }));
 
     const latest = tasksDb.getLatestHandoff(taskId);
@@ -1905,7 +1910,10 @@ export function createTasksService(overrides: { prepareTarget?: typeof sessionsS
       const managed = workItems.find((item) => item.assigneeSessionId === execution.sessionId);
       const run = getRun(execution.sessionId);
       const started = [...timeline].reverse().find((event) => event.executionId === execution.sessionId && event.payload.mode !== 'steer' && ['user_message', 'execution_started', 'auto_execution_started', 'auto_configuration_started', 'work_planning_started', 'integration_started', 'integration_reviewing', 'agent_switch'].includes(event.type));
-      const finished = started && timeline.find((event) => event.eventId > started.eventId && (event.executionId === execution.sessionId || (started.type === 'auto_configuration_started' && ['auto_configuration_completed', 'auto_configuration_waiting', 'auto_configuration_failed'].includes(event.type))) && ['execution_completed', 'execution_failed', 'auto_execution_completed', 'auto_execution_failed', 'auto_configuration_completed', 'auto_configuration_failed', 'auto_configuration_waiting', 'work_plan_created', 'work_plan_failed', 'integration_completed', 'integration_failed', 'execution_stop_requested'].includes(event.type));
+      const finished = started && timeline.find((event) => event.eventId > started.eventId && (event.executionId === execution.sessionId || (execution.isPrimary && event.executionId === null && event.type.startsWith('integration_')) || (started.type === 'auto_configuration_started' && ['auto_configuration_completed', 'auto_configuration_waiting', 'auto_configuration_failed'].includes(event.type))) && ['execution_completed', 'execution_failed', 'auto_execution_completed', 'auto_execution_failed', 'auto_configuration_completed', 'auto_configuration_failed', 'auto_configuration_waiting', 'work_plan_created', 'work_plan_failed', 'integration_completed', 'integration_failed', 'execution_stop_requested'].includes(event.type));
+      const externalBusy = isExternalSessionBusy(execution.sessionId);
+      const transportFailure = finished?.type === 'integration_failed' && /fetch failed|network|ECONNRESET|ECONNREFUSED|ETIMEDOUT|UND_ERR_|monitoring.*disconnect/i.test(String(finished.payload.error ?? ''));
+      execution.status = managed?.status ?? (chatRunRegistry.isProcessing(execution.sessionId) ? 'running' : externalBusy ? transportFailure ? 'monitoring_disconnected' : 'running' : finished?.type.endsWith('_failed') ? 'failed' : finished?.type === 'execution_stop_requested' ? 'interrupted' : finished ? 'completed' : 'idle');
       const parseTime = (value: string) => Date.parse(value.endsWith('Z') ? value : `${value.replace(' ', 'T')}Z`);
       Object.assign(execution, managed ? { startedAt: managed.startedAt, finishedAt: managed.finishedAt, elapsedMs: managed.elapsedMs }
         : run ? { startedAt: new Date(run.startedAt).toISOString(), finishedAt: run.completedAt ? new Date(run.completedAt).toISOString() : null, elapsedMs: Math.max(0, (run.completedAt ?? Date.now()) - run.startedAt) }

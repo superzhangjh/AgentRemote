@@ -1064,6 +1064,9 @@ test('a blocked owner explains the decision and only prepares a draft until the 
   expect(within(card).getByText('主工作区有未提交改动')).toBeTruthy();
   expect(within(card).getByText('成果已验收，暂时无法合入主工作区')).toBeTruthy();
   expect(within(card).getByText('等待你处理')).toBeTruthy();
+  expect(screen.getAllByText('主工作区有未提交改动')).toHaveLength(1);
+  expect(screen.queryByRole('alert', { name: '任务状态' })).toBeNull();
+  expect(within(card).getByRole('button', { name: '使用建议 1 回复' }).textContent).toContain('在独立工作区完成整合与验证');
   expect(screen.queryByRole('button', { name: '重发' })).toBeNull();
   const composer = screen.getByRole('textbox', { name: '消息内容' }) as HTMLTextAreaElement;
   fireEvent.change(composer, { target: { value: '@后端工程师 保留这段未发送的说明' } });
@@ -1077,6 +1080,65 @@ test('a blocked owner explains the decision and only prepares a draft until the 
   fireEvent.click(screen.getByRole('button', { name: /^发送$/ }));
   await waitFor(() => expect(send).toHaveBeenCalledWith('task-a', { content: expect.stringContaining('我的决策是：在独立工作区完成整合与验证'), autoAssignRoles: false, decisionEventId: 8 }));
   expect(rework).not.toHaveBeenCalled();
+});
+
+test.each([false, true])('a terminal integration clears stale lead activity and preserves a real worker: %s', async (workerRunning) => {
+  const blocked = { eventId: 9, type: 'integration_coordination_blocked', executionId: 'boss-a', createdAt: '2026-10-10T00:03:01Z', payload: { reason: '需要确认整合方式', requiresDecision: true } };
+  vi.mocked(api.tasks.detail).mockImplementation(() => ok({ ...task, bossStatus: 'running', isRunning: true, executions: task.executions.map((entry) => entry.isPrimary ? { ...entry, status: 'failed', startedAt: '2026-10-10T00:00:00Z', finishedAt: '2026-10-10T00:03:00Z' } : entry), workItems: [{ ...worker, status: workerRunning ? 'running' : 'accepted', isRunning: workerRunning }], timeline: [{ eventId: 8, type: 'integration_failed', executionId: 'boss-a', createdAt: '2026-10-10T00:03:00Z', payload: { error: '验证已结束，整合未完成' } }, blocked] }));
+  vi.mocked(api.tasks.history).mockImplementation(() => ok({ messages: [history[1], { ...history[1], id: 'worker-live', executionId: 'worker-a', roleInTask: 'worker', content: '员工仍在处理接口' }], errors: [] }));
+  open('/office/task-a');
+  const oldLead = (await screen.findByText('新 Agent 继续同一任务')).closest('article')!;
+  expect(within(oldLead).queryByLabelText('执行中的 Agent')).toBeNull();
+  expect(screen.queryAllByLabelText('执行中的 Agent')).toHaveLength(workerRunning ? 1 : 0);
+  expect(screen.getByRole('button', { name: '查看角色：Boss' }).textContent).toContain('等待你处理');
+  expect(document.querySelector('.office-header-title small')?.textContent).toContain('等待你处理');
+  expect(screen.queryByRole('alert', { name: '任务状态' })).toBeNull();
+  if (workerRunning) expect(within((screen.getByText('员工仍在处理接口')).closest('article')!).getByRole('button', { name: '停止' })).toBeTruthy();
+  else expect(screen.queryByRole('button', { name: '停止当前角色' })).toBeNull();
+});
+
+test('a disconnected native verification is shown as uncertain and still queues the explicit decision', async () => {
+  vi.mocked(api.tasks.detail).mockImplementation(() => ok({ ...task, bossStatus: 'running', isRunning: true, executions: task.executions.map((entry) => entry.isPrimary ? { ...entry, status: 'monitoring_disconnected', startedAt: '2026-10-10T00:00:00Z', finishedAt: '2026-10-10T00:03:00Z' } : entry), workItems: [], timeline: [{ eventId: 8, type: 'integration_coordination_blocked', executionId: 'boss-a', createdAt: '2026-10-10T00:03:00Z', payload: { reason: '验证连接 fetch failed', requiresDecision: true } }] }));
+  const send = vi.spyOn(api.tasks, 'message').mockImplementation(() => ok({ queued: true }));
+  open('/office/task-a');
+  expect(await screen.findByText('验证连接中断，后台可能仍在执行。')).toBeTruthy();
+  expect(screen.queryByLabelText('执行中的 Agent')).toBeNull();
+  expect(screen.queryByRole('button', { name: '停止当前角色' })).toBeNull();
+  expect(screen.queryByRole('alert', { name: '任务状态' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '回复我的决定' }));
+  fireEvent.change(screen.getByLabelText('消息内容'), { target: { value: '请先确认后台验证结果，再说明下一步' } });
+  expect(send).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: '排队发送' }));
+  await waitFor(() => expect(send).toHaveBeenCalledWith('task-a', { content: '请先确认后台验证结果，再说明下一步', decisionEventId: 8, autoAssignRoles: false, mode: 'queue' }));
+});
+
+test('a new owner run after a failure has its own activity without decorating the historical validation reply', async () => {
+  vi.mocked(api.tasks.detail).mockImplementation(() => ok({ ...task, bossStatus: 'running', isRunning: true, executions: task.executions.map((entry) => entry.isPrimary ? { ...entry, status: 'running', startedAt: '2026-10-10T00:04:00Z', finishedAt: null } : entry), workItems: [], timeline: [{ eventId: 8, type: 'integration_failed', executionId: 'boss-a', createdAt: '2026-10-10T00:03:00Z', payload: { error: '上次验证失败' } }, { eventId: 9, type: 'integration_coordination_started', executionId: 'boss-a', createdAt: '2026-10-10T00:04:00Z', payload: { message: '新的协调执行已开始' } }] }));
+  open('/office/task-a');
+  const oldLead = (await screen.findByText('新 Agent 继续同一任务')).closest('article')!;
+  expect(within(oldLead).queryByLabelText('执行中的 Agent')).toBeNull();
+  expect(screen.getByLabelText('执行中的 Agent')).toBeTruthy();
+  expect(screen.getByRole('button', { name: '停止当前角色' })).toBeTruthy();
+});
+
+test('a delayed failure report yields to a new owner run but not its own recovery attempt', async () => {
+  const failure = { eventId: 2621, type: 'integration_failed', executionId: 'boss-old', createdAt: '2026-10-10T00:03:00Z', payload: { error: '原验证连接中断' } };
+  const blocked = { eventId: 2625, type: 'integration_coordination_blocked', executionId: 'boss-old', createdAt: '2026-10-10T00:05:00Z', payload: { failureEventId: 2621, reason: '迟到的原验证待处理问题', requiresDecision: true } };
+  vi.mocked(api.tasks.detail).mockImplementation(() => ok({ ...task, bossStatus: 'waiting_approval', isRunning: true, executions: task.executions.map((entry) => ({ ...entry, status: entry.isPrimary ? 'waiting_approval' : 'idle' })), workItems: [], timeline: [failure, { eventId: 2623, type: 'agent_switch', executionId: 'boss-a', createdAt: '2026-10-10T00:04:00Z', payload: { fromSessionId: 'boss-old', toSessionId: 'boss-a' } }, { eventId: 2624, type: 'execution_started', executionId: 'boss-a', createdAt: '2026-10-10T00:04:01Z', payload: {} }, blocked] }));
+  vi.mocked(api.tasks.approvals).mockImplementation(() => ok({ approvals: [{ requestId: 'new-run-approval', executionId: 'boss-a', provider: 'codex', toolName: 'Bash', input: { command: 'npm test' }, receivedAt: '2026-10-10T00:04:02Z', runId: 'new-run' }], externalExecutions: [] }));
+  const first = open('/office/task-a');
+  await screen.findByText('迟到的原验证待处理问题');
+  expect(screen.getByText('已进入后续处理')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: '回复我的决定' })).toBeNull();
+  expect(screen.queryByText('等待你处理')).toBeNull();
+  expect(screen.getByRole('article', { name: '对话审批' })).toBeTruthy();
+  first.unmount();
+
+  vi.mocked(api.tasks.approvals).mockImplementation(() => ok({ approvals: [], externalExecutions: [] }));
+  vi.mocked(api.tasks.detail).mockImplementation(() => ok({ ...task, primarySessionId: 'boss-old', bossStatus: 'waiting_approval', isRunning: true, executions: [{ ...task.executions[0], isPrimary: true, status: 'waiting_approval' }], workItems: [], timeline: [failure, { eventId: 2622, type: 'integration_coordination_started', executionId: 'boss-old', createdAt: '2026-10-10T00:04:00Z', payload: {} }, { eventId: 2624, type: 'execution_started', executionId: 'boss-old', createdAt: '2026-10-10T00:04:01Z', payload: {} }, blocked] }));
+  open('/office/task-a');
+  expect(await screen.findByRole('button', { name: '回复我的决定' })).toBeTruthy();
+  expect(screen.getByText('等待你处理')).toBeTruthy();
 });
 
 test('coordination starts, finishes and errors remain visible in the discussion', async () => {
@@ -1097,7 +1159,7 @@ test('ordinary messages keep a decision pending while explicit recovery clears i
   vi.mocked(api.tasks.detail).mockImplementation(() => ok(stalled));
   const view = open('/office/task-a');
   expect(await screen.findByRole('button', { name: '回复我的决定' })).toBeTruthy();
-  expect(screen.getByText('负责人等待你的决策')).toBeTruthy();
+  expect(screen.getByText('等待你处理')).toBeTruthy();
   view.unmount();
   vi.mocked(api.tasks.detail).mockImplementation(() => ok({ ...stalled, timeline: [...stalled.timeline, { eventId: 11, type: 'work_item_retried', workItemId: 'work-a', executionId: 'worker-a', createdAt: '2026-10-10T00:06:00Z', payload: {} }] }));
   open('/office/task-a');
@@ -1119,7 +1181,7 @@ test('a newer blocker replaces only its own decision and cancelling a decision r
   vi.mocked(api.tasks.detail).mockImplementation(() => ok({ ...task, isRunning: false, workItems: [{ ...worker, status: 'failed', isRunning: false }], timeline: [blocked, { ...blocked, eventId: 9, payload: { reason: '新的处理方式需要确认', requiresDecision: true } }] }));
   const send = vi.spyOn(api.tasks, 'message');
   open('/office/task-a');
-  await screen.findByText('新的处理方式需要确认', { selector: 'p' });
+  await screen.findByText('新的处理方式需要确认');
   expect(screen.getAllByRole('button', { name: '回复我的决定' })).toHaveLength(1);
   expect(screen.getByText('已进入后续处理')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: '回复我的决定' }));

@@ -78,21 +78,45 @@ function storedPermissionMode(scope: string): PermissionMode | null {
     return null;
   }
 }
+function primaryIsRunning(task: TaskView) {
+  const execution = task.executions.find((entry) => entry.isPrimary);
+  // Runtime reconciliation distinguishes a disconnected monitor from a new live turn.
+  if (execution?.status) return execution.status === 'running' || execution.status === 'waiting_approval';
+  return task.bossStatus === 'running' || task.bossStatus === 'waiting_approval' || task.autoConfiguration?.status === 'planning';
+}
+
 function taskIsRunning(task: TaskView) {
-  if (typeof task.isRunning === 'boolean') return task.isRunning;
   const integration = [...task.timeline].reverse().find((entry) => entry.type.startsWith('integration_') && !entry.type.startsWith('integration_coordination_'));
-  return task.bossStatus === 'running' || task.bossStatus === 'waiting_approval' || task.autoConfiguration?.status === 'planning' || task.workItems.some((item) => item.isRunning) || Boolean(integration && ['integration_reviewing', 'integration_merging', 'integration_verifying'].includes(integration.type));
+  const primary = task.executions.find((entry) => entry.isPrimary);
+  const integrationRunning = Boolean(integration && ['integration_reviewing', 'integration_merging', 'integration_verifying'].includes(integration.type) && !pendingDecisionEvents(task).some((event) => !event.workItemId));
+  if (primary?.status) return primaryIsRunning(task) || task.workItems.some((item) => item.isRunning) || integrationRunning && task.isRunning !== false;
+  if (typeof task.isRunning === 'boolean') return task.isRunning;
+  return primaryIsRunning(task) || task.workItems.some((item) => item.isRunning) || integrationRunning;
 }
 
 /** Ordinary chat does not resolve a decision; only explicit recovery or a newer plan supersedes it. */
 function pendingDecisionEvents(task: TaskView): TaskTimelineEntry[] {
   if (task.status === 'completed' || task.status === 'archived') return [];
   return task.timeline.filter((event) => {
+    if (event.payload?.superseded === true) return false;
     if (!event.type.endsWith('_coordination_blocked') && event.payload?.requiresDecision !== true) return false;
     if (event.workItemId && !task.workItems.some((item) => item.workItemId === event.workItemId)) return false;
+    // A delayed report belongs to its original failure, even if a new run started before the report was saved.
+    const failure = typeof event.payload.failureEventId === 'number' ? task.timeline.find((entry) => entry.eventId === event.payload.failureEventId && entry.eventId < event.eventId) : undefined;
+    const sameScope = (entry: TaskTimelineEntry) => event.workItemId ? entry.workItemId === event.workItemId : !entry.workItemId;
     return !task.timeline.some((later) => {
-      if (later.eventId <= event.eventId) return false;
+      if (later.eventId <= (failure?.eventId ?? event.eventId) || later.eventId === event.eventId) return false;
       if (['work_plan_created', 'auto_configuration_started'].includes(later.type)) return true;
+      if (sameScope(later)) {
+        if (later.type === 'agent_switch') return true;
+        if (later.type === 'execution_started' && (event.workItemId || later.executionId === task.primarySessionId)) {
+          const coordination = [...task.timeline].reverse().find((entry) => sameScope(entry) && entry.eventId > (failure?.eventId ?? event.eventId) && entry.eventId < later.eventId && entry.type.includes('_coordination_'));
+          // A coordinator's own recovery attempt can end in this decision; it does not supersede it.
+          if (!coordination?.type.endsWith('_coordination_started')) return true;
+        }
+        if (!event.workItemId && ['integration_started', 'integration_reviewing', 'integration_merging', 'integration_verifying', 'integration_completed', 'integration_cancelled'].includes(later.type)) return true;
+      }
+      if (later.eventId <= event.eventId) return false;
       if (event.workItemId) return later.workItemId === event.workItemId && ['work_item_retried', 'work_item_started', 'work_item_delivered', 'work_item_accepted', 'work_item_cancelled', 'work_item_coordination_started', 'work_item_coordination_completed', 'work_item_coordination_blocked'].includes(later.type);
       return ['integration_started', 'integration_reviewing', 'integration_merging', 'integration_verifying', 'integration_completed', 'integration_cancelled', 'integration_coordination_started', 'integration_coordination_completed', 'integration_coordination_blocked'].includes(later.type);
     });
@@ -104,10 +128,11 @@ type OfficeTaskListState = { label: string; tone: 'attention' | 'failed' | 'runn
 function taskListState(task: TaskView): OfficeTaskListState {
   if (task.status === 'archived') return { label: '已归档', tone: 'idle', needsAttention: false };
   if (task.status === 'completed') return { label: '已完成', tone: 'complete', needsAttention: false };
+  if (pendingDecisionEvents(task).length) return { label: '等待你处理', tone: 'attention', needsAttention: true };
+  if (task.executions.some((entry) => entry.isPrimary && entry.status === 'monitoring_disconnected')) return { label: '验证连接中断', tone: 'attention', needsAttention: true };
   if (task.autoConfiguration?.status === 'needs_configuration') return { label: '等待角色配置', tone: 'attention', needsAttention: true };
   if (task.autoConfiguration?.status === 'planning') return { label: '正在规划', tone: 'running', needsAttention: false };
   if (task.bossStatus === 'waiting_approval') return { label: '等待审批', tone: 'attention', needsAttention: true };
-  if (pendingDecisionEvents(task).length) return { label: '等待你处理', tone: 'attention', needsAttention: true };
   if (taskIsRunning(task)) return { label: '执行中', tone: 'running', needsAttention: false };
   if (task.autoConfiguration?.status === 'failed') return { label: task.autoConfiguration.mode === 'team' ? '执行失败' : '规划失败', tone: 'failed', needsAttention: true };
 
@@ -555,9 +580,10 @@ function OfficeWorkspace() {
     }
     return grouped;
   }, [conversationMessages, historyFilter, textMessages]);
-  const primaryRunning = task?.bossStatus === 'running' || task?.bossStatus === 'waiting_approval' || task?.autoConfiguration?.status === 'planning';
+  const primaryRunning = Boolean(task && primaryIsRunning(task));
+  const primaryDisconnected = Boolean(task?.executions.some((entry) => entry.isPrimary && entry.status === 'monitoring_disconnected'));
   // Replanning must wait for all writers, even while the coordinator itself is idle.
-  const leadMessageRunning = Boolean(primaryRunning || task && autoAssignRoles && taskIsRunning(task));
+  const leadMessageRunning = Boolean(primaryRunning || primaryDisconnected || task && autoAssignRoles && taskIsRunning(task));
   // One row per role: several work items can share a role, and the row is "running" if any of them is.
   const participants = useMemo<OfficeParticipant[]>(() => {
     if (!task) return [];
@@ -622,6 +648,8 @@ function OfficeWorkspace() {
   const replyWorker = replyTo ? task?.workItems.find((item) => item.workItemId === replyTo.workItemId || item.assigneeSessionId === replyTo.executionId) : undefined;
   const activeTargets = decisionReply ? mentionOptions.filter((option) => option.id === 'boss') : mentionedTargets.length ? mentionedTargets : replyWorker ? mentionOptions.filter((option) => option.workItemId === replyWorker.workItemId) : mentionOptions.filter((option) => option.id === 'boss');
   const runningTargets = activeTargets.filter((option) => option.running);
+  // A disconnected native run still queues input, but is not an ordinary live turn with a stop/send toggle.
+  const composerRunningTargets = runningTargets.filter((option) => !(option.id === 'boss' && primaryDisconnected));
   const stopRole = (workerId?: string) => {
     if (!task) return;
     void act(() => workerId ? api.tasks.stopWorkItem(workerId) : task.primarySessionId ? api.tasks.stopBoss(task.taskId, task.primarySessionId) : api.tasks.stop(task.taskId), workerId || task.primarySessionId ? '已请求停止所选角色；其他角色继续工作' : '已请求停止任务');
@@ -632,6 +660,7 @@ function OfficeWorkspace() {
     if (task.status === 'archived') return { state: 'archived', title: '已归档', detail: '此任务可查看历史记录；恢复后可以继续执行。', action: null as 'approvals' | 'review' | 'conversation' | null, reviewWorkItemId: null as string | null };
     if (office.approvals.length) return { state: 'attention', title: `${office.approvals.length} 项待你处理`, detail: '审批或补充回答会暂停对应 Agent，处理后它会继续。', action: 'approvals' as const, reviewWorkItemId: null };
     if (decisions.length) return { state: 'attention', title: '负责人等待你的决策', detail: typeof decisions[0].payload.reason === 'string' ? decisions[0].payload.reason : '有无法自动解决的问题，请查看对话中的原因和建议，回复你的处理决定。', action: 'conversation' as const, reviewWorkItemId: null };
+    if (primaryDisconnected) return { state: 'attention', title: '验证连接中断', detail: '后台可能仍在执行，正在恢复连接并确认结果。', action: null, reviewWorkItemId: null };
     if (task.autoConfiguration?.status === 'planning') return { state: 'planning', title: '正在安排团队', detail: '正在分析需求、选择角色并自动配置 Agent，分工生成后会立即开始执行。', action: null, reviewWorkItemId: null };
     if (task.autoConfiguration?.status === 'needs_configuration') return { state: 'attention', title: '等待角色 Agent', detail: '没有可用的默认或规划 Agent，请先在设置中添加 API Key。', action: null, reviewWorkItemId: null };
     if (task.autoConfiguration?.status === 'failed' && task.autoConfiguration.mode !== 'team') return { state: 'failed', title: '分工遇到问题', detail: `${autoStatusText}。回到对话发送新要求后，系统会自动重新规划。`, action: null, reviewWorkItemId: null };
@@ -682,7 +711,8 @@ function OfficeWorkspace() {
       const agentDetails = [getAgentDisplayName(brand), tuning].filter(Boolean).join(' · ');
       const statusDesc = waiting ? '等待你的审批或回答' : person.id === 'boss' && task?.autoConfiguration?.status === 'planning' ? '正在分析需求并安排角色' : latest?.kind === 'tool_use' ? `执行工具：${latest.toolName ?? '工具'}` : latest?.kind === 'thinking' ? '正在思考' : '正在处理任务';
       const status = [agentDetails, statusDesc].filter(Boolean).join(' · ');
-      const personMessages = person.executionId ? textMessages.filter((m) => m.executionId === person.executionId && m.role !== 'user') : [];
+      // A new live turn must not put a spinner on a previous turn's validation reply.
+      const personMessages = person.executionId ? textMessages.filter((m) => m.executionId === person.executionId && m.role !== 'user' && (!Number.isFinite(startedTime) || eventTime(m.timestamp) >= startedTime)) : [];
       const latestMsg = personMessages.at(-1);
       if (person.executionId) {
         map.set(person.executionId, {
@@ -900,7 +930,7 @@ function OfficeWorkspace() {
 
   const failedWorker = task?.workItems.find((item) => item.status === 'failed' || item.status === 'interrupted');
   const isTaskFailedOrInterrupted = Boolean(
-    task && !decisions.length && !taskIsRunning(task) && (
+    task && !primaryDisconnected && !decisions.length && !taskIsRunning(task) && (
       task.status === 'failed' ||
       task.autoConfiguration?.status === 'failed' ||
       Boolean(failedWorker) ||
@@ -918,6 +948,7 @@ function OfficeWorkspace() {
       await act(() => api.tasks.message(task.taskId, { content: '请继续执行未完成的任务，保持既有进展并继续推进。' }), '已通知团队继续执行任务');
     }
   };
+  const taskActivityLabel = decisions.length ? '等待你处理' : primaryDisconnected ? '验证连接中断' : task && taskIsRunning(task) ? '执行中' : '';
 
   return <div ref={appRef} className={`office-root office-app ${projectId || task?.projectId ? `office-theme-${projectTheme(projectId || task?.projectId || '')}` : ''}`}>
     <header className="office-header">
@@ -937,8 +968,8 @@ function OfficeWorkspace() {
             : taskId
             ? (task
                 ? (task.projectPaths && task.projectPaths.length > 1
-                    ? `多项目协同 · ${task.projectPaths.map((p) => p.split('/').filter(Boolean).pop()).join(' + ')}${taskIsRunning(task) ? ' · 执行中' : ''}`
-                    : `${task.projectName ?? task.projectPath ?? '正在加载项目'}${taskIsRunning(task) ? ' · 执行中' : ''}`)
+                    ? `多项目协同 · ${task.projectPaths.map((p) => p.split('/').filter(Boolean).pop()).join(' + ')}${taskActivityLabel ? ` · ${taskActivityLabel}` : ''}`
+                    : `${task.projectName ?? task.projectPath ?? '正在加载项目'}${taskActivityLabel ? ` · ${taskActivityLabel}` : ''}`)
                 : '正在加载任务')
             : `${baseTasks.filter((entry) => taskIsRunning(entry)).length} 个执行中 · ${baseTasks.length} 个${archive ? '归档' : '进行中'}任务`}
         </small>
@@ -1614,8 +1645,8 @@ function OfficeWorkspace() {
                           const provider = item?.provider ?? execution?.provider ?? person.role?.provider ?? task.provider;
                           const credentialId = item ? item.credentialId : execution?.credentialId ?? person.role?.credentialId;
                           const waiting = office.approvals.some((approval) => approval.executionId === person.executionId);
-                          const state = waiting ? '等待审批' : person.running ? '执行中' : item ? ({ pending: '等待安排', running: '执行中', delivered: '待验收', accepted: '已验收', failed: '执行失败', cancelled: '已停止', interrupted: '已中断' })[item.status] : task.status === 'completed' ? '已完成' : '空闲';
-                          return <button type="button" className="office-team-row" data-state={waiting ? 'waiting' : person.running ? 'running' : item?.status ?? 'idle'} key={person.id} aria-label={`查看角色：${person.name}`} onClick={() => setSelected(person.id)}>
+                          const state = person.id === 'boss' && decisions.length ? '等待你处理' : waiting ? '等待审批' : person.id === 'boss' && primaryDisconnected ? '连接中断' : person.running ? '执行中' : item ? ({ pending: '等待安排', running: '执行中', delivered: '待验收', accepted: '已验收', failed: '执行失败', cancelled: '已停止', interrupted: '已中断' })[item.status] : task.status === 'completed' ? '已完成' : '空闲';
+                          return <button type="button" className="office-team-row" data-state={waiting || person.id === 'boss' && (decisions.length > 0 || primaryDisconnected) ? 'waiting' : person.running ? 'running' : item?.status ?? 'idle'} key={person.id} aria-label={`查看角色：${person.name}`} onClick={() => setSelected(person.id)}>
                             <AnimalAvatar animalId={person.role?.animalId ?? (person.id === 'boss' ? 'lion' : 'cat')} role={person.role} size={24} agent={agentKindFor({ provider, credentialId, credentials: office.credentials })} />
                             <span className="office-team-row-name"><strong>{person.name}</strong><small>{state}{item?.goal ? ` · ${item.goal}` : person.id === 'boss' ? ' · 统筹与整合' : ''}</small></span>
                             <RoleFatigueBadge credentialId={credentialId} provider={provider} serverId={item?.openCodeServerId ?? person.role?.openCodeServerId} />
@@ -1638,7 +1669,7 @@ function OfficeWorkspace() {
                 {!office.historyLoading && !chatStream.length && !messageActivity.get('unattached')?.length && !office.approvals.length && <p className="office-empty">暂无对话。发一条普通消息，团队就会开始工作。</p>}
                 {chatStream.map((row) => {
                     if (row.type === 'join') return conversationView !== 'activity' ? null : <p className="office-join-record" key={row.key} role="status">{row.entry.content}</p>;
-                    if (row.type === 'event') return conversationView !== 'activity' && !row.event.type.includes('_coordination_') && row.event.payload.requiresDecision !== true && !['work_item_delivered', 'work_item_failed', 'integration_completed', 'integration_failed'].includes(row.event.type) ? null : <OfficeEventCard key={row.key} event={row.event} task={task} credentials={office.credentials} disabled={disabled || task.status === 'archived'} decisionPending={decisions.some((event) => event.eventId === row.event.eventId)} onAction={{ onSelect: setSelected, onAccept: acceptWorkItem, onMerge: mergeWorkItem, onRetry: retryWorkItem, onOpenRecords: () => setRecordsOpen(true), onDecision: replyToDecision }} />;
+                    if (row.type === 'event') return conversationView !== 'activity' && !row.event.type.includes('_coordination_') && row.event.payload.requiresDecision !== true && !['work_item_delivered', 'work_item_failed', 'integration_completed', 'integration_failed'].includes(row.event.type) ? null : <OfficeEventCard key={row.key} event={row.event} task={task} credentials={office.credentials} disabled={disabled || task.status === 'archived'} decisionPending={decisions.some((event) => event.eventId === row.event.eventId)} runtimeNotice={primaryDisconnected ? '验证连接中断，后台可能仍在执行。' : undefined} onAction={{ onSelect: setSelected, onAccept: acceptWorkItem, onMerge: mergeWorkItem, onRetry: retryWorkItem, onOpenRecords: () => setRecordsOpen(true), onDecision: replyToDecision }} />;
                     if (conversationView === 'activity') return null;
                     const entry = row.entry;
                     const pending = pendingMessages.find((item) => item.entry.id === entry.id);
@@ -1651,7 +1682,7 @@ function OfficeWorkspace() {
                 })}
                 {conversationView === 'activity' && <OfficeExecutionActivity messages={Array.from(messageActivity.values()).flat()} />}
                 <OfficeApprovals task={task} approvals={office.approvals} external={office.externalExecutions} disabled={disabled} error={null} drafts={approvalDrafts} onDraft={(id, value) => setApprovalDrafts((previous) => ({ ...previous, [id]: value }))} act={act} credentials={office.credentials} />
-                {taskContext && (isTaskFailedOrInterrupted || taskContext.state === 'attention') && (
+                {taskContext && !decisions.length && (isTaskFailedOrInterrupted || taskContext.state === 'attention') && (
                   <div className={`office-task-error-bottom ${taskContext.state === 'attention' ? 'is-attention' : ''}`} role="alert" aria-label="任务状态">
                     <div className="office-task-error-copy">
                       <AlertTriangle size={15} className="office-task-error-icon" aria-hidden="true" />
@@ -1660,7 +1691,7 @@ function OfficeWorkspace() {
                         <span>{taskContext.detail}</span>
                       </div>
                     </div>
-                    {decisions.length > 0 ? <div className="office-task-error-actions"><button type="button" className="office-retry-button" disabled={disabled} onClick={() => replyToDecision(decisions[0].eventId, '我的处理决定是：')}>回复负责人</button></div> : isTaskFailedOrInterrupted && (
+                    {isTaskFailedOrInterrupted && (
                       <div className="office-task-error-actions">
                         <button
                           type="button"
@@ -1680,7 +1711,7 @@ function OfficeWorkspace() {
             </section>
           </div>
           <div className="office-composer-container">
-            <OfficeComposer active={!form && !editingTask && !skillOpen && !selected && !recordsOpen} value={message} onChange={setMessage} onSend={send} disabled={Boolean(connectionError) || task.status === 'archived'} busy={busy} permissionMode={permissionMode} permissionModes={availablePermissionModes} providerLabel={getAgentDisplayName(agentKindFor({ provider: task.provider, credentialId: task.executions.find((entry) => entry.isPrimary)?.credentialId, credentials: office.credentials }))} onPermissionModeChange={changePermissionMode} runningLabel={runningTargets.length ? runningTargets.map((target) => target.label).join('、') : undefined} onStop={() => stopRole(runningTargets[0]?.workItemId ?? undefined)} placeholder={activeTargets.length > 0 && activeTargets.every((target) => target.workItemId) ? '用 @ 选择员工，并说明返工要求…' : soloRole ? `给 ${leadName} 补充要求，或用 @ 指派员工…` : '补充要求；用 @ 指派某个员工，或让 Boss 委派工作…'} submitLabel={runningTargets.length ? '排队发送' : activeTargets.length > 0 && activeTargets.every((target) => target.workItemId) ? '返工' : '发送'} mentions={mentionOptions} toolbarOptions={<label className="office-auto-assign-switch" title="根据每条新要求自动安排所需角色"><input type="checkbox" role="switch" aria-label="自动分配角色" checked={autoAssignRoles} disabled={busy} onChange={(event) => setAutoAssignRoles(event.target.checked)} /><span className="office-switch-track" aria-hidden /><span>自动分工</span></label>} options={<>
+            <OfficeComposer active={!form && !editingTask && !skillOpen && !selected && !recordsOpen} value={message} onChange={setMessage} onSend={send} disabled={Boolean(connectionError) || task.status === 'archived'} busy={busy} permissionMode={permissionMode} permissionModes={availablePermissionModes} providerLabel={getAgentDisplayName(agentKindFor({ provider: task.provider, credentialId: task.executions.find((entry) => entry.isPrimary)?.credentialId, credentials: office.credentials }))} onPermissionModeChange={changePermissionMode} runningLabel={composerRunningTargets.length ? composerRunningTargets.map((target) => target.label).join('、') : undefined} onStop={() => stopRole(composerRunningTargets[0]?.workItemId ?? undefined)} placeholder={primaryDisconnected && activeTargets.some((target) => target.id === 'boss') ? '验证连接中断，后台状态待确认。可补充要求…' : activeTargets.length > 0 && activeTargets.every((target) => target.workItemId) ? '用 @ 选择员工，并说明返工要求…' : soloRole ? `给 ${leadName} 补充要求，或用 @ 指派员工…` : '补充要求；用 @ 指派某个员工，或让 Boss 委派工作…'} submitLabel={runningTargets.length ? '排队发送' : activeTargets.length > 0 && activeTargets.every((target) => target.workItemId) ? '返工' : '发送'} mentions={mentionOptions} toolbarOptions={<label className="office-auto-assign-switch" title="根据每条新要求自动安排所需角色"><input type="checkbox" role="switch" aria-label="自动分配角色" checked={autoAssignRoles} disabled={busy} onChange={(event) => setAutoAssignRoles(event.target.checked)} /><span className="office-switch-track" aria-hidden /><span>自动分工</span></label>} options={<>
             {replyTo && <div className="office-reply-draft"><span>回复 {replyTo.authorName ?? workerLabel(replyTo.executionId)}：{(replyTo.content ?? replyTo.text ?? '附件消息').slice(0, 120)}</span><button type="button" aria-label="取消回复" onClick={() => setReplyTo(null)}>×</button></div>}
             {decisionReply && <div className="office-reply-draft"><span>回复负责人待处理问题 · 发送后继续协调</span><button type="button" aria-label="取消决策回复" onClick={() => setDecisionReplyEventId(null)}>×</button></div>}
           </>} /></div>
