@@ -347,6 +347,8 @@ export function createTasksRouter(dependencies: TasksRouterDependencies): expres
       fastMode: input.fastMode,
       credentialId: input.credentialId,
       agents: input.agents,
+      workCoreCount: input.workCoreCount,
+      maxConcurrency: input.maxConcurrency,
     })));
   }));
   router.post('/auto', asyncHandler(async (req, res) => {

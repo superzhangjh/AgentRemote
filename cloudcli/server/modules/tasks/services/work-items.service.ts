@@ -171,7 +171,26 @@ async function defaultPrepareWorkspace(projectPath: string, worktreePath: string
   if (!seedIsAlreadySaved) checkpoint?.onSeed(baseCommit);
   for (const dependency of dependencyItems) {
     if (!dependency.branch) continue;
-    await git(worktreePath, ['-c', 'user.name=AgentRemote', '-c', 'user.email=agentremote@localhost', 'merge', '--no-edit', '--no-stat', dependency.branch]);
+    if ((await git(worktreePath, ['rev-list', '--count', `HEAD..${dependency.branch}`])).trim() === '0') continue;
+    const dependencyBase = workspaceBase(dependency.task_id, dependency.work_item_id);
+    if (!dependencyBase) {
+      await git(worktreePath, ['-c', 'user.name=AgentRemote', '-c', 'user.email=agentremote@localhost', 'merge', '--no-edit', '--no-stat', dependency.branch]);
+      continue;
+    }
+    // Each worker snapshots the dirty main checkout independently. Merge only
+    // the delivered delta from its snapshot, rather than conflicting on all
+    // files that were untracked when both snapshots were created. merge-tree
+    // leaves the index and files untouched if real delivery changes conflict.
+    let tree: string;
+    try {
+      tree = (await git(worktreePath, ['merge-tree', '--write-tree', '--name-only', `--merge-base=${dependencyBase}`, 'HEAD', dependency.branch])).split('\n')[0].trim();
+    } catch (error) {
+      const output = String((error as { stdout?: string }).stdout ?? '');
+      const conflicts = output.split('\n\n')[0].split('\n').slice(1).filter(Boolean);
+      throw new Error(`依赖交付“${dependency.title ?? dependency.work_item_id}”合并失败${conflicts.length ? `，冲突文件：${conflicts.join('、')}` : `：${error instanceof Error ? error.message : String(error)}`}。工作区未改动，请先处理冲突后重试。`);
+    }
+    const commit = (await git(worktreePath, ['-c', 'user.name=AgentRemote', '-c', 'user.email=agentremote@localhost', 'commit-tree', tree, '-p', 'HEAD', '-p', dependency.branch, '-m', `AgentRemote: 引入依赖交付 ${dependency.title ?? dependency.work_item_id}`])).trim();
+    await git(worktreePath, ['merge', '--ff-only', '--no-edit', '--no-stat', commit]);
   }
   return baseCommit;
 }
@@ -628,8 +647,33 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
   const occupiedWorkers = () => new Set([...starting, ...workItemsDb.listRunningWorkItems().map((item) => item.work_item_id)]);
   const roleUsage = (roleId: string | null) => [...occupiedWorkers()].filter((id) => workItemsDb.getWorkItem(id)?.role_id === roleId).length;
 
-  const listWorkItems = (taskId: string): WorkItemView[] =>
-    workItemsDb.listWorkItems(taskId).map((item) => toView(item, isRunning(item.work_item_id)));
+  const currentPlanItems = (taskId: string): WorkItemRow[] => {
+    const items = workItemsDb.listWorkItems(taskId);
+    const events = tasksDb.listEvents(taskId);
+    const plan = [...events].reverse().find((event) => event.type === 'work_plan_created');
+    if (!plan) return items;
+    const payload = JSON.parse(plan.payload) as { workItemIds?: string[] };
+    // Legacy plans did not record IDs; their rows were inserted in the same
+    // transaction immediately before this event. Later explicit edits/retries
+    // can opt an older item back in, while superseded queues stay historical.
+    const active = new Set(payload.workItemIds ?? items.filter((item) => item.created_at >= plan.created_at).map((item) => item.work_item_id));
+    for (const event of events) {
+      if (event.event_id > plan.event_id && event.work_item_id && ['work_item_created', 'work_item_retried', 'work_item_updated'].includes(event.type)) active.add(event.work_item_id);
+    }
+    const byId = new Map(items.map((item) => [item.work_item_id, item]));
+    const include = (id: string) => {
+      for (const dependencyId of parseDependencies(byId.get(id)?.dependencies ?? '[]')) {
+        if (active.has(dependencyId)) continue;
+        active.add(dependencyId);
+        include(dependencyId);
+      }
+    };
+    for (const id of active) include(id);
+    return items.filter((item) => active.has(item.work_item_id));
+  };
+
+  const listWorkItems = (taskId: string, options: { currentPlanOnly?: boolean } = {}): WorkItemView[] =>
+    (options.currentPlanOnly ? currentPlanItems(taskId) : workItemsDb.listWorkItems(taskId)).map((item) => toView(item, isRunning(item.work_item_id)));
 
   const dependenciesSatisfied = (item: WorkItemRow, byId: Map<string, WorkItemRow>): boolean =>
     parseDependencies(item.dependencies).every((dependencyId) =>
@@ -734,7 +778,6 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
           type: 'work_item_failed',
           payload: { error: 'TASK_PROJECT_PATH_MISSING' },
         });
-        recordEvent({ taskId: item.task_id, type: 'scheduler_paused', payload: { reason: 'work_item_failed', workItemId: item.work_item_id } });
         return;
       }
 
@@ -917,7 +960,6 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
         status: 'failed',
         blockers: message,
       });
-      recordEvent({ taskId: item.task_id, type: 'scheduler_paused', payload: { reason: 'work_item_failed', workItemId: item.work_item_id } });
     } finally {
       starting.delete(item.work_item_id);
     }
@@ -1014,7 +1056,6 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
       void publishWorkRecord(item, { summary, files, commit, tokensUsed, sessionId });
     }
 
-    if (status === 'failed') recordEvent({ taskId: item.task_id, type: 'scheduler_paused', payload: { reason: 'work_item_failed', workItemId } });
     if (!getSchedulerState(item.task_id).paused) {
       // A delivery may have unblocked dependents; a scheduler pass starts them.
       void dispatchTask(item.task_id, { automatic: true }).catch((error: unknown) => {
@@ -1156,7 +1197,7 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
         if (role?.openCodeServerId) recordEvent({ taskId, workItemId: ids[index], type: 'work_item_created', payload: { title: entry.title, openCodeServerId: role.openCodeServerId } });
         if (automatic?.attachments?.length) recordEvent({ taskId, workItemId: ids[index], type: 'work_item_attachments', payload: { attachments: automatic.attachments } });
       }
-      recordEvent({ taskId, executionId: bossSessionId, type: 'work_plan_created', payload: { count: entries.length } });
+      recordEvent({ taskId, executionId: bossSessionId, type: 'work_plan_created', payload: { count: entries.length, workItemIds: ids } });
       if (automatic) recordEvent({ taskId, executionId: bossSessionId, type: 'auto_configuration_completed', payload: { mode: 'team', roleIds: [...new Set(chosenRoles.map((role) => role!.roleId))], count: entries.length } });
     })();
     if (automatic) await dispatchTask(taskId);
@@ -1187,7 +1228,7 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
     dispatchingTasks.add(taskId);
 
     try {
-      const items = workItemsDb.listWorkItems(taskId);
+      const items = currentPlanItems(taskId);
       const byId = new Map(items.map((item) => [item.work_item_id, item]));
       const running = items.filter((item) => item.status === 'running');
       const state = getSchedulerState(taskId);
@@ -1529,7 +1570,7 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
         });
       }
       if (starting.has(workItemId)) throw new AppError('旧工作区仍在准备，请稍后再重试。', { code: 'WORK_ITEM_STARTING', statusCode: 409 });
-      if (!RETRYABLE_STATUSES.has(item.status) && !(item.status === 'accepted' && options.feedback?.trim())) {
+      if (!RETRYABLE_STATUSES.has(item.status) && !(item.status === 'accepted' && (options.feedback?.trim() || options.provider))) {
         throw new AppError('这个工作单当前不能重试。', {
           code: 'WORK_ITEM_NOT_RETRYABLE',
           statusCode: 409,
@@ -1731,9 +1772,9 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
       }
       if (integratingTasks.has(taskId) || dependencies.isSessionActive(bossSessionId)) throw new AppError('Boss 正在执行或整合。', { code: 'TASK_AGENT_BUSY', statusCode: 409 });
       if (task.status === 'archived') throw new AppError('任务已归档。', { code: 'TASK_ARCHIVED', statusCode: 409 });
-      if (workItemsDb.listWorkItems(taskId).some((item) => !['delivered', 'accepted'].includes(item.status))) throw new AppError('所有工作单交付后才能整合验收。', { code: 'TASK_UNFINISHED_WORK_ITEMS', statusCode: 409 });
+      if (currentPlanItems(taskId).some((item) => !['delivered', 'accepted'].includes(item.status))) throw new AppError('所有工作单交付后才能整合验收。', { code: 'TASK_UNFINISHED_WORK_ITEMS', statusCode: 409 });
 
-      const items = workItemsDb.listWorkItems(taskId).filter((item) =>
+      const items = currentPlanItems(taskId).filter((item) =>
         item.status === 'delivered' || item.status === 'accepted',
       );
       if (items.length === 0) {

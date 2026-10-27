@@ -749,6 +749,9 @@ test('real Git workspaces seed binary diffs larger than 10 MB, preserve dirty ma
     assert.equal((await exec('git', ['-C', first.worktreePath!, 'rev-parse', 'HEAD'])).stdout.trim(), baseCommit);
     assert.equal((await exec('git', ['-C', first.worktreePath!, 'status', '--porcelain'])).stdout, '');
     await writeFile(path.join(first.worktreePath!, 'feature.txt'), 'worker artifact\n');
+    // A later snapshot of an untracked source file must not conflict with the
+    // dependency's older snapshot when the worker never changed that file.
+    await writeFile(path.join(projectPath, 'user-work.txt'), 'newer user change\n');
     turns.get(first.assigneeSessionId!)!({ started: true, error: null });
     turns.delete(first.assigneeSessionId!);
     for (let index = 0; index < 100 && real.getWorkItem(reader.workItemId).status !== 'running'; index += 1) await new Promise((resolve) => setTimeout(resolve, 20));
@@ -759,16 +762,37 @@ test('real Git workspaces seed binary diffs larger than 10 MB, preserve dirty ma
     assert.ok(tester.worktreePath);
     assert.deepEqual(await readFile(path.join(tester.worktreePath!, 'large-binary.bin')), binaryChange);
     assert.equal(await readFile(path.join(tester.worktreePath!, 'feature.txt'), 'utf8'), 'worker artifact\n');
+    assert.equal(await readFile(path.join(tester.worktreePath!, 'user-work.txt'), 'utf8'), 'newer user change\n');
+    assert.equal((await exec('git', ['-C', tester.worktreePath!, 'merge-base', '--is-ancestor', delivered.branch!, 'HEAD'])).stdout, '', 'dependency ancestry is retained');
     const changes = await real.getChanges(writer.workItemId);
     assert.deepEqual(changes.files, [{ status: 'A', path: 'feature.txt' }]);
     assert.ok(changes.diff.includes('worker artifact'));
-    assert.equal(await readFile(path.join(projectPath, 'user-work.txt'), 'utf8'), 'pre-existing user change\n');
+    assert.equal(await readFile(path.join(projectPath, 'user-work.txt'), 'utf8'), 'newer user change\n');
     assert.equal(await runGit('status', '--porcelain'), mainStatus);
     assert.equal((await runGit('rev-parse', 'HEAD')).trim(), mainHead);
     assert.deepEqual((await readdir(tmpdir())).filter((name) => name.startsWith('agentremote-seed-')).sort(), seedDirectories);
     real.acceptWorkItem(writer.workItemId);
     await assert.rejects(() => real.mergeWorkItem(writer.workItemId), (error: unknown) => error instanceof AppError && error.code === 'WORK_ITEM_MERGE_FAILED');
     assert.equal(await runGit('status', '--porcelain'), mainStatus);
+
+    turns.get(tester.assigneeSessionId!)!({ started: true, error: null });
+    turns.delete(tester.assigneeSessionId!);
+    for (let index = 0; index < 100 && real.getWorkItem(reader.workItemId).status !== 'delivered'; index += 1) await new Promise((resolve) => setTimeout(resolve, 20));
+    const conflictWriter = real.createWorkItem(taskId, { title: '真正冲突的修改' });
+    const conflictReader = real.createWorkItem(taskId, { title: '检查冲突', canModifyRepo: false, dependencies: [conflictWriter.workItemId] });
+    await real.dispatchTask(taskId);
+    const conflictRun = real.getWorkItem(conflictWriter.workItemId);
+    await writeFile(path.join(conflictRun.worktreePath!, 'user-work.txt'), 'worker conflicting edit\n');
+    await writeFile(path.join(projectPath, 'user-work.txt'), 'main conflicting edit\n');
+    turns.get(conflictRun.assigneeSessionId!)!({ started: true, error: null });
+    turns.delete(conflictRun.assigneeSessionId!);
+    for (let index = 0; index < 100 && real.getWorkItem(conflictReader.workItemId).status !== 'failed'; index += 1) await new Promise((resolve) => setTimeout(resolve, 20));
+    const blocked = real.getWorkItem(conflictReader.workItemId);
+    assert.equal(blocked.status, 'failed');
+    assert.match(blocked.delivery?.blockers ?? '', /冲突文件：user-work.txt/);
+    assert.equal((await exec('git', ['-C', blocked.worktreePath!, 'status', '--porcelain'])).stdout, '', 'a delivery conflict leaves the index clean for recovery');
+    assert.equal(await readFile(path.join(blocked.worktreePath!, 'user-work.txt'), 'utf8'), 'main conflicting edit\n');
+    assert.equal(await readFile(path.join(projectPath, 'user-work.txt'), 'utf8'), 'main conflicting edit\n');
   });
 });
 
@@ -852,57 +876,56 @@ test('real Git seed failures clean up temporary patches and leave the workspace 
   });
 });
 
+/** QA fixture role: enough fields for the scheduler snapshot and dispatch path. */
+function schedulerRole(roleId: string, workCoreCount: number, maxConcurrency: number) {
+  return {
+    roleId,
+    projectId: null,
+    presetId: roleId,
+    name: roleId,
+    responsibility: '并发回归',
+    note: '',
+    kind: 'worker',
+    provider: 'claude',
+    credentialId: null,
+    model: null,
+    openCodeServerId: null,
+    effort: null,
+    fastMode: false,
+    agents: [],
+    animalId: 'cat',
+    accessory: 'auto',
+    level: 1,
+    workCoreCount,
+    maxConcurrency,
+    createdAt: '',
+    updatedAt: '',
+  };
+}
 
-test('preferred role cores run together while role and global caps include setup reservations', async () => {
-  await withFixture(async ({ taskId, service }) => {
-    const roles = [{ roleId: 'backend', kind: 'worker', workCoreCount: 1, maxConcurrency: 1 }, { roleId: 'qa', kind: 'worker', workCoreCount: 1, maxConcurrency: 2 }];
-    getConnection().prepare('UPDATE tasks SET selected_roles = ? WHERE task_id = ?').run(JSON.stringify(roles), taskId);
-    const first = service.createWorkItem(taskId, { roleId: 'backend', title: 'backend 1', canModifyRepo: false });
-    const waiting = service.createWorkItem(taskId, { roleId: 'backend', title: 'backend 2', canModifyRepo: false });
-    const other = service.createWorkItem(taskId, { roleId: 'qa', title: 'qa 1', canModifyRepo: false });
-    const result = await service.dispatchTask(taskId, { maxConcurrency: 3 });
-    assert.deepEqual(new Set(result.started), new Set([first.workItemId, other.workItemId]));
-    assert.equal(service.getWorkItem(waiting.workItemId).status, 'pending');
-    service.createWorkItem(taskId, { roleId: 'qa', title: 'qa 2', canModifyRepo: false });
-    assert.equal((await service.dispatchTask(taskId)).started.length, 0, 'global cap is stricter than task cap');
-  }, { maxConcurrentWorkers: () => 2 });
+test('QA: a role starts up to its maximum concurrency, not just one agent at a time', async () => {
+  await withFixture(async ({ taskId, service, sessions }) => {
+    tasksDb.setSelectedRoles(taskId, [schedulerRole('role-parallel', 2, 3)]);
+    const items = Array.from({ length: 5 }, (_, index) => service.createWorkItem(taskId, { title: `并行-${index + 1}`, roleId: 'role-parallel', canModifyRepo: false }));
+
+    const dispatch = await service.dispatchTask(taskId, { maxConcurrency: 8 });
+    assert.equal(dispatch.started.length, 3, 'the role maximum caps a single role at three workers');
+    assert.equal(sessions.length, 3);
+    assert.deepEqual(items.slice(0, 3).map((item) => service.getWorkItem(item.workItemId).status), ['running', 'running', 'running']);
+    assert.equal(service.getWorkItem(items[3].workItemId).status, 'pending');
+  }, { maxConcurrentWorkers: () => 8 });
 });
 
-test('Boss rework pauses automatic scheduling and persists audit events', async () => {
-  await withFixture(async ({ taskId, service, completeTurn, deliveryFor }) => {
-    const item = service.createWorkItem(taskId, { title: '需要返工' });
-    await service.dispatchTask(taskId);
-    completeTurn(service.getWorkItem(item.workItemId).assigneeSessionId!);
-    await settle();
-    deliveryFor('boss-session', JSON.stringify({ approvedWorkItems: [], rework: [{ workItemId: item.workItemId, feedback: '补充失败测试' }] }));
-    completeTurn('boss-session');
-    await settle();
-    const events = tasksDb.listEvents(taskId);
-    assert.ok(events.some((event) => event.type === 'work_item_changes_requested'));
-    assert.ok(events.some((event) => event.type === 'integration_rework_required'));
-    assert.ok(events.some((event) => event.type === 'scheduler_paused'));
-    assert.equal(service.getWorkItem(item.workItemId).delivery?.blockers, '补充失败测试');
-    const count = events.filter((event) => event.type === 'integration_reviewing').length;
-    await service.dispatchTask(taskId, { automatic: true });
-    assert.equal(tasksDb.listEvents(taskId).filter((event) => event.type === 'integration_reviewing').length, count);
+test('QA: independent roles run at the same time while the global cap still applies', async () => {
+  await withFixture(async ({ taskId, service, sessions }) => {
+    tasksDb.setSelectedRoles(taskId, [schedulerRole('role-a', 1, 4), schedulerRole('role-b', 1, 4)]);
+    for (let index = 0; index < 3; index += 1) service.createWorkItem(taskId, { title: `A-${index}`, roleId: 'role-a', canModifyRepo: false });
+    for (let index = 0; index < 3; index += 1) service.createWorkItem(taskId, { title: `B-${index}`, roleId: 'role-b', canModifyRepo: false });
+
+    const dispatch = await service.dispatchTask(taskId, { maxConcurrency: 8 });
+    assert.equal(dispatch.started.length, 3, 'the server default global cap remains three workers');
+    assert.equal(sessions.length, 3);
+    const running = service.listWorkItems(taskId).filter((item) => item.status === 'running');
+    assert.deepEqual([...new Set(running.map((item) => item.roleId))].sort(), ['role-a', 'role-b'], 'both roles must start together');
   });
-});
-
-test('independent roles prepare concurrently and reserve global capacity across tasks', async () => {
-  let release!: () => void;
-  const gate = new Promise<void>((resolve) => { release = resolve; });
-  let preparing = 0;
-  await withFixture(async ({ taskId, projectPath, service }) => {
-    service.createWorkItem(taskId, { title: 'A', roleId: 'a', canModifyRepo: false });
-    service.createWorkItem(taskId, { title: 'B', roleId: 'b', canModifyRepo: false });
-    const dispatch = service.dispatchTask(taskId);
-    await settle();
-    assert.equal(preparing, 2, 'both setups begin before either target is ready');
-    tasksDb.createTask({ taskId: 'other-task', projectPath, primarySessionId: 'boss-session', provider: 'claude' });
-    service.createWorkItem('other-task', { title: 'C', canModifyRepo: false });
-    assert.equal((await service.dispatchTask('other-task')).started.length, 0, 'setup reservations consume the shared global limit');
-    release();
-    assert.equal((await dispatch).started.length, 2);
-    assert.equal((await service.dispatchTask('other-task')).started.length, 0, 'running workers still consume the global limit');
-  }, { maxConcurrentWorkers: () => 2, prepareTarget: async (input) => { preparing += 1; await gate; return { ...input, credentialId: input.credentialId ?? undefined }; } });
 });

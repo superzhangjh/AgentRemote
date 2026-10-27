@@ -6,9 +6,11 @@ import type { ReactNode } from 'react';
 import type * as ChatModule from '@/modules/chat';
 import { AgentOfficeRoute } from '@/modules/agent-office';
 import { useAgentOffice } from '@/modules/agent-office/hooks/useAgentOffice';
+import { readCachedHistory, readCachedTask, readCachedTaskList, writeCachedHistory, writeCachedTask, writeCachedTaskList } from '@/modules/agent-office/utils/officeLocalCache';
 import { api } from '@/shared/api';
 import { hydrateChatDrafts, readDraftText, resetChatDrafts } from '@/shared/chatDrafts';
 import type { CredentialProfile, TaskHistoryMessage, TaskRoleTemplate, TaskView, WorkItemView } from '@/shared/types';
+import * as sharedUtils from '@/shared/utils';
 
 vi.mock('@/modules/chat', async (importOriginal) => ({ ...await importOriginal<typeof ChatModule>(), Markdown: ({ children }: { children: ReactNode }) => <div>{children}</div> }));
 vi.mock('@/modules/settings', () => ({ Settings: () => <div>服务设置</div> }));
@@ -53,6 +55,9 @@ beforeEach(() => {
   vi.spyOn(api.providers, 'credentialProfiles').mockImplementation(() => ok([]));
   vi.spyOn(api.providers, 'accountQuota').mockImplementation(() => ok({ codex: { available: false, limits: [] }, opencode: { goAccounts: [] } }));
   vi.spyOn(api.tasks, 'cost').mockImplementation(() => ok({ taskId: 'task-a', tokensUsed: 42, anyUsageUnknown: false }));
+  vi.spyOn(api.tasks, 'workRecords').mockImplementation(() => ok({ records: [] }));
+  vi.spyOn(api.tasks, 'workRecordTags').mockImplementation(() => ok({ tags: [] }));
+  vi.spyOn(api.tasks, 'memorySettings').mockImplementation(() => ok({ vaultPath: '/Users/test/.cloudcli/obsidian-vault', vaultConfigured: false, vaultWritable: true, aiMemory: { serverUrl: 'http://127.0.0.1:8765', reachable: true } }));
 });
 
 function CurrentPath() { const location = useLocation(); return <><output data-testid="path">{location.pathname}</output><output data-testid="query">{location.search}</output></>; }
@@ -88,6 +93,88 @@ test('the chat list keeps tasks from different projects separate and workers sta
   await screen.findByRole('heading', { name: '支付模块' });
   expect(await screen.findByText('支付项目独立的对话记录')).toBeTruthy();
   expect(screen.queryByText('旧 Agent 已完成接口说明')).toBeNull();
+});
+
+test('the selected project workspace survives opening a conversation, returning and remounting', async () => {
+  const view = open('/office');
+  const filterBar = await screen.findByRole('region', { name: '项目路径选择' });
+  fireEvent.click(await within(filterBar).findByTitle('/repo/b'));
+  fireEvent.click(await screen.findByRole('link', { name: '打开任务对话：支付模块' }));
+  await screen.findByRole('heading', { name: '支付模块' });
+  fireEvent.click(screen.getByRole('link', { name: '返回对话列表' }));
+  await screen.findByRole('link', { name: '打开任务对话：支付模块' });
+  expect(screen.queryByRole('link', { name: '打开任务对话：登录模块' })).toBeNull();
+  expect(screen.getByTitle('/repo/b').classList.contains('active')).toBe(true);
+  view.unmount();
+
+  open('/office');
+  await screen.findByRole('link', { name: '打开任务对话：支付模块' });
+  expect(screen.queryByRole('link', { name: '打开任务对话：登录模块' })).toBeNull();
+  expect(screen.getByTitle('/repo/b').classList.contains('active')).toBe(true);
+});
+
+test('explicit project URLs override the saved workspace and choosing all projects remains cleared', async () => {
+  const first = open('/office?project=project-b');
+  await screen.findByRole('link', { name: '打开任务对话：支付模块' });
+  first.unmount();
+
+  const explicit = open('/office?project=project-a');
+  await screen.findByRole('link', { name: '打开任务对话：登录模块' });
+  expect(screen.queryByRole('link', { name: '打开任务对话：支付模块' })).toBeNull();
+  fireEvent.click(within(screen.getByRole('region', { name: '项目路径选择' })).getByRole('button', { name: /全部项目/ }));
+  await screen.findByRole('link', { name: '打开任务对话：支付模块' });
+  explicit.unmount();
+
+  open('/office');
+  await screen.findByRole('link', { name: '打开任务对话：登录模块' });
+  expect(screen.getByRole('link', { name: '打开任务对话：支付模块' })).toBeTruthy();
+  expect(within(screen.getByRole('region', { name: '项目路径选择' })).getByRole('button', { name: /全部项目/ }).classList.contains('active')).toBe(true);
+});
+
+test('the list remembers multiple project selections without letting another conversation replace them', async () => {
+  const list = open('/office?project=project-a%2Cproject-b');
+  await screen.findByRole('link', { name: '打开任务对话：登录模块' });
+  list.unmount();
+  const conversation = open('/office/task-a?project=project-c');
+  await screen.findByRole('heading', { name: '登录模块' });
+  conversation.unmount();
+
+  open('/office');
+  await screen.findByRole('link', { name: '打开任务对话：支付模块' });
+  expect(screen.getByTitle('/repo/a').classList.contains('active')).toBe(true);
+  expect(screen.getByTitle('/repo/b').classList.contains('active')).toBe(true);
+  expect(screen.getByRole('link', { name: '打开任务对话：登录模块' })).toBeTruthy();
+});
+
+test('a conversation row offers copy ID and its original management in a separate more menu', async () => {
+  const copy = vi.spyOn(sharedUtils, 'copyTextToClipboard').mockResolvedValue(true);
+  open('/office');
+  const more = await screen.findByRole('button', { name: '更多：登录模块' });
+  expect(more.closest('a')).toBeNull();
+  expect(screen.queryByRole('button', { name: '管理任务：登录模块' })).toBeNull();
+  fireEvent.click(more);
+  expect(screen.getByTestId('path').textContent).toBe('/office');
+  fireEvent.click(screen.getByRole('menuitem', { name: '复制对话 ID' }));
+  await screen.findByText('对话 ID 已复制');
+  expect(copy).toHaveBeenCalledExactlyOnceWith('task-a');
+  expect(screen.queryByRole('menu')).toBeNull();
+  expect(screen.getByTestId('path').textContent).toBe('/office');
+
+  fireEvent.click(more);
+  fireEvent.click(screen.getByRole('menuitem', { name: '编辑 / 删除任务' }));
+  const dialog = await screen.findByRole('dialog');
+  expect((within(dialog).getByLabelText('任务名称') as HTMLInputElement).value).toBe('登录模块');
+  expect(within(dialog).getByText('删除任务', { selector: 'summary' })).toBeTruthy();
+  expect(screen.getByTestId('path').textContent).toBe('/office');
+});
+
+test('copying a conversation ID reports clipboard failures without leaving the list', async () => {
+  vi.spyOn(sharedUtils, 'copyTextToClipboard').mockResolvedValue(false);
+  open('/office');
+  fireEvent.click(await screen.findByRole('button', { name: '更多：支付模块' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: '复制对话 ID' }));
+  expect((await screen.findByRole('alert')).textContent).toBe('复制对话 ID 失败，请重试');
+  expect(screen.getByTestId('path').textContent).toBe('/office');
 });
 
 test('the chat list creates a task through the new-task form for automatic role allocation', async () => {
@@ -352,6 +439,18 @@ test('automatic allocation reports planning and offers task-local recovery on fa
   expect(screen.getByRole('button', { name: '重发' })).toBeTruthy();
 });
 
+test('a failed team employee retries its work instead of repeating completed planning', async () => {
+  vi.mocked(api.tasks.detail).mockImplementation(() => ok({ ...task, isRunning: false, bossStatus: 'idle', workItems: [{ ...worker, status: 'failed', isRunning: false }], autoConfiguration: { status: 'failed', mode: 'team', error: '依赖交付合并失败' } }));
+  const retry = vi.spyOn(api.tasks, 'retryWorkItem').mockImplementation(() => ok(worker));
+  const replan = vi.spyOn(api.tasks, 'retryAuto').mockImplementation(() => ok(task));
+  open('/office/task-a');
+  await screen.findByText('有工作单执行失败');
+  expect(screen.queryByText('分工遇到问题')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '重发' }));
+  await waitFor(() => expect(retry).toHaveBeenCalledWith(worker.workItemId));
+  expect(replan).not.toHaveBeenCalled();
+});
+
 test('idle tasks identify a stored planner busy error as a previous failed attempt', async () => {
   vi.mocked(api.tasks.detail).mockImplementation(() => ok({ ...task, isRunning: false, bossStatus: 'idle', workItems: [], autoConfiguration: { status: 'failed', mode: null, error: '项目已有agent正在执行，请等待或停止后重试' } }));
   open('/office/task-a');
@@ -468,7 +567,7 @@ test('the task page is a single conversation with all tools in More', async () =
   await screen.findByText('新 Agent 继续同一任务');
   // An employee is running, so the composer offers stop/queued controls instead of plain sending.
   expect(screen.getByRole('button', { name: '停止当前角色' })).toBeTruthy();
-  expect(within(screen.getByLabelText('任务聊天室')).getAllByRole('article')).toHaveLength(2);
+  expect(within(screen.getByLabelText('任务聊天室')).getAllByRole('article')).toHaveLength(3);
   expect(screen.queryByRole('navigation', { name: '任务视图' })).toBeNull();
   expect(screen.queryByRole('navigation', { name: '主导航' })).toBeNull();
   expect(document.querySelector('.office-topbar')).toBeNull();
@@ -487,8 +586,53 @@ test('the task page is a single conversation with all tools in More', async () =
   expect(screen.getByLabelText('消息内容')).toBeTruthy();
 });
 
-test('the conversation list opens the shared settings dialog from More', async () => {
-  open('/office');
+const archivedRecord = (vaultPath: string) => ({ recordId: 'record-a', taskId: 'task-a', workItemId: null, employeeName: '后端工程师', provider: 'codex', title: '登录接口交付', summary: null, files: null, tests: null, tags: [], projectPath: null, vaultPath, aiMemoryMirror: 'stored', tokensUsed: 0, createdAt: '2026-10-27T00:00:00Z' });
+
+async function openRecords() {
+  open();
+  await screen.findByText('新 Agent 继续同一任务');
+  openMore();
+  fireEvent.click(within(screen.getByLabelText('更多操作').closest('details')!).getByRole('button', { name: '员工工作志' }));
+  await screen.findByText('交付自动归档 · 标签沉淀为技术手册');
+}
+
+test.each([
+  ['default', '/Users/test/.cloudcli/obsidian-vault/员工工作志/2026-10-27-a.md', false],
+  ['configured', '/Users/test/ai-memory-vault/员工工作志/2026-10-27-b.md', true],
+])('work records never expose the physical memory path for a %s vault', async (_label, vaultPath, configured) => {
+  vi.mocked(api.tasks.memorySettings).mockImplementation(() => ok({ vaultPath, vaultConfigured: configured, vaultWritable: true, aiMemory: { serverUrl: 'http://127.0.0.1:8765', reachable: true } }));
+  vi.mocked(api.tasks.workRecords).mockImplementation(() => ok({ records: [archivedRecord(vaultPath)] }));
+  await openRecords();
+  await screen.findByText('登录接口交付');
+  expect(screen.getByText('笔记：本机工作记忆')).toBeTruthy();
+  expect(screen.queryByText(new RegExp(vaultPath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))).toBeNull();
+  expect(document.body.innerHTML).not.toMatch(/obsidian/i);
+  expect(document.body.innerHTML).not.toMatch(/ai-memory/i);
+});
+
+test('a configured memory location is edited through a blank draft instead of showing its path', async () => {
+  const configuredPath = '/Users/test/.cloudcli/obsidian-vault';
+  vi.mocked(api.tasks.memorySettings).mockImplementation(() => ok({ vaultPath: configuredPath, vaultConfigured: true, vaultWritable: true, aiMemory: { serverUrl: null, reachable: false } }));
+  const update = vi.spyOn(api.tasks, 'updateMemorySettings').mockImplementation(() => ok({ vaultPath: '/Users/test/new-place', vaultConfigured: true, vaultWritable: true, aiMemory: { serverUrl: null, reachable: false } }));
+  await openRecords();
+  expect(await screen.findByText('本机工作记忆 · 自定义位置')).toBeTruthy();
+  expect(screen.queryByLabelText('工作记忆保存位置')).toBeNull();
+  expect(document.body.innerHTML).not.toMatch(/obsidian/i);
+  fireEvent.click(screen.getByRole('button', { name: '修改位置' }));
+  const input = screen.getByLabelText('工作记忆保存位置') as HTMLInputElement;
+  expect(input.value).toBe('');
+  expect(input.placeholder).toContain('留空恢复默认');
+  expect(document.body.innerHTML).not.toMatch(/obsidian/i);
+  fireEvent.change(input, { target: { value: '/Users/test/new-place' } });
+  fireEvent.click(screen.getByRole('button', { name: '保存' }));
+  await waitFor(() => expect(update).toHaveBeenCalledWith({ vaultPath: '/Users/test/new-place' }));
+  await screen.findByText('本机工作记忆 · 自定义位置');
+  expect(screen.queryByLabelText('工作记忆保存位置')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '恢复默认' }));
+  await waitFor(() => expect(update).toHaveBeenLastCalledWith({ vaultPath: null }));
+});
+
+test('the conversation list opens the shared settings dialog from More', async () => {  open('/office');
   await screen.findByRole('heading', { name: '协作办公室' });
   openMore();
   fireEvent.click(screen.getByRole('button', { name: '设置与账户' }));
@@ -560,7 +704,7 @@ test.each([['office'], ['changes'], ['conversation']])('legacy view links still 
   expect(screen.getByRole('button', { name: '停止当前角色' })).toBeTruthy();
 });
 
-test('running boss keeps status at the top and stops only the lead without dropping the draft', async () => {
+test('parallel roles keep status in their own messages and stopping the lead preserves the draft', async () => {
   let current = { ...task, bossStatus: 'running' as TaskView['bossStatus'], selectedRoles: [{ ...bossRole, note: '负责协调' }] };
   vi.mocked(api.tasks.detail).mockImplementation(() => ok(current));
   vi.mocked(api.tasks.history).mockImplementation(() => ok({ messages: [...history, { ...history[1], id: 'live-tool', kind: 'tool_use', toolName: 'shell', timestamp: '2026-10-10T00:02:00Z' }], errors: [] }));
@@ -568,9 +712,11 @@ test('running boss keeps status at the top and stops only the lead without dropp
   const stopTeam = vi.spyOn(api.tasks, 'stop').mockImplementation(() => ok({}));
   const message = vi.spyOn(api.tasks, 'message').mockImplementation(() => ok({}));
   open();
-  // Running state lives in the team row and the live-executions block, not as a top paragraph.
-  const live = await screen.findByLabelText('执行中的 Agent');
-  expect(live.textContent).toContain('执行工具：shell');
+  // Each running role owns its inline status; tool payload text may repeat a reply.
+  await screen.findAllByText('新 Agent 继续同一任务');
+  const live = screen.getAllByLabelText('执行中的 Agent').find((element) => element.textContent?.includes('执行工具：shell'))!;
+  expect(live.closest('.office-chat-body')).not.toBeNull();
+  expect(screen.getAllByLabelText('执行中的 Agent')).toHaveLength(2);
   const runningRow = screen.getByRole('button', { name: '查看角色：负责协调' });
   expect(runningRow.closest('.office-team-workspace')).not.toBeNull();
   expect(runningRow.querySelector('.office-team-row-name')?.textContent).toContain('执行中');
@@ -754,8 +900,9 @@ test('slow initial history shows its loading state after the task snapshot is re
   expect(screen.getByText('正在加载对话…')).toBeTruthy();
   expect(screen.queryByText(/暂无对话/)).toBeNull();
   finish(new Response(JSON.stringify({ success: true, data: { messages: [], errors: [] } })));
-  await screen.findByText('暂无对话。发一条普通消息，团队就会开始工作。');
-  expect(screen.queryByText('正在加载对话…')).toBeNull();
+  await waitFor(() => expect(screen.queryByText('正在加载对话…')).toBeNull());
+  expect(screen.getByText('正在执行工作')).toBeTruthy();
+  expect(screen.queryByText(/暂无对话/)).toBeNull();
 });
 
 test('join records remain in the transcript while the employee row shows remaining quota above it', async () => {
@@ -803,7 +950,7 @@ test('replying to an unassigned employee still sends to the work item and clears
   await waitFor(() => expect(readDraftText('office:task-a')).toBe(''));
 });
 
-test('parallel employee work records keep chronological order beneath the preceding request', async () => {
+test('parallel employee work records belong to separate role messages in execution order', async () => {
   const row = { ...history[1], executionId: 'boss-a', role: 'user' as const, content: '同时检查接口和界面' };
   vi.mocked(api.tasks.history).mockImplementation(() => ok({ messages: [
     { ...row, id: 'request', timestamp: '2026-10-10T00:00:00Z' },
@@ -815,7 +962,12 @@ test('parallel employee work records keep chronological order beneath the preced
   open();
   const original = (await screen.findByText('同时检查接口和界面')).closest('article')!;
   const titles = [...original.querySelectorAll('.office-work-record > summary > span')].map((entry) => entry.textContent);
-  expect(titles).toEqual(['A1 · 调用', 'B2 · 调用', 'A3 · 调用']);
+  expect(titles).toEqual([]);
+  const a = screen.getByText('A1 · 调用').closest('article')!;
+  const b = screen.getByText('B2 · 调用').closest('article')!;
+  expect(a).not.toBe(b);
+  expect(within(a).getByText('A3 · 调用')).toBeTruthy();
+  expect([...a.querySelectorAll('.office-work-record-title strong')].map((entry) => entry.textContent)).toEqual(['A1 · 调用', 'A3 · 调用']);
   expect(screen.getByText('下一轮检查').closest('article')?.querySelector('.office-message-activity')).toBeNull();
 });
 
@@ -903,7 +1055,7 @@ test('delivered work shows its summary and checks on the chat delivery card, and
   expect(card.textContent).toContain('接口测试 8 项通过');
   expect(card.textContent).toContain('需接入线上认证');
   expect(card.textContent).not.toContain('临时');
-  expect(within(card).getByRole('button', { name: '验收' })).toBeTruthy();
+  expect(within(card).getByRole('button', { name: '手动验收' })).toBeTruthy();
 });
 
 test('task list offers project selection bar and multi-project path collaboration filter', async () => {
@@ -1083,4 +1235,149 @@ test('persisted project queue reasons remain visible after loading history', asy
   open();
   expect(await screen.findByText('已排队，等待项目中的其他会话结束：外部桌面工作')).toBeTruthy();
   expect(screen.queryByRole('button', { name: '引导' })).toBeNull();
+});
+
+test.each([1280, 390])('role status and orphan work records remain independent of user messages at width %s', async (width) => {
+  vi.stubGlobal('innerWidth', width);
+  vi.mocked(api.tasks.detail).mockImplementation(() => ok({ ...task, bossStatus: 'running', workItems: [], autoConfiguration: { status: 'planning' } }));
+  vi.mocked(api.tasks.history).mockImplementation(() => ok({ messages: [
+    { ...history[1], id: 'request', role: 'user', content: '开始处理', timestamp: '2026-10-10T00:01:00Z' },
+    { ...history[1], id: 'planning', kind: 'status', authorName: '负责人', content: '正在评估目标并分配人员', timestamp: '2026-10-10T00:01:01Z' },
+    { ...history[1], id: 'tool', executionId: 'separate-worker', roleInTask: 'worker', authorName: '执行成员', kind: 'tool_use', toolName: 'shell', toolInput: { command: 'npm test' }, timestamp: '2026-10-10T00:01:02Z' },
+  ], errors: [] }));
+  try {
+    const { container } = open();
+    const status = await screen.findByText('正在评估目标并分配人员');
+    const row = status.closest('.office-chat-row') as HTMLElement;
+    expect(within(row).getByText('负责人')).toBeTruthy();
+    expect(row.querySelector('time')).not.toBeNull();
+    expect(within(row).getByRole('button', { name: '停止' })).toBeTruthy();
+    expect(within(row).getByLabelText('执行中的 Agent').textContent).toContain('正在分析需求并安排角色');
+    const records = screen.getByLabelText('展开工作记录');
+    expect(records.closest('.office-chat-row')?.textContent).toContain('执行成员');
+    expect(container.querySelector('.office-chat-row.user .office-message-activity')).toBeNull();
+    expect(container.querySelector('.office-team-workspace')?.textContent).not.toContain('当前目标');
+    fireEvent.click(screen.getByRole('button', { name: /^动态/ }));
+    expect(screen.queryByText('开始处理')).toBeNull();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+test('concurrent work items sharing a role retain separate inline stop actions', async () => {
+  vi.mocked(api.tasks.detail).mockImplementation(() => ok({ ...task, workItems: [
+    { ...worker, roleId: 'shared-role' },
+    { ...worker, workItemId: 'work-b', assigneeSessionId: 'worker-b', roleId: 'shared-role' },
+  ] }));
+  vi.mocked(api.tasks.history).mockImplementation(() => ok({ messages: [], errors: [] }));
+  const stop = vi.spyOn(api.tasks, 'stopWorkItem').mockImplementation(() => ok({}));
+  open();
+  await waitFor(() => expect(screen.getAllByLabelText('执行中的 Agent')).toHaveLength(2));
+  const second = screen.getAllByLabelText('执行中的 Agent')[1];
+  fireEvent.click(within(second).getByRole('button', { name: '停止' }));
+  await waitFor(() => expect(stop).toHaveBeenCalledWith('work-b'));
+});
+
+test.each([1280, 390])('QA: %s px has no global status bar and every status belongs to its author', async (width) => {
+  vi.stubGlobal('innerWidth', width);
+  vi.mocked(api.tasks.detail).mockImplementation(() => ok({ ...task, bossStatus: 'running', workItems: [], autoConfiguration: { status: 'planning', mode: 'team', error: null } }));
+  vi.mocked(api.tasks.history).mockImplementation(() => ok({ messages: [
+    { ...history[1], id: 'request', role: 'user', content: '开始处理', timestamp: '2026-10-10T00:01:00Z' },
+    { ...history[1], id: 'planning', kind: 'status', authorRoleId: 'role-boss', authorName: '负责人', content: '正在评估目标并分配人员', timestamp: '2026-10-10T00:01:01Z' },
+  ], errors: [] }));
+  try {
+    const { container } = open();
+    const status = (await screen.findAllByText('正在评估目标并分配人员'))[0];
+    const statusRow = status.closest('.office-chat-row') as HTMLElement;
+    expect(statusRow.getAttribute('data-role-kind')).toBe('boss');
+    expect(within(statusRow).getByText('负责人')).toBeTruthy();
+    expect(within(statusRow).getByLabelText('执行中的 Agent').textContent).toContain('正在分析需求并安排角色');
+    expect(container.querySelector('.office-chat-row.user')?.contains(statusRow)).toBe(false);
+    // The top region only carries alerts/notices; it stays empty during a normal run.
+    expect(container.querySelector('.office-status-region')?.textContent).toBe('');
+    expect(container.querySelector('[aria-label="任务状态栏"], [aria-label="运行状态"], .office-run-status-bar, .office-global-status-bar')).toBeNull();
+    const tabs = screen.getByRole('navigation', { name: '协作工作区' });
+    const tabButtons = within(tabs).getAllByRole('button');
+    expect(tabButtons.map((button) => button.textContent?.replace(/\d+$/, ''))).toEqual(['讨论', '动态', '团队']);
+    fireEvent.click(within(tabs).getByRole('button', { name: /^团队/ }));
+    expect(container.querySelector('.office-discussion-workspace')?.getAttribute('data-panel')).toBe('team');
+    expect(container.querySelector('.office-team-workspace .office-team-row')).not.toBeNull();
+    expect(container.textContent).not.toMatch(/obsidian/i);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+test('QA: the cached task list paints before a slow list refresh finishes', async () => {
+  writeCachedTaskList('active', [task]);
+  let finishList: (response: Response) => void = () => {};
+  vi.mocked(api.tasks.list).mockImplementation(() => new Promise((resolve) => { finishList = resolve; }));
+
+  const view = renderHook(() => useAgentOffice(undefined, false));
+
+  expect(view.result.current.tasks.map((entry) => entry.taskId)).toEqual(['task-a']);
+  expect(view.result.current.loading).toBe(false);
+
+  finishList(new Response(JSON.stringify({ success: true, data: [task, secondTask] }), { status: 200 }));
+  await waitFor(() => expect(view.result.current.tasks).toHaveLength(2));
+});
+
+test('QA: opening a task reads cached snapshot and transcript before the network answers', async () => {
+  writeCachedTask(task);
+  writeCachedHistory('task-a', history);
+  let finishDetail: (response: Response) => void = () => {};
+  let finishHistory: (response: Response) => void = () => {};
+  vi.mocked(api.tasks.detail).mockImplementation(() => new Promise((resolve) => { finishDetail = resolve; }));
+  vi.mocked(api.tasks.history).mockImplementation(() => new Promise((resolve) => { finishHistory = resolve; }));
+
+  const view = renderHook(() => useAgentOffice('task-a', false));
+
+  expect(view.result.current.task?.taskId).toBe('task-a');
+  expect(view.result.current.history.messages.map((message) => message.id)).toEqual(['old-message', 'new-message']);
+  expect(view.result.current.loading).toBe(false);
+  expect(view.result.current.historyLoading).toBe(false);
+
+  finishDetail(new Response(JSON.stringify({ success: true, data: task }), { status: 200 }));
+  finishHistory(new Response(JSON.stringify({ success: true, data: { messages: history, errors: [] } }), { status: 200 }));
+  await waitFor(() => expect(view.result.current.connectionError).toBeNull());
+});
+
+test('QA: a successful refresh persists the task list, snapshot and merged transcript', async () => {
+  const list = renderHook(() => useAgentOffice(undefined, false));
+  await waitFor(() => expect(list.result.current.tasks).toHaveLength(2));
+  expect(readCachedTaskList('active')?.map((entry) => entry.taskId)).toEqual(['task-a', 'task-b']);
+
+  const detail = renderHook(() => useAgentOffice('task-a', false));
+  await waitFor(() => expect(detail.result.current.history.messages).toHaveLength(2));
+  expect(readCachedTask('task-a')?.title).toBe('登录模块');
+  expect(readCachedHistory('task-a')?.map((message) => message.id)).toEqual(['old-message', 'new-message']);
+});
+
+test('QA: an offline task visit keeps cached content readable instead of blanking', async () => {
+  writeCachedTask(task);
+  writeCachedHistory('task-a', history);
+  vi.mocked(api.tasks.detail).mockRejectedValue(new Error('离线'));
+  vi.mocked(api.tasks.history).mockRejectedValue(new Error('离线'));
+
+  const view = renderHook(() => useAgentOffice('task-a', false));
+  await waitFor(() => expect(view.result.current.connectionError).toBe('离线'));
+
+  expect(view.result.current.task?.taskId).toBe('task-a');
+  expect(view.result.current.history.messages).toHaveLength(2);
+  expect(view.result.current.loading).toBe(false);
+  expect(view.result.current.historyLoading).toBe(false);
+});
+
+test('QA: a deleted task reported as 404 clears its cached snapshot and transcript', async () => {
+  writeCachedTask(task);
+  writeCachedHistory('task-a', history);
+  const notFound = () => Promise.resolve(new Response(JSON.stringify({ success: false, error: { code: 'TASK_NOT_FOUND', message: '任务不存在' } }), { status: 404 }));
+  vi.mocked(api.tasks.detail).mockImplementation(notFound);
+  vi.mocked(api.tasks.history).mockImplementation(notFound);
+
+  const view = renderHook(() => useAgentOffice('task-a', false));
+  await waitFor(() => expect(view.result.current.connectionError).toBe('任务不存在'));
+
+  expect(readCachedTask('task-a')).toBeNull();
+  expect(readCachedHistory('task-a')).toBeNull();
 });

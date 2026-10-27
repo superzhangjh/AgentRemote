@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { closeConnection, initializeDatabase, projectsDb, sessionsDb, tasksDb, userDb } from '@/modules/database/index.js';
+import { closeConnection, getConnection, initializeDatabase, projectsDb, sessionsDb, tasksDb, userDb } from '@/modules/database/index.js';
 import { noopOfficeMemoryService } from '@/modules/office-memory/index.js';
 import { createWorkItemsService } from '@/modules/tasks/services/work-items.service.js';
 import { createTasksService } from '@/modules/tasks/tasks.service.js';
@@ -13,6 +13,7 @@ import type { ProviderRuntimeGateway } from '@/modules/websocket/index.js';
 import { chatRunRegistry } from '@/modules/websocket/index.js';
 import { AppError } from '@/shared/utils.js';
 import { getGlobalImageAssetsDir } from '@/shared/image-attachments.js';
+import { worktreeServices } from '@/modules/worktrees/index.js';
 
 const settle = async () => { for (let count = 0; count < 6; count += 1) await new Promise<void>((resolve) => setImmediate(resolve)); };
 
@@ -748,6 +749,118 @@ test('a role Agent chain advances to the next backup after a worker fails', asyn
     const retried = service.getTaskView(task.taskId).workItems[0];
     assert.equal(retried.provider, 'claude');
     finish(retried.assigneeSessionId!, '已在新 Agent 上完成');
+    await settle();
+  });
+});
+
+test('an automatic team recovers the failed worker without restarting its completed planner', async () => {
+  await withAutomaticFixture(async ({ service, runtime, userId, projectId, finish }) => {
+    service.setDefaultAgent(userId, { agents: [{ provider: 'codex', model: null }, { provider: 'claude', model: null }] });
+    const backend = service.listRoles(userId).find((role) => role.presetId === 'backend')!;
+    const task = await service.createAutomaticTask({ userId, projectId, goal: '员工失败后续跑' }, runtime);
+    finish(task.primarySessionId!, JSON.stringify({ mode: 'team', workItems: [{ key: 'backend', roleId: backend.roleId, title: '实现', canModifyRepo: false }] }));
+    await settle();
+    const item = service.getTaskView(task.taskId).workItems[0];
+    finish(item.assigneeSessionId!, '', 'ECONNRESET');
+    await settle();
+    assert.equal(service.getTaskView(task.taskId).autoConfiguration?.status, 'failed');
+    assert.equal(await service.autoRecoverFailedTasks(runtime), 1);
+    const recovered = service.getTaskView(task.taskId);
+    assert.equal(recovered.workItems[0].provider, 'claude');
+    assert.equal(recovered.workItems[0].runAttempts, 2);
+    assert.equal(recovered.primarySessionId, task.primarySessionId);
+    assert.equal(recovered.timeline.filter((event) => event.type === 'auto_configuration_started').length, 1);
+    assert.equal(recovered.timeline.filter((event) => event.type === 'boss_agent_fallback').length, 0);
+    finish(recovered.workItems[0].assigneeSessionId!, '已完成');
+    await settle();
+  });
+});
+
+test('a failed planner switches its actual primary execution before retrying on a backup Agent', async () => {
+  await withAutomaticFixture(async ({ service, runtime, userId, projectId, finish, turns }) => {
+    service.setDefaultAgent(userId, { agents: [{ provider: 'codex', model: null }, { provider: 'claude', model: null }] });
+    const task = await service.createAutomaticTask({ userId, projectId, goal: '负责人备用Agent' }, runtime);
+    finish(task.primarySessionId!, '', '额度耗尽');
+    await settle();
+    assert.equal(await service.autoRecoverFailedTasks(runtime), 1);
+    const retry = service.getTaskView(task.taskId);
+    assert.equal(retry.provider, 'claude');
+    assert.notEqual(retry.primarySessionId, task.primarySessionId);
+    assert.ok(turns.has(retry.primarySessionId!));
+    assert.equal(retry.timeline.filter((event) => event.type === 'boss_agent_fallback').length, 1);
+    const solo = service.listRoles(userId).find((role) => role.kind === 'solo')!;
+    finish(retry.primarySessionId!, JSON.stringify({ mode: 'solo', roleId: solo.roleId, workItems: [] }));
+    await settle();
+    finish(service.getTaskView(task.taskId).primarySessionId!, '完成');
+    await settle();
+  });
+});
+
+test('the latest plan leaves replaced failures and pending work historical during recovery and dispatch', async () => {
+  await withAutomaticFixture(async ({ service, scheduler, runtime, userId, projectId, finish }) => {
+    const backend = service.listRoles(userId).find((role) => role.presetId === 'backend')!;
+    const task = await service.createAutomaticTask({ userId, projectId, goal: '以新工作单替代失败工作单' }, runtime);
+    finish(task.primarySessionId!, JSON.stringify({ mode: 'team', workItems: [{ key: 'old', roleId: backend.roleId, title: '旧实现', canModifyRepo: false }, { key: 'old-next', roleId: backend.roleId, title: '旧后续', dependsOn: ['old'], canModifyRepo: false }] }));
+    await settle();
+    const old = service.getTaskView(task.taskId).workItems.find((item) => item.title === '旧实现')!;
+    finish(old.assigneeSessionId!, '', '旧Agent失败');
+    await settle();
+    const next = scheduler.createWorkItem(task.taskId, { title: '替代实现', roleId: backend.roleId, provider: 'codex', canModifyRepo: false });
+    tasksDb.recordEvent({ taskId: task.taskId, type: 'work_plan_created', payload: { count: 1, workItemIds: [next.workItemId] } });
+    assert.equal(await service.autoRecoverFailedTasks(runtime), 1);
+    assert.equal(scheduler.getWorkItem(old.workItemId).runAttempts, 1);
+    assert.equal(scheduler.getWorkItem(old.workItemId).status, 'failed');
+    assert.equal(scheduler.listWorkItems(task.taskId).find((item) => item.title === '旧后续')?.runAttempts, 0);
+    const running = scheduler.getWorkItem(next.workItemId);
+    assert.equal(running.status, 'running');
+    assert.deepEqual(service.getTaskView(task.taskId).workItems.map((item) => item.workItemId), [next.workItemId], 'superseded queues and failures are absent from the live task panel');
+    finish(running.assigneeSessionId!, '替代工作已完成');
+    await settle();
+    assert.notEqual(service.getTaskView(task.taskId).autoConfiguration?.status, 'failed', 'superseded failures do not poison the current task state');
+    await scheduler.dispatchTask(task.taskId);
+    assert.equal(scheduler.listWorkItems(task.taskId).find((item) => item.title === '旧后续')?.status, 'pending');
+  });
+});
+
+test('workspace preparation failures have a retry bound even before a provider run starts', async () => {
+  let preparations = 0;
+  await withAutomaticFixture(async ({ service, runtime, userId, projectId, finish }) => {
+    const backend = service.listRoles(userId).find((role) => role.presetId === 'backend')!;
+    const task = await service.createAutomaticTask({ userId, projectId, goal: '工作区准备失败' }, runtime);
+    finish(task.primarySessionId!, JSON.stringify({ mode: 'team', workItems: [{ key: 'backend', roleId: backend.roleId, title: '实现' }] }));
+    await settle();
+    service.recoveryDue = () => true;
+    for (let index = 0; index < 6; index += 1) await service.autoRecoverFailedTasks(runtime);
+    const item = service.getTaskView(task.taskId).workItems[0];
+    assert.equal(item.status, 'failed');
+    assert.equal(item.runAttempts, 0);
+    assert.equal(preparations, 3);
+    assert.equal(service.getTaskView(task.taskId).timeline.filter((event) => event.type === 'boss_agent_fallback').length, 0);
+  }, {
+    readProjectBranch: async () => 'main',
+    worktrees: { ...worktreeServices, create: async ({ projectPath, branch }) => ({ worktreePath: `${projectPath}-worker`, branch, createdBranch: true }) },
+    prepareWorkspace: async () => { preparations += 1; throw new Error('依赖交付冲突'); },
+  });
+});
+
+test('legacy plan scope uses its creation time and includes older explicit dependencies', async () => {
+  await withAutomaticFixture(async ({ service, scheduler, runtime, userId, projectId, finish }) => {
+    const boss = service.listRoles(userId).find((role) => role.kind === 'boss')!;
+    const task = await service.createTask({ userId, projectId, goal: '旧格式工作单', roleIds: [boss.roleId] }, runtime);
+    const unused = scheduler.createWorkItem(task.taskId, { title: '已替代', canModifyRepo: false });
+    const dependency = scheduler.createWorkItem(task.taskId, { title: '沿用依赖', canModifyRepo: false });
+    const next = scheduler.createWorkItem(task.taskId, { title: '新计划', canModifyRepo: false, dependencies: [dependency.workItemId] });
+    const db = getConnection();
+    db.prepare('UPDATE work_items SET created_at = ? WHERE work_item_id IN (?, ?)').run('2026-01-01 00:00:00', unused.workItemId, dependency.workItemId);
+    db.prepare('UPDATE work_items SET created_at = ? WHERE work_item_id = ?').run('2026-01-02 00:00:00', next.workItemId);
+    const eventId = tasksDb.recordEvent({ taskId: task.taskId, type: 'work_plan_created', payload: { count: 1 } });
+    db.prepare('UPDATE task_events SET created_at = ? WHERE event_id = ?').run('2026-01-02 00:00:00', eventId);
+    assert.deepEqual(scheduler.listWorkItems(task.taskId, { currentPlanOnly: true }).map((item) => item.workItemId).sort(), [dependency.workItemId, next.workItemId].sort());
+    await scheduler.dispatchTask(task.taskId);
+    assert.equal(scheduler.getWorkItem(unused.workItemId).status, 'pending');
+    finish(scheduler.getWorkItem(dependency.workItemId).assigneeSessionId!, '依赖完成');
+    await settle();
+    finish(scheduler.getWorkItem(next.workItemId).assigneeSessionId!, '新计划完成');
     await settle();
   });
 });

@@ -464,7 +464,6 @@
 .office-header-title small { margin-top: 1px; font-size: 11px; }
 .office-home-content { max-width: 1120px; }
 .office-list-filters { margin-top: 12px; }
-.office-root .office-task-card-manage { min-height: 34px; padding-right: 18px; font-size: 11px; }
 .office-task-workspace { max-width: 1380px; }
 .office-task-context {
   display: flex;
@@ -715,6 +714,7 @@
   gap: 8px;
   width: 100%;
   margin-top: 2px;
+  min-height: 28px;
 }
 .office-chat-list-row3-left {
   display: flex;
@@ -759,6 +759,7 @@
   align-items: center;
   gap: 8px;
   flex-shrink: 0;
+  padding-right: 76px;
 }
 .office-chat-list-time {
   color: #94a3b8;
@@ -784,15 +785,20 @@
 .office-task-status-warning { background: #fffbeb; color: #d97706; }
 .office-task-status-danger { background: #fef2f2; color: #dc2626; }
 .office-task-status-muted { background: #f1f5f9; color: #64748b; }
-.office-root .office-task-card-manage {
-  height: 20px;
-  min-height: 20px;
-  padding: 0 6px;
+.office-chat-list-row > .office-task-row-menu {
+  position: absolute;
+  right: 12px;
+  bottom: 8px;
+}
+.office-root .office-task-card-more {
+  height: 28px;
+  min-height: 28px;
+  padding: 0 7px;
   border: none;
   border-radius: 4px;
   background: #f1f5f9;
   color: #64748b;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 500;
   cursor: pointer;
   display: inline-flex;
@@ -800,10 +806,13 @@
   justify-content: center;
   transition: all 0.15s ease;
 }
-.office-root .office-task-card-manage:hover {
+.office-root .office-task-card-more:hover {
   background: #e2e8f0;
   color: #0f172a;
 }
+.office-task-menu-surface { background: var(--office-paper); }
+.office-task-menu-surface button { justify-content: flex-start; border: 0; background: transparent; }
+.office-task-menu-surface button:hover { background: var(--office-soft); }
 /* Project-scoped theme tints keep the same content visibly grouped per project. */
 .office-app.office-theme-sky .office-chat-list-row .office-role-avatar { box-shadow: 0 0 0 2px #eaf3ff; }
 .office-app.office-theme-mint .office-chat-list-row .office-role-avatar { box-shadow: 0 0 0 2px #dcf1e7; }
@@ -813,6 +822,7 @@
   .office-chat-list-row { padding: 12px 14px; }
   .office-chat-list-row3 { flex-wrap: wrap; gap: 8px; }
   .office-chat-list-time { font-size: 11px; }
+  .office-chat-list-row > .office-task-row-menu { right: 14px; bottom: 12px; }
 }
 
 /* Milestone cards inside the chat stream share one readable card shape. */
@@ -863,7 +873,8 @@
 .office-records-header, .office-records-body { display: flex; flex-direction: column; }
 .office-records-memory { display: grid; gap: 7px; margin-bottom: 14px; padding: 12px; border: 1px solid var(--office-line); border-radius: 12px; background: var(--office-paper); }
 .office-records-memory h3 { font-size: 13px; }
-.office-records-memory-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+.office-records-memory-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; }
+.office-records-memory-name { align-self: center; min-width: 0; overflow: hidden; color: var(--office-text); font-size: 12px; font-weight: 550; text-overflow: ellipsis; white-space: nowrap; }
 .office-records-memory-row input { min-height: 38px; cursor: text !important; font-family: ui-monospace, "SFMono-Regular", Menlo, monospace; }
 .office-records-memory-row input:not(:focus) { cursor: text !important; }
 .office-records-memory-row button { min-height: 38px; }

@@ -413,6 +413,15 @@ test('role status messages are visible before planning finishes and survive tran
     assert.equal(history.messages[1].executionId, 'status-worker');
     assert.ok(history.messages[0].timestamp <= history.messages[1].timestamp);
     assert.equal((await service.getHistory('status-task', 'status-worker')).messages.length, 1);
+
+    // QA regression: the status conversation is persisted locally, so reopening
+    // the database and creating a new service must paint it before any reload.
+    closeConnection();
+    await initializeDatabase();
+    const reopened = await createHistoryFixture(new Map()).getHistory('status-task');
+    assert.deepEqual(reopened.messages.map((message) => message.content), history.messages.map((message) => message.content));
+    assert.equal(reopened.messages[0].authorRoleId, boss.roleId);
+    assert.ok(reopened.messages.every((message) => message.kind === 'status'), 'status rows stay authored messages after restart');
   });
 });
 

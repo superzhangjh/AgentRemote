@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 
 import { api, readApiJson } from '@/shared/api';
-import type { CredentialProfile, LLMProvider, ProviderModelsDefinition } from '@/shared/types';
+import type { CredentialProfile, LLMProvider, ProviderModelsDefinition, TaskView } from '@/shared/types';
 import { WebChoicePicker } from '@/modules/agent-office/modals/WebChoicePicker';
 import '@/modules/agent-office/modals/agent-config.css';
 
@@ -109,3 +109,47 @@ export function AgentFields({ provider, model, serverId, credentialId, effort, f
   </div>;
 }
 
+
+/** Used by role and global settings to edit the scheduler's parallel worker limits. */
+export function AgentConcurrencyFields({ core, maximum, disabled, roleId, inherited = false, onChange, onReady }: {
+  roleId?: string;
+  core: number; maximum: number; disabled: boolean;
+  /** True when the displayed role values come from the global default rather than an override. */
+  inherited?: boolean;
+  onChange: (core: number, maximum: number) => void;
+  onReady: (ready: boolean) => void;
+}) {
+  const hintId = useId();
+  // Refresh only while a settings dialog is mounted; failed requests never imply zero usage.
+  const [running, setRunning] = useState<number | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    const refresh = async () => {
+      try {
+        const result = await readApiJson<{ data: TaskView[] }>(await api.tasks.list({ status: 'all' }));
+        const items = result.data.flatMap((task) => task.workItems);
+        if (!items.every((item) => item && typeof item.isRunning === 'boolean')) throw new Error('Missing usage');
+        if (!cancelled) setRunning(items.filter((item) => item.isRunning && (!roleId || item.roleId === roleId)).length);
+      } catch {
+        if (!cancelled) setRunning(null);
+      }
+    };
+    void refresh();
+    const timer = window.setInterval(() => { void refresh(); }, 10000);
+    return () => { cancelled = true; window.clearInterval(timer); };
+  }, [roleId]);
+  const valid = [core, maximum].every((value) => Number.isInteger(value) && value >= 1 && value <= 64) && core <= maximum;
+  useEffect(() => { onReady(valid); }, [valid, onReady]);
+  const upperBound = Number.isInteger(maximum) && maximum >= 1 && maximum <= 64 ? maximum : '待设置';
+  return <fieldset className="office-agent-concurrency" disabled={disabled} data-inherited={inherited || undefined}>
+    <legend>{inherited ? '工作并发 · 跟随全局' : '工作并发'}</legend>
+    <div className="office-agent-concurrency-inputs">
+      <label>工作核心数量<input type="number" min={1} max={64} step={1} value={Number.isNaN(core) ? '' : core} aria-describedby={hintId} aria-invalid={!valid} onChange={(event) => onChange(event.target.valueAsNumber, maximum)} /></label>
+      <label>最大并发数量<input type="number" min={1} max={64} step={1} value={Number.isNaN(maximum) ? '' : maximum} aria-describedby={hintId} aria-invalid={!valid} onChange={(event) => onChange(core, event.target.valueAsNumber)} /></label>
+    </div>
+    <p id={hintId} role={valid ? undefined : 'alert'}> {valid ? '优先安排工作核心，繁忙时可扩展至最大并发；仍受全局调度上限约束。' : '请输入 1–64 的整数，工作核心数量不能超过最大并发数量。'}</p>
+    <p>{roleId
+      ? `角色当前运行数：${running ?? '暂不可用'} / ${inherited ? '继承全局上限' : '角色上限'} ${upperBound}`
+      : `团队当前运行数：${running ?? '暂不可用'} / 单角色默认上限 ${upperBound}`}</p>
+  </fieldset>;
+}

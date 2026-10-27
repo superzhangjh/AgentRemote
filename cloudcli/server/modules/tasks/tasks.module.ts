@@ -26,7 +26,7 @@ export function initializeTaskMaintenance(): void {
     if (running) return;
     running = true;
     void workItemsService.checkStalledWorkers()
-      .then(() => tasksService.autoRecoverFailedTasks())
+      .then(() => tasksService.autoRecoverFailedTasks(providerRuntimeService))
       .then(() => tasksService.dispatchQueuedMessages(providerRuntimeService))
       .catch((error: unknown) => console.error('[Tasks] Maintenance failed', error))
       .finally(() => { running = false; });

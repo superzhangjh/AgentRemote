@@ -1723,6 +1723,10 @@ export type TaskDefaultAgent = {
   openCodeServerId: string | null;
   effort: string | null;
   fastMode: boolean;
+  /** Preferred parallel workers inherited by built-in roles that follow the global config. */
+  workCoreCount: number;
+  /** Hard per-role concurrency inherited by built-in roles that follow the global config. */
+  maxConcurrency: number;
   /** Ordered Agent fallback chain for global office roles. */
   agents?: RoleAgentConfig[];
 };

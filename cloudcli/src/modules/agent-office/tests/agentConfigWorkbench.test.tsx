@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, expect, test, vi } from 'vitest';
 
+import { RoleAgentConfigDialog } from '@/modules/agent-office/modals/RoleAgentConfigDialog';
+import type { TaskRoleTemplate } from '@/shared/types';
 import { GlobalModelConfigDialog } from '@/modules/agent-office/modals/GlobalModelConfigDialog';
 import { RoleAgentChain } from '@/modules/agent-office/modals/RoleAgentChain';
 import type { AgentChainDraft } from '@/modules/agent-office/modals/RoleAgentChain';
@@ -26,6 +28,7 @@ async function chooseModel(name: string) {
 
 beforeEach(() => {
   vi.restoreAllMocks();
+  vi.spyOn(api.tasks, 'list').mockImplementation(() => ok([]));
   vi.spyOn(api.providers, 'credentialProfiles').mockImplementation(() => ok([]));
   vi.spyOn(api.providers, 'models').mockImplementation(() => ok(catalog));
   vi.spyOn(api.providers, 'openCodeServers').mockImplementation(() => ok([
@@ -150,13 +153,15 @@ test('default and explicit desktop entries are both retained when already saved'
 test('global save preserves all Agent fields and sends the selected primary in compatibility fields', async () => {
   const saved = vi.fn();
   const closed = vi.fn();
-  vi.spyOn(api.tasks, 'defaultAgent').mockImplementation(() => ok({ agents: [
+  vi.spyOn(api.tasks, 'defaultAgent').mockImplementation(() => ok({ workCoreCount: 2, maxConcurrency: 5, agents: [
     { provider: 'codex', model: 'model-a', effort: 'high', fastMode: true },
     { provider: 'claude', model: 'model-b', credentialId: null, openCodeServerId: null },
   ] }));
   const update = vi.spyOn(api.tasks, 'updateDefaultAgent').mockImplementation(() => ok({}));
   render(<GlobalModelConfigDialog open onClose={closed} onSaved={saved} />);
   await screen.findByRole('button', { name: '配置 Claude' });
+  expect((screen.getByLabelText('工作核心数量') as HTMLInputElement).value).toBe('2');
+  expect((screen.getByLabelText('最大并发数量') as HTMLInputElement).value).toBe('5');
   fireEvent.click(screen.getByRole('button', { name: '配置 Claude' }));
   fireEvent.click(screen.getByRole('button', { name: '设为主用' }));
   const save = screen.getByRole('button', { name: '保存全局配置' });
@@ -165,6 +170,8 @@ test('global save preserves all Agent fields and sends the selected primary in c
   await waitFor(() => expect(saved).toHaveBeenCalledOnce());
   expect(closed).toHaveBeenCalledOnce();
   expect(update).toHaveBeenCalledWith({
+    workCoreCount: 2,
+    maxConcurrency: 5,
     agents: [
       { provider: 'claude', model: 'model-b', openCodeServerId: null, credentialId: null, effort: null, fastMode: false },
       { provider: 'codex', model: 'model-a', openCodeServerId: null, credentialId: null, effort: 'high', fastMode: true },
@@ -202,4 +209,139 @@ test('global save stays locked when a loading or invalid Agent is promoted until
   fireEvent.click(save);
   await waitFor(() => expect(update).toHaveBeenCalledOnce());
   expect(api.providers.models).toHaveBeenCalledTimes(2);
+});
+
+const concurrencyRole: TaskRoleTemplate = { roleId: 'worker', name: '工程师', responsibility: '', kind: 'worker', provider: null, model: null, openCodeServerId: null, workCoreCount: 2, maxConcurrency: 4, createdAt: '', updatedAt: '' };
+
+test('role concurrency validates empty, fractional, out-of-range and reversed values and saves valid limits', async () => {
+  const update = vi.spyOn(api.tasks, 'updateRole').mockImplementation(() => ok({}));
+  const closed = vi.fn();
+  render(<RoleAgentConfigDialog open role={concurrencyRole} onClose={closed} />);
+  const core = screen.getByLabelText('工作核心数量') as HTMLInputElement;
+  const maximum = screen.getByLabelText('最大并发数量');
+  expect(core.value).toBe('2');
+  const save = screen.getByRole('button', { name: '保存角色配置' }) as HTMLButtonElement;
+  for (const value of ['', '0', '1.5', '65', '5']) {
+    fireEvent.change(core, { target: { value } });
+    expect(save.disabled).toBe(true);
+    expect(screen.getByRole('alert').textContent).toContain('请输入 1–64');
+    fireEvent.click(save);
+    expect(update).not.toHaveBeenCalled();
+  }
+  fireEvent.change(core, { target: { value: '3' } });
+  fireEvent.change(maximum, { target: { value: '6' } });
+  fireEvent.click(save);
+  await waitFor(() => expect(closed).toHaveBeenCalledOnce());
+  expect(update).toHaveBeenCalledWith('worker', expect.objectContaining({ workCoreCount: 3, maxConcurrency: 6, agents: [] }));
+});
+
+test('reopening a role reflects persisted limits and following global inherits global limits', () => {
+  const props = {
+    onClose: vi.fn(),
+    role: concurrencyRole,
+    defaultAgent: { provider: null, credentialId: null, model: null, openCodeServerId: null, effort: null, fastMode: false, workCoreCount: 5, maxConcurrency: 9 },
+  };
+  const view = render(<RoleAgentConfigDialog {...props} open />);
+  fireEvent.change(screen.getByLabelText('工作核心数量'), { target: { value: '3' } });
+  view.rerender(<RoleAgentConfigDialog {...props} open={false} />);
+  view.rerender(<RoleAgentConfigDialog {...props} role={{ ...concurrencyRole, workCoreCount: 3, maxConcurrency: 6 }} open />);
+  expect((screen.getByLabelText('工作核心数量') as HTMLInputElement).value).toBe('3');
+  expect((screen.getByLabelText('最大并发数量') as HTMLInputElement).value).toBe('6');
+  view.rerender(<RoleAgentConfigDialog {...props} role={{ ...concurrencyRole, builtin: true, agentOverride: false }} open />);
+  expect((screen.getByLabelText(/跟随全局 Agent 配置/) as HTMLInputElement).checked).toBe(true);
+  expect((screen.getByLabelText('工作核心数量') as HTMLInputElement).value).toBe('5');
+  expect((screen.getByLabelText('最大并发数量') as HTMLInputElement).value).toBe('9');
+  expect(screen.getByLabelText('工作核心数量').closest('fieldset')?.disabled).toBe(true);
+  expect(screen.getByText(/并发继承全局默认配置/)).toBeTruthy();
+  expect(screen.getByText(/继承全局上限 9/)).toBeTruthy();
+});
+
+test('following global saves inheritance without overwriting the global limits', async () => {
+  const update = vi.spyOn(api.tasks, 'updateRole').mockImplementation(() => ok({}));
+  const closed = vi.fn();
+  render(<RoleAgentConfigDialog
+    open
+    role={{ ...concurrencyRole, builtin: true, agentOverride: false, workCoreCount: 5, maxConcurrency: 9 }}
+    defaultAgent={{ provider: null, credentialId: null, model: null, openCodeServerId: null, effort: null, fastMode: false, workCoreCount: 5, maxConcurrency: 9 }}
+    onClose={closed}
+  />);
+  fireEvent.click(screen.getByRole('button', { name: '保存角色配置' }));
+  await waitFor(() => expect(closed).toHaveBeenCalledOnce());
+  expect(update).toHaveBeenCalledWith('worker', { useDefaultAgent: true });
+});
+
+test('global concurrency saves and reloads when the backend supplies the capability', async () => {
+  let stored: Partial<TaskRoleTemplate> = { provider: null, workCoreCount: 2, maxConcurrency: 4 };
+  vi.spyOn(api.tasks, 'defaultAgent').mockImplementation(() => ok(stored));
+  const update = vi.spyOn(api.tasks, 'updateDefaultAgent').mockImplementation((payload) => {
+    stored = { ...stored, ...payload };
+    return ok(stored);
+  });
+  const view = render(<GlobalModelConfigDialog open onClose={vi.fn()} />);
+  const core = await screen.findByLabelText('工作核心数量');
+  fireEvent.change(core, { target: { value: '3' } });
+  fireEvent.change(screen.getByLabelText('最大并发数量'), { target: { value: '8' } });
+  fireEvent.click(screen.getByRole('button', { name: '保存全局配置' }));
+  await waitFor(() => expect(update).toHaveBeenCalledWith(expect.objectContaining({ workCoreCount: 3, maxConcurrency: 8 })));
+  view.rerender(<GlobalModelConfigDialog open={false} onClose={vi.fn()} />);
+  view.rerender(<GlobalModelConfigDialog open onClose={vi.fn()} />);
+  expect((await screen.findByLabelText('工作核心数量') as HTMLInputElement).value).toBe('3');
+});
+
+test('invalid global limits cannot silently claim a successful save', async () => {
+  vi.spyOn(api.tasks, 'defaultAgent').mockImplementation(() => ok({ provider: null, workCoreCount: 2, maxConcurrency: 4 }));
+  const update = vi.spyOn(api.tasks, 'updateDefaultAgent').mockImplementation(() => ok({}));
+  const closed = vi.fn();
+  render(<GlobalModelConfigDialog open onClose={closed} />);
+  const core = await screen.findByLabelText('工作核心数量');
+  fireEvent.change(core, { target: { value: '5' } });
+  expect(screen.getByRole('alert').textContent).toContain('请输入 1–64');
+  fireEvent.click(screen.getByRole('button', { name: '保存全局配置' }));
+  expect(update).not.toHaveBeenCalled();
+  expect(closed).not.toHaveBeenCalled();
+  fireEvent.change(core, { target: { value: '3' } });
+  fireEvent.change(screen.getByLabelText('最大并发数量'), { target: { value: '8' } });
+  fireEvent.click(screen.getByRole('button', { name: '保存全局配置' }));
+  await waitFor(() => expect(update).toHaveBeenCalledWith(expect.objectContaining({ workCoreCount: 3, maxConcurrency: 8 })));
+});
+
+test('mobile keyboard viewport changes keep the concurrency draft editable and saveable', async () => {
+  vi.spyOn(api.tasks, 'updateRole').mockImplementation(() => ok({}));
+  const closed = vi.fn();
+  render(<RoleAgentConfigDialog open role={concurrencyRole} onClose={closed} />);
+  const core = screen.getByLabelText('工作核心数量') as HTMLInputElement;
+  fireEvent.focus(core);
+  fireEvent.change(core, { target: { value: '3' } });
+  document.documentElement.style.setProperty('--office-visual-height', '310px');
+  document.documentElement.style.setProperty('--office-visual-top', '22px');
+  try {
+    window.dispatchEvent(new Event('resize'));
+    expect(core.value).toBe('3');
+    expect(screen.getByRole('button', { name: '保存角色配置' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '保存角色配置' }));
+    await waitFor(() => expect(closed).toHaveBeenCalledOnce());
+  } finally {
+    document.documentElement.style.removeProperty('--office-visual-height');
+    document.documentElement.style.removeProperty('--office-visual-top');
+  }
+});
+
+test('role usage counts live work across tasks and excludes other roles and completed work', async () => {
+  vi.mocked(api.tasks.list).mockImplementation(() => ok([
+    { workItems: [{ roleId: 'worker', isRunning: true }, { roleId: 'other', isRunning: true }] },
+    { workItems: [{ roleId: 'worker', isRunning: true }, { roleId: 'worker', isRunning: false }] },
+  ]));
+  render(<RoleAgentConfigDialog open role={concurrencyRole} onClose={vi.fn()} />);
+  await screen.findByText('角色当前运行数：2 / 角色上限 4');
+});
+
+test('a rejected role save retains the draft and displays the server error', async () => {
+  vi.spyOn(api.tasks, 'updateRole').mockResolvedValue(new Response(JSON.stringify({ success: false, error: '并发配置保存失败' }), { status: 400 }));
+  const closed = vi.fn();
+  render(<RoleAgentConfigDialog open role={concurrencyRole} onClose={closed} />);
+  fireEvent.change(screen.getByLabelText('工作核心数量'), { target: { value: '3' } });
+  fireEvent.click(screen.getByRole('button', { name: '保存角色配置' }));
+  expect((await screen.findByRole('alert')).textContent).toContain('并发配置保存失败');
+  expect((screen.getByLabelText('工作核心数量') as HTMLInputElement).value).toBe('3');
+  expect(closed).not.toHaveBeenCalled();
 });
