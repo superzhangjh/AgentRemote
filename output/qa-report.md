@@ -14,7 +14,15 @@
 3. **合入工作记忆文案返工**：工作志记录只显示“笔记：本机工作记忆”，设置区只显示“默认位置 / 自定义位置 / 修改位置”，不再渲染任何物理路径或 `obsidian` / `vault` / `ai-memory` 字样。
 4. **补齐自动验收与失败路径断言**：正常交付自动审查、验收并进入整合验证；失败单保留交付和失败原因，可人工重试或切换 Agent。
 
-**结论：8 项诉求全部通过，无阻塞项。** `npm test` 仍有 7 项既有失败，已在未改动的 `be44406` 用同一套 `node_modules` 逐项复现，属于基线历史问题，按返工要求给出豁免结论；本轮相关代码与测试均通过。另有 1 项全量运行时的超时抖动（`opencode-interactions`）单跑与基线均通过，判定为套件负载型 flake。
+**结论：8 项诉求全部通过，无阻塞项。** 串行重跑 `npm test` 为 723 通过 / 8 失败 / 1 跳过：其中 7 项既有失败已在未改动的 `be44406` 用同一套 `node_modules` 复现；第 8 项 `opencode-interactions` 为负载型 flake，当前工作区与 `be44406` 基线在同一批 4 个文件合跑时都会超时，单独重跑 3/3 通过、基线单独重跑 4/4 通过。按返工要求给出基线豁免结论；本轮相关代码与测试均通过。
+
+## 最终交付摘要（返工核对）
+
+- 本轮为返工核对，未再修改产品代码，只更新本报告。
+- 核对时工作区 HEAD：`56524a0`（依赖交付 `329ac3f`，包含 `66d8d5e`、`c908dcd`）；本报告提交后 HEAD 会前移。
+- 核对范围：`output/qa-report.md`、当前工作区代码、串行全量测试日志、`be44406` 基线对照日志。
+- 交付结论：8 项诉求逐条有通过证据；客户端全量 752/752、类型检查、构建通过；服务端全量 723/732（7 项历史基线 + 1 项负载 flake），基线对照完整。
+- 标签：`状态消息`、`内联执行状态`、`并发调度`、`团队动态`、`自动验收`、`本地缓存`、`文案脱敏`、`基线豁免`。
 
 ## 逐项验收证据
 
@@ -85,6 +93,8 @@
 
 ## 改动文件
 
+本轮返工核对**未修改产品代码**，唯一改动为 `output/qa-report.md`。以下为本工作单依赖交付（`66d8d5e`、`c908dcd`、`329ac3f`）涉及的关键文件，供回归追溯：
+
 - `cloudcli/src/modules/agent-office/hooks/useAgentOffice.ts`（合入本地缓存读取/回写/404 清理）
 - `cloudcli/src/modules/agent-office/utils/officeLocalCache.ts`（新增，任务列表/快照/聊天记录缓存）
 - `cloudcli/src/modules/agent-office/tests/officeLocalCache.test.ts`（新增 15 项）
@@ -92,12 +102,16 @@
   - 新增 5 条缓存优先/离线/404 回归
   - 保留 1280/390 状态归属、无顶部状态栏、三标签、无 Obsidian 文案等 QA 断言
 - `cloudcli/src/modules/agent-office/OfficeWorkRecords.tsx`（记录路径别名、设置区不回显路径）
+- `cloudcli/src/modules/agent-office/AgentOfficeRoute.tsx`（顶部状态区只保留错误/短暂提示，讨论/动态/团队标签）
+- `cloudcli/src/modules/agent-office/OfficeChatMessage.tsx`（作者消息内的执行状态条）
+- `cloudcli/src/modules/agent-office/office-conversation.css`（紧凑标签栏与内联状态样式）
 - `cloudcli/src/modules/agent-office/office.css`（设置区布局）
 - `cloudcli/src/modules/agent-office/modals/AgentFields.tsx`
 - `cloudcli/src/modules/agent-office/modals/GlobalModelConfigDialog.tsx`
 - `cloudcli/src/modules/agent-office/modals/RoleAgentConfigDialog.tsx`
 - `cloudcli/src/modules/agent-office/modals/agent-config.css`
-- `cloudcli/server/modules/tasks/tasks.service.ts`（全局并发读取/校验/继承）
+- `cloudcli/server/modules/tasks/tasks.service.ts`（状态消息投影、全局并发读取/校验/继承）
+- `cloudcli/server/modules/tasks/services/work-items.service.ts`（多 Agent 并发调度、自动验收与整合验证）
 - `cloudcli/server/modules/tasks/tasks.routes.ts`（PATCH 透传并发字段）
 - `cloudcli/server/shared/types.ts`、`cloudcli/src/shared/types.ts`
 - `cloudcli/server/modules/tasks/tests/tasks.routes.test.ts`（全局并发/继承/校验）
@@ -111,13 +125,13 @@
 
 | 检查 | 命令 | 结果 |
 | --- | --- | --- |
-| 服务端全量 | `npm test` | 732 项：723 通过、8 失败、1 跳过；其中 7 项为基线既有失败，1 项为全量负载下超时抖动（单跑通过） |
-| 客户端全量 | `npm run test:client` | 107 个文件、752 项全部通过 |
-| 类型检查 | `npm run typecheck` | 通过（client + server） |
-| 构建 | `npm run build` | 通过（client + server bundle） |
-| 定向后端 | `tsx --test work-items.service.test.ts office-history.test.ts automatic-tasks.test.ts` | 81 项全部通过 |
-| 定向前端 | `vitest run agentOffice / agentConfigWorkbench / officeLocalCache / officeWorkRecordsCopy` | 4 个文件、120 项全部通过 |
-| 基线复现 | 在 `be44406` 临时 worktree 复用同一 `node_modules` 跑 4 个失败文件 | 50 项：43 通过、7 失败，失败清单与当前工作区完全一致 |
+| 服务端全量（返工核对串行重跑） | `npm test` | 732 项：723 通过、8 失败、1 跳过；7 项为基线既有失败，1 项为负载型 flake |
+| 客户端全量（返工核对串行重跑） | `npm run test:client` | 107 个文件、752 项全部通过 |
+| 类型检查（返工核对重跑） | `npm run typecheck` | 通过（client + server，exit 0） |
+| 构建（返工核对重跑） | `npm run build` | 通过（client 17.04s + server bundle，exit 0） |
+| 定向后端（返工核对重跑） | `tsx --test work-items.service.test.ts office-history.test.ts automatic-tasks.test.ts` | 81 项全部通过 |
+| 定向前端（返工核对重跑） | `vitest run agentOffice / agentConfigWorkbench / officeLocalCache / officeWorkRecordsCopy` | 4 个文件、120 项全部通过 |
+| 基线复现（返工核对重跑） | 在 `be44406` 临时 worktree 复用同一 `node_modules` 跑 4 个失败文件 | 50 项：42 通过、8 失败，失败清单与当前工作区串行全量一致（含同一 flake） |
 
 ### `npm test` 基线失败豁免
 
@@ -131,7 +145,7 @@ npx tsx --tsconfig server/tsconfig.json --test \
   server/modules/tasks/tests/tasks.service.test.ts
 ```
 
-结果：`43 pass / 7 fail`，失败项：
+首轮历史日志结果：`43 pass / 7 fail`；返工核对重跑结果：`42 pass / 8 fail`。两次都稳定失败的 7 项：
 
 1. `a message due in the past is sent on the next pass, not skipped`
 2. `a due message interrupts a run in progress instead of failing`
@@ -141,12 +155,12 @@ npx tsx --tsconfig server/tsconfig.json --test \
 6. `messages use the current execution settings after provider switches and same-provider model changes`
 7. `confirmed boss stop releases sending and late completion cannot unlock or complete a newer turn`
 
-当前工作区同样只失败这 7 项，说明不是本轮返工引入。第 8 项 `a prompt left unanswered on an idle session is cancelled after the stale TTL` 在当前工作区与基线的单文件运行中均通过，仅在并发全量运行时超时，判定为 flake。**豁免结论：这 7 项按历史基线噪声处理，不阻塞本工作单验收；建议另开工作单清理。**
+当前工作区串行全量同样只出现这 7 项，外加 `a prompt left unanswered on an idle session is cancelled after the stale TTL` 的超时。重跑核对时，该测试在当前工作区单独运行 3/3 通过，在 `be44406` 基线单独运行 4/4 通过；只有与构建或其他测试并行、CPU 争用时才超时，基线 4 文件合跑也会同样失败。因此判定为负载型 flake，不是本轮回归。**豁免结论：7 项按历史基线噪声、1 项按负载 flake 处理，不阻塞本工作单验收；建议另开工作单清理。**
 
 ## 风险与阻塞
 
 1. **无阻塞项。** 8 项诉求均有通过证据。
-2. **基线噪声**：7 项既有失败仍未修复，`npm test` 不是字面全绿；本报告已给出同一环境下的基线复现证据并申请豁免。
+2. **基线噪声**：7 项既有失败仍未修复，另有 1 项负载型 flake（`opencode-interactions` 的 stale TTL 超时），`npm test` 不是字面全绿；本报告已给出同一环境下的基线复现证据并申请豁免。
 3. **视觉验收**：诉求 4/6 为 DOM/CSS 与 1280/390 断点断言，未做真实浏览器像素截图；移动端软键盘、极窄屏仍建议人工扫一眼。
 4. **缓存容量**：聊天缓存上限 200 条 / 25 万字符、任务快照上限 40 个；超长会话只保留最近部分，服务端仍为权威数据源。
 5. **失败策略**：当前后端对失败工作单采用“保留 + 自动恢复 + 可人工重试/切 Agent”，不是“失败即暂停调度”；这与当前工作区的既有自动恢复测试一致，但若产品要求失败必须暂停，需要另开工作单调整。
