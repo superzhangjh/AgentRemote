@@ -2,10 +2,11 @@ import { useEffect, useId, useState } from 'react';
 import { Sliders, X } from 'lucide-react';
 
 import { Dialog, DialogContent, DialogTitle } from '@/shared/ui';
-import { api } from '@/shared/api';
+import { api, readApiJson } from '@/shared/api';
 import type { CredentialProfile, RoleAgentConfig, TaskDefaultAgent, TaskRoleTemplate } from '@/shared/types';
 import { RoleAgentChain, type AgentChainDraft } from '@/modules/agent-office/modals/RoleAgentChain';
 import { roleDisplayName } from '@/shared/utils';
+import { AgentConcurrencyFields } from '@/modules/agent-office/modals/AgentFields';
 import { AnimalAvatar } from '@/modules/agent-office/modals/AnimalAvatar';
 import '@/modules/agent-office/modals/agent-config.css';
 
@@ -52,7 +53,7 @@ export function RoleAgentConfigDialog({
   const titleId = useId();
   const descriptionId = useId();
   // Built-in roles can follow the global chain instead of storing an override.
-  const [useDefault, setUseDefault] = useState(!role.agentOverride && role.builtin);
+  const [useDefault, setUseDefault] = useState(Boolean(!role.agentOverride && role.builtin));
   // The editable chain preserves order and tuning until the user saves.
   const [chain, setChain] = useState<AgentChainDraft[]>([]);
   // Saving locks the form while the existing role configuration is updated.
@@ -61,11 +62,16 @@ export function RoleAgentConfigDialog({
   const [error, setError] = useState<string | null>(null);
   // Model validation prevents saving an unavailable preferred Agent.
   const [ready, setReady] = useState(true);
+  // Retain numeric edits separately from the preferred and backup Agent chain.
+  const [limits, setLimits] = useState({ core: 1, maximum: 3 });
+  // Invalid numeric drafts must never reach the role API.
+  const [limitsReady, setLimitsReady] = useState(true);
 
   useEffect(() => {
     if (!open) return;
-    const isInheriting = !role.agentOverride && role.builtin;
+    const isInheriting = Boolean(!role.agentOverride && role.builtin);
     setUseDefault(isInheriting);
+    setLimits({ core: role.workCoreCount ?? 1, maximum: role.maxConcurrency ?? 3 });
 
     // Initial chain
     const initialConfigs: RoleAgentConfig[] =
@@ -99,6 +105,7 @@ export function RoleAgentConfigDialog({
 
   const handleToggleDefault = (inherit: boolean) => {
     setUseDefault(inherit);
+    if (inherit) setLimits({ core: role.workCoreCount ?? 1, maximum: role.maxConcurrency ?? 3 });
     if (inherit && defaultAgent) {
       const defaultChain: RoleAgentConfig[] =
         Array.isArray(defaultAgent.agents) && defaultAgent.agents.length > 0
@@ -118,18 +125,21 @@ export function RoleAgentConfigDialog({
   };
 
   const handleSave = async () => {
+    if (saving || (!useDefault && (!limitsReady || (chain.length > 0 && !ready)))) return;
     setSaving(true);
     setError(null);
     try {
       if (useDefault && role.builtin) {
         await api.tasks.updateRole(role.roleId, {
           useDefaultAgent: true,
-        });
+        }).then(readApiJson);
       } else {
         const validDrafts = chain.filter((entry) => Boolean(entry.provider));
         const targetAgents = validDrafts.map(toConfig);
 
-        await api.tasks.updateRole(role.roleId, {
+        const payload = {
+          workCoreCount: limits.core,
+          maxConcurrency: limits.maximum,
           agents: targetAgents,
           provider: targetAgents[0]?.provider ?? null,
           model: targetAgents[0]?.model ?? null,
@@ -137,7 +147,8 @@ export function RoleAgentConfigDialog({
           openCodeServerId: targetAgents[0]?.openCodeServerId ?? null,
           effort: targetAgents[0]?.effort ?? null,
           fastMode: targetAgents[0]?.fastMode ?? false,
-        });
+        };
+        await api.tasks.updateRole(role.roleId, payload).then(readApiJson);
       }
       onSaved?.();
       onClose();
@@ -187,6 +198,8 @@ export function RoleAgentConfigDialog({
             onReady={setReady}
           />
 
+          <p className="office-agent-config-follow-note">{useDefault ? '并发使用当前角色生效值；全局并发继承尚未接通。' : '并发为角色独立配置。'}</p>
+          <AgentConcurrencyFields roleId={role.roleId} core={limits.core} maximum={limits.maximum} disabled={saving || useDefault} onChange={(core, maximum) => setLimits({ core, maximum })} onReady={setLimitsReady} />
           {error && <div className="office-error" role="alert">{error}</div>}
         </div>
 
@@ -198,7 +211,7 @@ export function RoleAgentConfigDialog({
             type="button"
             className="primary"
             onClick={handleSave}
-            disabled={saving || (!useDefault && chain.length > 0 && !ready)}
+            disabled={saving || (!useDefault && (!limitsReady || (chain.length > 0 && !ready)))}
           >
             {saving ? '保存中…' : '保存角色配置'}
           </button>
