@@ -1744,13 +1744,17 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
 
       const events = tasksDb.listEvents(item.task_id);
       const attempts = events.filter((event) => event.work_item_id === workItemId && event.type === 'work_item_coordination_started').length;
-      if (attempts >= COORDINATION_MAX_ATTEMPTS) return { started: false, error: '负责人协调次数已达上限。' };
       const latestOutcome = [...events].reverse().find((event) => event.work_item_id === workItemId && ['work_item_coordination_blocked', 'work_item_coordination_completed', 'work_item_coordination_failed'].includes(event.type));
-      if (latestOutcome?.type === 'work_item_coordination_blocked') return { started: false, error: null };
+      const latestRetry = [...events].reverse().find((event) => event.work_item_id === workItemId && event.type === 'work_item_retried');
+      if (latestOutcome?.type === 'work_item_coordination_blocked' && latestOutcome.event_id > (latestRetry?.event_id ?? 0)) return { started: false, error: null };
 
       const failureEvent = [...events].reverse().find((event) => event.work_item_id === workItemId && ['work_item_failed', 'work_item_recovery_failed'].includes(event.type));
       const failure = failureEvent ? readObjectRecord(JSON.parse(failureEvent.payload)) : null;
       const failureMessage = String(failure?.message ?? failure?.error ?? item.delivery_blockers ?? '未知错误');
+      if (attempts >= COORDINATION_MAX_ATTEMPTS) {
+        recordDecision({ taskId: item.task_id, executionId: bossSessionId, workItemId, reason: `负责人已尝试协调 ${attempts} 次，仍未解除阻塞：${failureMessage}`, impact: '这张工作单及依赖它的后续工作已暂停自动重试，已有成果保留。', suggestedActions: ['请说明本次阻塞应如何处理，按我的决定继续这张工作单。', '暂缓这张工作单，保留已有成果，等待我处理。'], failureEventId: failureEvent?.event_id, code: 'COORDINATION_EXHAUSTED' });
+        return { started: false, error: '负责人协调次数已达上限，等待用户决策。' };
+      }
       const dependencyLines = parseDependencies(item.dependencies)
         .map((dependencyId) => workItemsDb.getWorkItem(dependencyId))
         .filter((dependency): dependency is WorkItemRow => Boolean(dependency))
@@ -1768,7 +1772,7 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
         '1. 先检查失败工作单工作区与依赖交付的实际状态，直接在该工作单的隔离工作区解除阻塞。典型做法是在该工作区执行 git merge <依赖分支>，解决冲突（优先采用依赖交付中的最新实现，同时保留本工作区中依赖未包含的必要改动）并提交；禁止修改主工作区。',
         '2. 不要重新规划整个任务，也不要创建新工作单。',
         '3. 处理完成后只回复一行：DONE: <处理摘要>。',
-        '4. 如果必须由用户做决策或授予额外权限，不要改动任何文件，只回复：BLOCKED: <需要用户决定的问题>。',
+        '4. 如果必须由用户做决策或授予额外权限，不要改动任何文件，只回复：BLOCKED: {"reason":"具体原因及需要决定的问题","impact":"影响范围","suggestedActions":["建议用户选择的处理方式","另一种可行方式"]}。',
       ].join('\n');
 
       coordinatingWorkItems.add(workItemId);
@@ -1787,7 +1791,7 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
         const history = await dependencies.fetchHistory(bossSessionId, { limit: null });
         const text = (lastAssistantText(history.messages) ?? '').trim();
         if (COORDINATION_BLOCKED_PREFIX.test(text)) {
-          recordEvent({ taskId: item.task_id, executionId: bossSessionId, workItemId, type: 'work_item_coordination_blocked', payload: { reason: text.replace(COORDINATION_BLOCKED_PREFIX, '').trim() } });
+          recordDecision({ taskId: item.task_id, executionId: bossSessionId, workItemId, ...coordinationDecision(text, '这张工作单及依赖它的后续工作等待你的决定，已有成果保留。', ['请根据我的决定继续处理这张工作单。', '暂缓这张工作单，保留已有成果，等待我处理。']), failureEventId: failureEvent?.event_id });
           return;
         }
         recordEvent({ taskId: item.task_id, executionId: bossSessionId, workItemId, type: 'work_item_coordination_completed', payload: { summary: text } });
@@ -2004,15 +2008,25 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
       if (coordinatingIntegrations.has(taskId) || integratingTasks.has(taskId) || dependencies.isSessionActive(bossSessionId)) return { started: false, error: null };
       const events = tasksDb.listEvents(taskId);
       const attempts = events.filter((event) => event.type === 'integration_coordination_started').length;
-      if (attempts >= 2) return { started: false, error: '整合协调次数已达上限。' };
       const latestFailure = [...events].reverse().find((event) => event.type === 'integration_failed');
       if (!latestFailure) return { started: false, error: null };
       const latestOutcome = [...events].reverse().find((event) => ['integration_coordination_completed', 'integration_coordination_blocked', 'integration_coordination_failed'].includes(event.type));
       if (latestOutcome && latestOutcome.event_id > latestFailure.event_id) return { started: false, error: null };
-      const items = currentPlanItems(taskId).filter((item) => item.status === 'accepted' && item.worktree_path);
-      if (!items.length) return { started: false, error: null };
       const failure = readObjectRecord(JSON.parse(latestFailure.payload));
       const failureMessage = String(failure?.error ?? '整合合并失败');
+      const changedFiles = task.project_path ? await dependencies.readChangedFiles(task.project_path).catch(() => null) : null;
+      if (isDirtyIntegrationFailure(failureMessage, String(failure?.code ?? '')) || Boolean(changedFiles?.trim())) {
+        recordDecision({ taskId, executionId: bossSessionId, reason: `主工作区有未提交的改动，无法安全合入已验收的交付。原始错误：${failureMessage}`, impact: '开发成果已保留，最终整合暂停；系统不会提交、暂存或覆盖这些已有改动。', suggestedActions: ['我会先处理主工作区的未提交改动，处理后再继续整合。', '先说明主工作区现有改动与本次交付的关系，等我确认处理方式。', '暂缓整合，保留所有已验收成果，等待我处理。'], failureEventId: latestFailure.event_id, code: 'WORKTREE_TARGET_DIRTY' });
+        return { started: false, error: null };
+      }
+      if (attempts >= COORDINATION_MAX_ATTEMPTS || changedFiles === null) {
+        recordDecision({ taskId, executionId: bossSessionId, reason: changedFiles === null ? `无法确认主工作区是否可以安全整合：${failureMessage}` : `负责人整合协调已尝试 ${attempts} 次，仍未解除阻塞：${failureMessage}`, impact: '最终整合已暂停自动重试，已验收成果保留。', suggestedActions: ['请说明剩余阻塞和可行处理方式，按我的决定继续整合。', '暂缓整合，保留所有已验收成果，等待我处理。'], failureEventId: latestFailure.event_id, code: changedFiles === null ? 'INTEGRATION_STATE_UNKNOWN' : 'COORDINATION_EXHAUSTED' });
+        return { started: false, error: null };
+      }
+      const items = currentPlanItems(taskId).filter((item) => item.status === 'accepted' && item.worktree_path);
+      if (!items.length) return { started: false, error: null };
+      // The workspace read awaited I/O. A user action may have started another turn.
+      if (dependencies.isSessionActive(bossSessionId) || integratingTasks.has(taskId) || coordinatingIntegrations.has(taskId)) return { started: false, error: null };
       const branchLines = items.map((item) => `- ${item.title?.trim() || item.work_item_id}：分支 ${item.branch ?? '无'}；工作区 ${item.worktree_path}`);
       const content = [
         '===== 负责人处理整合冲突 =====',
@@ -2022,8 +2036,9 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
         `整合失败原因：${failureMessage}`,
         '需要合入的已验收交付：',
         ...branchLines,
-        '你是本任务的负责人。所有工作单已验收，但主工作区合并发生冲突。请直接在主工作区按依赖顺序逐个执行 git merge <分支>，解决冲突，保留双方意图、最新实现和自动恢复语义，禁止用旧实现覆盖已验收能力。冲突解决后提交，并运行必要的定向测试。',
-        '完成后只回复一行：DONE: <处理摘要>。如果必须由用户决定保留哪一版实现，不要改动主工作区，只回复：BLOCKED: <需要用户决定的问题>。',
+        '你是本任务的负责人。所有工作单已验收，但整合受阻。先检查主工作区状态；存在用户未提交改动、未结束的合并或其他 Agent 正在写入时立即报告 BLOCKED。未经用户明确决定，禁止提交、暂存、重置或覆盖用户已有改动。',
+        '仅当主工作区干净且没有并发写入时，才可按依赖顺序合并已验收交付并解决职责范围内的冲突，保留双方意图、最新实现和自动恢复语义。存在产品取舍或无法确定应保留哪版实现时，停止并请求用户决定。',
+        '完成后只回复一行：DONE: <处理摘要>。需要用户决定时只回复：BLOCKED: {"reason":"具体原因及需要决定的问题","impact":"影响范围","suggestedActions":["建议用户选择的处理方式","另一种可行方式"]}。',
       ].join('\n');
 
       coordinatingIntegrations.add(taskId);
@@ -2041,8 +2056,13 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
         if (result.error || !result.started) throw new Error(result.error ?? '负责人整合协调未启动');
         const history = await dependencies.fetchHistory(bossSessionId, { limit: null });
         const text = (lastAssistantText(history.messages) ?? '').trim();
-        if (COORDINATION_BLOCKED_PREFIX.test(text)) {
-          recordEvent({ taskId, executionId: bossSessionId, type: 'integration_coordination_blocked', payload: { reason: text.replace(COORDINATION_BLOCKED_PREFIX, '').trim() } });
+        if (!/^DONE\s*[:：]/i.test(text)) {
+          recordDecision({ taskId, executionId: bossSessionId, ...coordinationDecision(text, '已验收成果仍保留，最终整合等待你的决定。', ['请按我的决定继续处理整合阻塞。', '暂缓整合，保留所有已验收成果，等待我处理。']), failureEventId: latestFailure.event_id });
+          return;
+        }
+        const state = task.project_path ? await dependencies.readChangedFiles(task.project_path).catch(() => null) : null;
+        if (state === null || state.trim()) {
+          recordDecision({ taskId, executionId: bossSessionId, reason: '负责人已回复处理完成，但主工作区尚未确认干净，无法恢复自动整合。', impact: '已验收成果保留，等待你确认主工作区改动的处理方式。', suggestedActions: ['我会先处理主工作区改动，处理后再继续整合。', '暂缓整合，等待我处理。'], failureEventId: latestFailure.event_id, code: 'WORKTREE_TARGET_DIRTY' });
           return;
         }
         recordEvent({ taskId, executionId: bossSessionId, type: 'integration_coordination_completed', payload: { summary: text } });

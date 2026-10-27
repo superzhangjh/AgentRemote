@@ -80,8 +80,23 @@ function storedPermissionMode(scope: string): PermissionMode | null {
 }
 function taskIsRunning(task: TaskView) {
   if (typeof task.isRunning === 'boolean') return task.isRunning;
-  const integration = [...task.timeline].reverse().find((entry) => entry.type.startsWith('integration_'));
+  const integration = [...task.timeline].reverse().find((entry) => entry.type.startsWith('integration_') && !entry.type.startsWith('integration_coordination_'));
   return task.bossStatus === 'running' || task.bossStatus === 'waiting_approval' || task.autoConfiguration?.status === 'planning' || task.workItems.some((item) => item.isRunning) || Boolean(integration && ['integration_reviewing', 'integration_merging', 'integration_verifying'].includes(integration.type));
+}
+
+/** Ordinary chat does not resolve a decision; only explicit recovery or a newer plan supersedes it. */
+function pendingDecisionEvents(task: TaskView): TaskTimelineEntry[] {
+  if (task.status === 'completed' || task.status === 'archived') return [];
+  return task.timeline.filter((event) => {
+    if (!event.type.endsWith('_coordination_blocked') && event.payload?.requiresDecision !== true) return false;
+    if (event.workItemId && !task.workItems.some((item) => item.workItemId === event.workItemId)) return false;
+    return !task.timeline.some((later) => {
+      if (later.eventId <= event.eventId) return false;
+      if (['work_plan_created', 'auto_configuration_started'].includes(later.type)) return true;
+      if (event.workItemId) return later.workItemId === event.workItemId && ['work_item_retried', 'work_item_started', 'work_item_delivered', 'work_item_accepted', 'work_item_cancelled', 'work_item_coordination_started', 'work_item_coordination_completed', 'work_item_coordination_failed'].includes(later.type);
+      return ['integration_started', 'integration_reviewing', 'integration_merging', 'integration_verifying', 'integration_completed', 'integration_cancelled', 'integration_coordination_started', 'integration_coordination_completed', 'integration_coordination_failed', 'integration_coordination_blocked'].includes(later.type);
+    });
+  }).sort((left, right) => right.eventId - left.eventId);
 }
 
 type OfficeTaskListState = { label: string; tone: 'attention' | 'failed' | 'running' | 'review' | 'complete' | 'idle'; needsAttention: boolean };
@@ -92,10 +107,11 @@ function taskListState(task: TaskView): OfficeTaskListState {
   if (task.autoConfiguration?.status === 'needs_configuration') return { label: '等待角色配置', tone: 'attention', needsAttention: true };
   if (task.autoConfiguration?.status === 'planning') return { label: '正在规划', tone: 'running', needsAttention: false };
   if (task.bossStatus === 'waiting_approval') return { label: '等待审批', tone: 'attention', needsAttention: true };
+  if (pendingDecisionEvents(task).length) return { label: '等待你处理', tone: 'attention', needsAttention: true };
   if (taskIsRunning(task)) return { label: '执行中', tone: 'running', needsAttention: false };
   if (task.autoConfiguration?.status === 'failed') return { label: task.autoConfiguration.mode === 'team' ? '执行失败' : '规划失败', tone: 'failed', needsAttention: true };
 
-  const integration = [...task.timeline].reverse().find((entry) => entry.type.startsWith('integration_'));
+  const integration = [...task.timeline].reverse().find((entry) => entry.type.startsWith('integration_') && !entry.type.startsWith('integration_coordination_'));
   if (integration?.type === 'integration_failed') return { label: '整合失败', tone: 'failed', needsAttention: true };
   if (integration?.type === 'integration_rework_required') return { label: '需要返工', tone: 'attention', needsAttention: true };
   if (task.workItems.some((item) => item.status === 'failed')) return { label: '执行失败', tone: 'failed', needsAttention: true };
@@ -350,6 +366,8 @@ function OfficeWorkspace() {
   const [roleCatalog, setRoleCatalog] = useState<TaskRoleTemplate[]>([]);
   // A reply keeps the original author and excerpt beside the composer until accepted or cancelled.
   const [replyTo, setReplyTo] = useState<TaskHistoryMessage | null>(null);
+  // An explicit decision draft retains its blocking event so sending reaches the lead without replanning.
+  const [decisionReplyEventId, setDecisionReplyEventId] = useState<number | null>(null);
   // Local echoes keep submitted messages visible until authoritative history confirms them, even when that read is slow.
   const [pendingMessages, setPendingMessages] = useState<Array<{ entry: TaskHistoryMessage; status: 'sending' | 'sent' | 'failed'; previousIds: string[]; queued?: boolean; queueNotice?: string }>>([]);
   // Participant filter only narrows visible history and never changes message authors.
@@ -597,24 +615,28 @@ function OfficeWorkspace() {
     return [lead, ...workers];
   }, [task, leadName, leadRole, leadMessageRunning, office.credentials]);
   // '@' targets drive routing; with none named the message still goes to the lead.
+  const decisions = task ? pendingDecisionEvents(task) : [];
+  const decisionReply = decisions.find((event) => event.eventId === decisionReplyEventId);
   const mentionedTargets = resolveMentions(message, mentionOptions);
   const replyWorker = replyTo ? task?.workItems.find((item) => item.workItemId === replyTo.workItemId || item.assigneeSessionId === replyTo.executionId) : undefined;
-  const activeTargets = mentionedTargets.length ? mentionedTargets : replyWorker ? mentionOptions.filter((option) => option.workItemId === replyWorker.workItemId) : mentionOptions.filter((option) => option.id === 'boss');
+  const activeTargets = decisionReply ? mentionOptions.filter((option) => option.id === 'boss') : mentionedTargets.length ? mentionedTargets : replyWorker ? mentionOptions.filter((option) => option.workItemId === replyWorker.workItemId) : mentionOptions.filter((option) => option.id === 'boss');
   const runningTargets = activeTargets.filter((option) => option.running);
   const stopRole = (workerId?: string) => {
     if (!task) return;
     void act(() => workerId ? api.tasks.stopWorkItem(workerId) : task.primarySessionId ? api.tasks.stopBoss(task.taskId, task.primarySessionId) : api.tasks.stop(task.taskId), workerId || task.primarySessionId ? '已请求停止所选角色；其他角色继续工作' : '已请求停止任务');
   };
-  const lastIntegration = task ? [...task.timeline].reverse().find((entry) => entry.type.startsWith('integration_')) : undefined;
+  const lastIntegration = task ? [...task.timeline].reverse().find((entry) => entry.type.startsWith('integration_') && !entry.type.startsWith('integration_coordination_')) : undefined;
   const integrationStage = lastIntegration ? task?.isRunning === false && ['integration_reviewing', 'integration_merging', 'integration_verifying'].includes(lastIntegration.type) ? '上次整合未结束，当前没有任务在执行，可重新提交审查。' : ({ integration_reviewing: 'Boss 正在审查', integration_merging: '正在串行整合改动', integration_verifying: '正在验证整合结果', integration_completed: '整合与验证完成', integration_failed: '整合或验证失败，请查看执行记录', integration_rework_required: 'Boss 要求返工，完成后再提交验收' } as Record<string, string>)[lastIntegration.type] : undefined;
   const taskContext = task ? (() => {
     if (task.status === 'archived') return { state: 'archived', title: '已归档', detail: '此任务可查看历史记录；恢复后可以继续执行。', action: null as 'approvals' | 'review' | 'conversation' | null, reviewWorkItemId: null as string | null };
     if (office.approvals.length) return { state: 'attention', title: `${office.approvals.length} 项待你处理`, detail: '审批或补充回答会暂停对应 Agent，处理后它会继续。', action: 'approvals' as const, reviewWorkItemId: null };
+    if (decisions.length) return { state: 'attention', title: '负责人等待你的决策', detail: typeof decisions[0].payload.reason === 'string' ? decisions[0].payload.reason : '有无法自动解决的问题，请查看对话中的原因和建议，回复你的处理决定。', action: 'conversation' as const, reviewWorkItemId: null };
     if (task.autoConfiguration?.status === 'planning') return { state: 'planning', title: '正在安排团队', detail: '正在分析需求、选择角色并自动配置 Agent，分工生成后会立即开始执行。', action: null, reviewWorkItemId: null };
     if (task.autoConfiguration?.status === 'needs_configuration') return { state: 'attention', title: '等待角色 Agent', detail: '没有可用的默认或规划 Agent，请先在设置中添加 API Key。', action: null, reviewWorkItemId: null };
     if (task.autoConfiguration?.status === 'failed' && task.autoConfiguration.mode !== 'team') return { state: 'failed', title: '分工遇到问题', detail: `${autoStatusText}。回到对话发送新要求后，系统会自动重新规划。`, action: null, reviewWorkItemId: null };
     if (taskIsRunning(task)) return { state: 'running', title: '团队执行中', detail: integrationStage && task.isRunning !== false && ['integration_reviewing', 'integration_merging', 'integration_verifying'].includes(lastIntegration?.type ?? '') ? integrationStage : `${participants.filter((person) => person.running).length} 个角色正在工作；你可以继续补充要求。`, action: null, reviewWorkItemId: null };
     if (task.status === 'completed') return { state: 'complete', title: '任务已完成', detail: '工作单验收、改动整合和项目验证均已完成。', action: 'conversation' as const, reviewWorkItemId: null };
+    if (lastIntegration?.type === 'integration_failed') return { state: 'failed', title: '整合遇到问题', detail: typeof lastIntegration.payload.error === 'string' ? lastIntegration.payload.error : '成果尚未整合，请查看对话中的错误记录。', action: 'conversation' as const, reviewWorkItemId: null };
     const firstFailed = task.workItems.find((item) => item.status === 'failed' || item.status === 'interrupted');
     if (firstFailed) return { state: 'failed', title: firstFailed.status === 'interrupted' ? '有工作单已中断' : '有工作单执行失败', detail: '查看执行记录后，可以重试对应工作或继续补充要求。', action: 'review' as const, reviewWorkItemId: firstFailed.workItemId };
     if (task.status === 'failed') return { state: 'failed', title: '任务执行失败', detail: '本次执行未能完成，请查看动态中的错误记录后重试。', action: 'conversation' as const, reviewWorkItemId: null };
@@ -726,7 +748,7 @@ function OfficeWorkspace() {
     const submittedReply = replyTo;
     const mentioned = resolveMentions(content, mentionOptions);
     const submittedReplyWorker = submittedReply ? task.workItems.find((item) => item.workItemId === submittedReply.workItemId || item.assigneeSessionId === submittedReply.executionId) : undefined;
-    const targets = mentioned.length ? mentioned : submittedReplyWorker ? mentionOptions.filter((option) => option.workItemId === submittedReplyWorker.workItemId) : activeTargets;
+    const targets = decisionReply ? mentionOptions.filter((option) => option.id === 'boss') : mentioned.length ? mentioned : submittedReplyWorker ? mentionOptions.filter((option) => option.workItemId === submittedReplyWorker.workItemId) : activeTargets;
     if (!targets.length) return false;
     const quoted = submittedReply ? `针对 ${submittedReply.authorName ?? workerLabel(submittedReply.executionId)} 的消息（${submittedReply.id}）：\n> ${(submittedReply.content ?? submittedReply.text ?? '').slice(0, 2000).replace(/\n/g, '\n> ')}\n\n` : '';
     const feedback = `${quoted}${content.trim()}`;
@@ -747,7 +769,7 @@ function OfficeWorkspace() {
         const mode = target.running ? 'queue' : 'send';
         response = target.workItemId
           ? await api.tasks.reworkWorkItem(target.workItemId, { feedback: feedback || '请查看附件并完成相关返工。', ...(mode !== 'send' ? { mode } : {}), ...(attachments.length ? { attachments } : {}) })
-          : await api.tasks.message(task.taskId, { content: feedback || '请查看附件。', autoAssignRoles, ...(mode !== 'send' ? { mode } : {}), ...(attachments.length ? { attachments } : {}) });
+          : await api.tasks.message(task.taskId, { content: feedback || '请查看附件。', autoAssignRoles: decisionReply ? false : autoAssignRoles, ...(decisionReply ? { decisionEventId: decisionReply.eventId } : {}), ...(mode !== 'send' ? { mode } : {}), ...(attachments.length ? { attachments } : {}) });
         if (!response.ok) break;
         const result = await response.clone().json().catch(() => ({})) as { data?: (typeof outcomes)[number] };
         outcomes.push(result.data ?? {});
@@ -759,6 +781,7 @@ function OfficeWorkspace() {
       // A response must never erase text typed while that request was in flight.
       if (readDraftText(draftScope) === submittedDraft) setMessage('');
       setReplyTo((current) => current === submittedReply ? null : current);
+      setDecisionReplyEventId((current) => current === decisionReply?.eventId ? null : current);
       followConversation.current = true;
       if (conversationRef.current) conversationRef.current.scrollTop = conversationRef.current.scrollHeight;
       setUnreadReplies(false);
@@ -830,10 +853,20 @@ function OfficeWorkspace() {
     setRecordsOpen(false);
     window.requestAnimationFrame(() => appRef.current?.querySelector<HTMLTextAreaElement>('.office-composer textarea')?.focus());
   };
+  const replyToDecision = (eventId: number, reply: string) => {
+    setDecisionReplyEventId(eventId);
+    setReplyTo(null);
+    setAutoAssignRoles(false);
+    setMessage(message.trim() ? `${message.trim()}\n\n${reply}` : reply);
+    setConversationView('conversation');
+    setHistoryFilter('all');
+    followConversation.current = true;
+    window.requestAnimationFrame(() => appRef.current?.querySelector<HTMLTextAreaElement>('.office-composer textarea')?.focus());
+  };
 
   const failedWorker = task?.workItems.find((item) => item.status === 'failed' || item.status === 'interrupted');
   const isTaskFailedOrInterrupted = Boolean(
-    task && !taskIsRunning(task) && (
+    task && !decisions.length && !taskIsRunning(task) && (
       task.status === 'failed' ||
       task.autoConfiguration?.status === 'failed' ||
       Boolean(failedWorker) ||
@@ -1580,7 +1613,7 @@ function OfficeWorkspace() {
                 {!office.historyLoading && !chatStream.length && !messageActivity.get('unattached')?.length && !office.approvals.length && <p className="office-empty">暂无对话。发一条普通消息，团队就会开始工作。</p>}
                 {chatStream.map((row) => {
                     if (row.type === 'join') return conversationView !== 'activity' ? null : <p className="office-join-record" key={row.key} role="status">{row.entry.content}</p>;
-                    if (row.type === 'event') return conversationView !== 'activity' && !['work_item_delivered', 'work_item_failed', 'integration_completed', 'integration_failed'].includes(row.event.type) ? null : <OfficeEventCard key={row.key} event={row.event} task={task} credentials={office.credentials} disabled={disabled} onAction={{ onSelect: setSelected, onAccept: acceptWorkItem, onMerge: mergeWorkItem, onRetry: retryWorkItem, onOpenRecords: () => setRecordsOpen(true) }} />;
+                    if (row.type === 'event') return conversationView !== 'activity' && !row.event.type.includes('_coordination_') && row.event.payload.requiresDecision !== true && !['work_item_delivered', 'work_item_failed', 'integration_completed', 'integration_failed'].includes(row.event.type) ? null : <OfficeEventCard key={row.key} event={row.event} task={task} credentials={office.credentials} disabled={disabled || task.status === 'archived'} decisionPending={decisions.some((event) => event.eventId === row.event.eventId)} onAction={{ onSelect: setSelected, onAccept: acceptWorkItem, onMerge: mergeWorkItem, onRetry: retryWorkItem, onOpenRecords: () => setRecordsOpen(true), onDecision: replyToDecision }} />;
                     if (conversationView === 'activity') return null;
                     const entry = row.entry;
                     const pending = pendingMessages.find((item) => item.entry.id === entry.id);
@@ -1620,7 +1653,7 @@ function OfficeWorkspace() {
                         <span>{taskContext.detail}</span>
                       </div>
                     </div>
-                    {isTaskFailedOrInterrupted && (
+                    {decisions.length > 0 ? <div className="office-task-error-actions"><button type="button" className="office-retry-button" disabled={disabled} onClick={() => replyToDecision(decisions[0].eventId, '我的处理决定是：')}>回复负责人</button></div> : isTaskFailedOrInterrupted && (
                       <div className="office-task-error-actions">
                         <button
                           type="button"
@@ -1642,6 +1675,7 @@ function OfficeWorkspace() {
           <div className="office-composer-container">
             <OfficeComposer active={!form && !editingTask && !skillOpen && !selected && !recordsOpen} value={message} onChange={setMessage} onSend={send} disabled={Boolean(connectionError) || task.status === 'archived'} busy={busy} permissionMode={permissionMode} permissionModes={availablePermissionModes} providerLabel={getAgentDisplayName(agentKindFor({ provider: task.provider, credentialId: task.executions.find((entry) => entry.isPrimary)?.credentialId, credentials: office.credentials }))} onPermissionModeChange={changePermissionMode} runningLabel={runningTargets.length ? runningTargets.map((target) => target.label).join('、') : undefined} onStop={() => stopRole(runningTargets[0]?.workItemId ?? undefined)} placeholder={activeTargets.length > 0 && activeTargets.every((target) => target.workItemId) ? '用 @ 选择员工，并说明返工要求…' : soloRole ? `给 ${leadName} 补充要求，或用 @ 指派员工…` : '补充要求；用 @ 指派某个员工，或让 Boss 委派工作…'} submitLabel={runningTargets.length ? '排队发送' : activeTargets.length > 0 && activeTargets.every((target) => target.workItemId) ? '返工' : '发送'} mentions={mentionOptions} toolbarOptions={<label className="office-auto-assign-switch" title="根据每条新要求自动安排所需角色"><input type="checkbox" role="switch" aria-label="自动分配角色" checked={autoAssignRoles} disabled={busy} onChange={(event) => setAutoAssignRoles(event.target.checked)} /><span className="office-switch-track" aria-hidden /><span>自动分工</span></label>} options={<>
             {replyTo && <div className="office-reply-draft"><span>回复 {replyTo.authorName ?? workerLabel(replyTo.executionId)}：{(replyTo.content ?? replyTo.text ?? '附件消息').slice(0, 120)}</span><button type="button" aria-label="取消回复" onClick={() => setReplyTo(null)}>×</button></div>}
+            {decisionReply && <div className="office-reply-draft"><span>回复负责人待处理问题 · 发送后继续协调</span><button type="button" aria-label="取消决策回复" onClick={() => setDecisionReplyEventId(null)}>×</button></div>}
           </>} /></div>
         </>}
       </main>}

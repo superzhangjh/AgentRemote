@@ -431,7 +431,7 @@ export const api = {
     skillDownloadUrl: (taskId: string) => `/api/tasks/${encodeURIComponent(taskId)}/skill/download`,
     downloadSkill: (taskId: string) => get(`/api/tasks/${encodeURIComponent(taskId)}/skill/download`),
     saveSkill: (taskId: string, body: { name?: string } = {}) => post(`/api/tasks/${encodeURIComponent(taskId)}/skill`, body),
-    message: (taskId: string, body: { content: string; attachments?: ChatAttachment[]; sessionId?: string; autoAssignRoles?: boolean; mode?: 'send' | 'steer' | 'queue'; permissionMode?: PermissionMode }) =>
+    message: (taskId: string, body: { content: string; attachments?: ChatAttachment[]; sessionId?: string; autoAssignRoles?: boolean; decisionEventId?: number; mode?: 'send' | 'steer' | 'queue'; permissionMode?: PermissionMode }) =>
       post(`/api/tasks/${encodeURIComponent(taskId)}/message`, body),
     stop: (taskId: string) => post(`/api/tasks/${encodeURIComponent(taskId)}/stop`),
     stopBoss: (taskId: string, sessionId: string) => post(`/api/tasks/${encodeURIComponent(taskId)}/stop`, { sessionId }),
