@@ -1615,6 +1615,9 @@ export type TaskView = {
 //----------------- PROJECT OFFICE ROLES ------------
 /** A reusable role profile that can join tasks in any project. */
 export type TaskRoleTemplate = {
+  /** Preferred parallel workers and hard role-wide limit (also constrained globally). */
+  workCoreCount?: number;
+  maxConcurrency?: number;
   roleId: string;
   /** Built-in jobs always exist and inherit the global agent unless explicitly overridden. */
   builtin?: boolean;

@@ -422,6 +422,8 @@ CREATE TABLE IF NOT EXISTS task_roles (
     effort TEXT,
     fast_mode INTEGER NOT NULL DEFAULT 0,
     agents TEXT NOT NULL DEFAULT '[]',
+    work_core_count INTEGER NOT NULL DEFAULT 1,
+    max_concurrency INTEGER NOT NULL DEFAULT 3,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );

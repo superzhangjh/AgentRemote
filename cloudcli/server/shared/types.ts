@@ -1654,6 +1654,9 @@ export type RoleAgentConfig = {
  * change active assignments. Provider quota is shared across matching agents.
  */
 export type TaskRoleTemplate = {
+  /** Preferred parallel workers and hard role-wide limit (also constrained globally). */
+  workCoreCount?: number;
+  maxConcurrency?: number;
   roleId: string;
   /** Built-in jobs are available without user creation; overrides remain user scoped. */
   builtin?: boolean;

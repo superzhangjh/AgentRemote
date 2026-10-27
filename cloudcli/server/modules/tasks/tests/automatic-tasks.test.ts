@@ -50,7 +50,13 @@ async function withAutomaticFixture(run: (fixture: {
   const scheduler = createWorkItemsService({ memory: noopOfficeMemoryService,
     runtime, prepareTarget: async (input) => ({ ...input, credentialId: input.credentialId ?? undefined }), createExecutionSession,
     dispatchTurn: (input) => {
-      turns.set(input.sessionId, input); active.add(input.sessionId);
+      turns.set(input.sessionId, input);
+      if (input.content.startsWith('===== 员工交付汇总 =====')) {
+        const ids = [...input.content.matchAll(/^工作单 ID：(.+)$/gm)].map((match) => match[1]);
+        history.set(input.sessionId, JSON.stringify({ approvedWorkItems: ids, rework: [], summary: '已核对交付' }));
+        return Promise.resolve({ started: true, error: null });
+      }
+      active.add(input.sessionId);
       return new Promise((resolve) => pending.set(input.sessionId, resolve));
     },
     fetchHistory: async (sessionId) => ({ messages: [{ kind: 'text', role: 'assistant', content: history.get(sessionId) ?? '' }] }) as never,
@@ -277,7 +283,7 @@ test('worker role edits apply on rework with a new execution and preserve previo
     finish(again.assigneeSessionId!, '第三轮已交付');
     await settle();
     service.updateRole(userId, worker.roleId, { provider: null, model: null, effort: null, fastMode: false });
-    await assert.rejects(scheduler.retryWorkItem(original.workItemId), (error) => error instanceof AppError && error.code === 'TASK_ROLE_AGENT_REQUIRED');
+    await assert.rejects(scheduler.retryWorkItem(original.workItemId, { feedback: '检查新配置' }), (error) => error instanceof AppError && error.code === 'TASK_ROLE_AGENT_REQUIRED');
   });
 });
 
@@ -495,8 +501,8 @@ test('automatic team planning binds jobs to roles and dispatches dependencies wi
     assert.equal(started.status, 'running');
     finish(started.assigneeSessionId!, '验证完成');
     await settle();
-    assert.ok(service.getTaskView(task.taskId).workItems.every((item) => item.status === 'delivered'));
-    assert.equal(service.getTaskView(task.taskId).autoConfiguration?.status, 'paused', 'delivered work waits for integration instead of pretending to run forever');
+    assert.ok(service.getTaskView(task.taskId).workItems.every((item) => item.status === 'accepted'));
+    assert.equal(service.getTaskView(task.taskId).status, 'completed', 'Boss automatically reviews and accepts all read-only deliveries');
   });
 });
 
@@ -669,11 +675,9 @@ test('a read-only work item and its delivery review inherit the task permission 
     assert.equal(turns.get(item.assigneeSessionId!)?.options?.permissionMode, 'bypassPermissions');
     finish(item.assigneeSessionId!, '检查完成');
     await settle();
-    const review = await scheduler.integrateTask(created.taskId, { userId });
-    assert.equal(review.started, true);
+    assert.ok(service.getTaskView(created.taskId).timeline.some((event) => event.type === 'integration_reviewing'));
     assert.equal(turns.get(created.primarySessionId!)?.options?.permissionMode, 'bypassPermissions');
-    finish(created.primarySessionId!, JSON.stringify({ approvedWorkItems: [item.workItemId], rework: [], summary: '通过' }));
-    await settle();
+
     assert.equal(service.getTaskView(created.taskId).status, 'completed');
   });
 });
