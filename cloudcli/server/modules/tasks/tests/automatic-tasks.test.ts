@@ -626,7 +626,11 @@ test('team workers and subsequent rework or provider retry retain original and f
       await settle();
       const history = await service.getHistory(task.taskId);
       assert.ok(history.messages.some((message) => message.content === '根据问题图返工' && JSON.stringify(message.images) === JSON.stringify([feedback])));
-      const retry = await scheduler.retryWorkItem(item.workItemId, { provider: 'opencode' });
+      // A normal rework delivery is reviewed and accepted automatically; a later
+      // explicit provider switch still keeps the original and feedback media.
+      assert.equal(service.getTaskView(task.taskId).status, 'completed');
+      assert.equal(scheduler.getWorkItem(item.workItemId).status, 'accepted');
+      const retry = await scheduler.retryWorkItem(item.workItemId, { provider: 'opencode', feedback: '换 Agent 复检' });
       assert.deepEqual(turns.get(retry.assigneeSessionId!)?.options?.attachments, [original, feedback]);
       finish(retry.assigneeSessionId!, '完成');
       await settle();
