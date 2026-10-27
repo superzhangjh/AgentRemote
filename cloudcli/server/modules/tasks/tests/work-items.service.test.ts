@@ -322,8 +322,13 @@ test('a failed item retries on another provider', async () => {
     await settle();
 
     assert.equal(service.getWorkItem(item.workItemId).status, 'failed');
-    const pause = tasksDb.listEvents(taskId).find((event) => event.type === 'scheduler_paused' && (JSON.parse(event.payload) as { reason?: string }).reason === 'work_item_failed');
-    assert.ok(pause, 'a failed worker pauses automatic scheduling for manual recovery');
+    const failure = tasksDb.listEvents(taskId).find((event) => event.type === 'work_item_failed');
+    assert.ok(failure, 'a failed worker is recorded for audit and manual recovery');
+    assert.equal((JSON.parse(failure.payload) as { error?: string }).error, 'quota exhausted');
+    assert.ok(
+      !tasksDb.listEvents(taskId).some((event) => event.type === 'scheduler_paused'),
+      'a single worker failure stays recoverable instead of pausing the whole scheduler',
+    );
     assert.equal((await service.dispatchTask(taskId, { automatic: true })).started.length, 0);
 
     const retried = await service.retryWorkItem(item.workItemId, { provider: 'codex' });
@@ -618,6 +623,7 @@ test('integration cannot complete before review, merge and actual validation pas
     completeTurn('boss-session');
     await settle();
     assert.equal(tasksDb.getTaskById(taskId)?.status, 'completed');
+    assert.ok(!tasksDb.listEvents(taskId).some((event) => event.type === 'scheduler_paused'), 'a normal delivery completes without pausing for manual acceptance');
   });
 });
 
@@ -677,6 +683,41 @@ test('stopping integration prevents stale review from starting any merge or vali
     assert.equal(service.getWorkItem(item.workItemId).status, 'delivered');
     assert.ok(!tasksDb.listEvents(taskId).some((event) => event.type === 'work_item_merged' || event.type === 'integration_verifying'));
     assert.ok(tasksDb.listEvents(taskId).some((event) => event.type === 'integration_cancelled'));
+  });
+});
+
+test('boss-requested rework pauses automation and records an auditable manual follow-up', async () => {
+  await withFixture(async ({ taskId, service, completeTurn, deliveryFor }) => {
+    const item = service.createWorkItem(taskId, { title: 'A' });
+    await service.dispatchTask(taskId);
+    completeTurn(service.getWorkItem(item.workItemId).assigneeSessionId!);
+    await settle();
+    deliveryFor('boss-session', JSON.stringify({
+      approvedWorkItems: [],
+      rework: [{ workItemId: item.workItemId, feedback: '补充错误处理与回滚路径' }],
+      summary: '交付缺少异常路径',
+    }));
+    completeTurn('boss-session');
+    await settle();
+
+    const events = tasksDb.listEvents(taskId);
+    assert.ok(events.some((event) => event.type === 'integration_rework_required'), 'the rework decision is persisted');
+    const requested = events.find((event) => event.type === 'work_item_changes_requested');
+    assert.ok(requested, 'the worker receives an auditable rework request');
+    assert.equal((JSON.parse(requested.payload) as { feedback?: string }).feedback, '补充错误处理与回滚路径');
+    const pause = events.find((event) => event.type === 'scheduler_paused');
+    assert.ok(pause, 'requested rework must pause automation until a human decides');
+    assert.equal((JSON.parse(pause.payload) as { reason?: string }).reason, 'rework_required');
+    assert.ok(!events.some((event) => ['integration_merging', 'integration_verifying', 'integration_completed'].includes(event.type)), 'rework never merges or verifies automatically');
+    assert.equal(service.getWorkItem(item.workItemId).status, 'delivered');
+    assert.equal(tasksDb.getTaskById(taskId)?.status, 'active');
+
+    // A human decision is still required: only an explicit retry resumes work
+    // and clears the pause by configuring the scheduler again.
+    assert.equal((await service.dispatchTask(taskId, { automatic: true })).started.length, 0);
+    const retried = await service.retryWorkItem(item.workItemId, { feedback: '补充错误处理与回滚路径' });
+    assert.equal(retried.status, 'running');
+    assert.equal(retried.runAttempts, 2);
   });
 });
 

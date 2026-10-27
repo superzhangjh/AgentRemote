@@ -425,6 +425,49 @@ test('role status messages are visible before planning finishes and survive tran
   });
 });
 
+test('delivery, acceptance and integration statuses keep their acting role in chronological order', async () => {
+  await withIsolatedDatabase(async (projectPath) => {
+    const userId = Number(userDb.createUser('lifecycle-owner', 'hash').id);
+    const service = createHistoryFixture(new Map());
+    const boss = service.createRole(userId, { presetId: 'boss', provider: 'codex' });
+    const worker = service.createRole(userId, { presetId: 'backend', provider: 'claude' });
+    sessionsDb.createAppSession('lifecycle-boss', 'codex', projectPath, '负责人');
+    sessionsDb.createAppSession('lifecycle-worker', 'claude', projectPath, '员工');
+    tasksDb.createTask({ taskId: 'lifecycle-task', userId, projectPath, primarySessionId: 'lifecycle-boss', provider: 'codex', selectedRoles: [boss, worker] });
+    tasksDb.assignSessionToTask('lifecycle-worker', 'lifecycle-task', 'worker');
+    workItemsDb.createWorkItem({ workItemId: 'lifecycle-item', taskId: 'lifecycle-task', roleId: worker.roleId, title: '实现接口' });
+
+    for (const [type, executionId] of [
+      ['work_planning_started', 'lifecycle-boss'],
+      ['work_item_started', 'lifecycle-worker'],
+      ['work_item_delivered', 'lifecycle-worker'],
+      ['work_item_accepted', 'lifecycle-boss'],
+      ['integration_reviewing', 'lifecycle-boss'],
+      ['integration_merging', 'lifecycle-boss'],
+      ['integration_verifying', 'lifecycle-boss'],
+      ['integration_completed', 'lifecycle-boss'],
+    ] as const) {
+      tasksDb.recordEvent({ taskId: 'lifecycle-task', executionId, workItemId: type.startsWith('work_item_') ? 'lifecycle-item' : undefined, type });
+    }
+
+    const statuses = (await service.getHistory('lifecycle-task')).messages.filter((message) => message.kind === 'status');
+    assert.deepEqual(statuses.map((message) => message.text), [
+      'work_planning_started', 'work_item_started', 'work_item_delivered', 'work_item_accepted',
+      'integration_reviewing', 'integration_merging', 'integration_verifying', 'integration_completed',
+    ]);
+    assert.deepEqual(statuses.map((message) => message.authorRoleId), [
+      boss.roleId, worker.roleId, worker.roleId, boss.roleId, boss.roleId, boss.roleId, boss.roleId, boss.roleId,
+    ]);
+    for (let index = 1; index < statuses.length; index += 1) {
+      assert.ok(statuses[index - 1].timestamp <= statuses[index].timestamp, 'statuses stay chronological');
+    }
+    assert.match(statuses[0].content ?? '', /分配/);
+    assert.match(statuses[2].content ?? '', /已交付/);
+    assert.match(statuses[4].content ?? '', /审查/);
+    assert.match(statuses[7].content ?? '', /验收已完成/);
+  });
+});
+
 test('role concurrency configuration validates and survives a database restart', async () => {
   await withIsolatedDatabase(async () => {
     const userId = Number(userDb.createUser('core-owner', 'hash').id);
