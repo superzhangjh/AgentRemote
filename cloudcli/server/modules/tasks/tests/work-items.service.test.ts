@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { closeConnection, initializeDatabase, sessionsDb, tasksDb, workItemsDb } from '@/modules/database/index.js';
+import { closeConnection, getConnection, initializeDatabase, sessionsDb, tasksDb, workItemsDb } from '@/modules/database/index.js';
 import { noopOfficeMemoryService } from '@/modules/office-memory/index.js';
 import { createWorkItemsService } from '@/modules/tasks/services/work-items.service.js';
 import { createTasksService } from '@/modules/tasks/tasks.service.js';
@@ -603,7 +603,7 @@ test('integration cannot complete before review, merge and actual validation pas
     completeTurn(service.getWorkItem(item.workItemId).assigneeSessionId!);
     await settle();
     assert.equal(service.getWorkItem(item.workItemId).status, 'delivered');
-    await service.integrateTask(taskId);
+    assert.ok(tasksDb.listEvents(taskId).some((event) => event.type === 'integration_reviewing'), 'delivery automatically starts Boss review');
     assert.equal(tasksDb.getTaskById(taskId)?.status, 'active');
     deliveryFor('boss-session', JSON.stringify({ approvedWorkItems: [item.workItemId], rework: [] }));
     completeTurn('boss-session');
@@ -624,7 +624,7 @@ test('failed integration verification retains task and deliveries for repair', a
     await service.dispatchTask(taskId);
     completeTurn(service.getWorkItem(item.workItemId).assigneeSessionId!);
     await settle();
-    await service.integrateTask(taskId);
+    assert.ok(tasksDb.listEvents(taskId).some((event) => event.type === 'integration_reviewing'), 'delivery automatically starts Boss review');
     deliveryFor('boss-session', JSON.stringify({ approvedWorkItems: [item.workItemId], rework: [] }));
     completeTurn('boss-session');
     await settle();
@@ -643,7 +643,7 @@ test('read-only deliveries complete after real boss review without forcing unrel
     await service.dispatchTask(taskId);
     completeTurn(service.getWorkItem(item.workItemId).assigneeSessionId!);
     await settle();
-    await service.integrateTask(taskId);
+    assert.ok(tasksDb.listEvents(taskId).some((event) => event.type === 'integration_reviewing'), 'delivery automatically starts Boss review');
     deliveryFor('boss-session', JSON.stringify({ approvedWorkItems: [item.workItemId], rework: [], summary: '检查清单覆盖了登录、错误提示和超时验收要求。' }));
     completeTurn('boss-session');
     await settle();
@@ -666,7 +666,7 @@ test('stopping integration prevents stale review from starting any merge or vali
     await service.dispatchTask(taskId);
     completeTurn(service.getWorkItem(item.workItemId).assigneeSessionId!);
     await settle();
-    await service.integrateTask(taskId);
+    assert.ok(tasksDb.listEvents(taskId).some((event) => event.type === 'integration_reviewing'), 'delivery automatically starts Boss review');
     deliveryFor('boss-session', JSON.stringify({ approvedWorkItems: [item.workItemId], rework: [] }));
     tasksDb.recordEvent({ taskId, type: 'scheduler_paused' });
     completeTurn('boss-session');
@@ -847,4 +847,59 @@ test('real Git seed failures clean up temporary patches and leave the workspace 
       }
     }
   });
+});
+
+
+test('preferred role cores run together while role and global caps include setup reservations', async () => {
+  await withFixture(async ({ taskId, service }) => {
+    const roles = [{ roleId: 'backend', kind: 'worker', workCoreCount: 1, maxConcurrency: 1 }, { roleId: 'qa', kind: 'worker', workCoreCount: 1, maxConcurrency: 2 }];
+    getConnection().prepare('UPDATE tasks SET selected_roles = ? WHERE task_id = ?').run(JSON.stringify(roles), taskId);
+    const first = service.createWorkItem(taskId, { roleId: 'backend', title: 'backend 1', canModifyRepo: false });
+    const waiting = service.createWorkItem(taskId, { roleId: 'backend', title: 'backend 2', canModifyRepo: false });
+    const other = service.createWorkItem(taskId, { roleId: 'qa', title: 'qa 1', canModifyRepo: false });
+    const result = await service.dispatchTask(taskId, { maxConcurrency: 3 });
+    assert.deepEqual(new Set(result.started), new Set([first.workItemId, other.workItemId]));
+    assert.equal(service.getWorkItem(waiting.workItemId).status, 'pending');
+    service.createWorkItem(taskId, { roleId: 'qa', title: 'qa 2', canModifyRepo: false });
+    assert.equal((await service.dispatchTask(taskId)).started.length, 0, 'global cap is stricter than task cap');
+  }, { maxConcurrentWorkers: () => 2 });
+});
+
+test('Boss rework pauses automatic scheduling and persists audit events', async () => {
+  await withFixture(async ({ taskId, service, completeTurn, deliveryFor }) => {
+    const item = service.createWorkItem(taskId, { title: '需要返工' });
+    await service.dispatchTask(taskId);
+    completeTurn(service.getWorkItem(item.workItemId).assigneeSessionId!);
+    await settle();
+    deliveryFor('boss-session', JSON.stringify({ approvedWorkItems: [], rework: [{ workItemId: item.workItemId, feedback: '补充失败测试' }] }));
+    completeTurn('boss-session');
+    await settle();
+    const events = tasksDb.listEvents(taskId);
+    assert.ok(events.some((event) => event.type === 'work_item_changes_requested'));
+    assert.ok(events.some((event) => event.type === 'integration_rework_required'));
+    assert.ok(events.some((event) => event.type === 'scheduler_paused'));
+    assert.equal(service.getWorkItem(item.workItemId).delivery?.blockers, '补充失败测试');
+    const count = events.filter((event) => event.type === 'integration_reviewing').length;
+    await service.dispatchTask(taskId, { automatic: true });
+    assert.equal(tasksDb.listEvents(taskId).filter((event) => event.type === 'integration_reviewing').length, count);
+  });
+});
+
+test('independent roles prepare concurrently and reserve global capacity across tasks', async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  let preparing = 0;
+  await withFixture(async ({ taskId, projectPath, service }) => {
+    service.createWorkItem(taskId, { title: 'A', roleId: 'a', canModifyRepo: false });
+    service.createWorkItem(taskId, { title: 'B', roleId: 'b', canModifyRepo: false });
+    const dispatch = service.dispatchTask(taskId);
+    await settle();
+    assert.equal(preparing, 2, 'both setups begin before either target is ready');
+    tasksDb.createTask({ taskId: 'other-task', projectPath, primarySessionId: 'boss-session', provider: 'claude' });
+    service.createWorkItem('other-task', { title: 'C', canModifyRepo: false });
+    assert.equal((await service.dispatchTask('other-task')).started.length, 0, 'setup reservations consume the shared global limit');
+    release();
+    assert.equal((await dispatch).started.length, 2);
+    assert.equal((await service.dispatchTask('other-task')).started.length, 0, 'running workers still consume the global limit');
+  }, { maxConcurrentWorkers: () => 2, prepareTarget: async (input) => { preparing += 1; await gate; return { ...input, credentialId: input.credentialId ?? undefined }; } });
 });

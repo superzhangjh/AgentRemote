@@ -785,6 +785,8 @@ export const runMigrations = (db: Database) => {
       ['credential_id', 'TEXT'],
       ['agent_override', 'INTEGER NOT NULL DEFAULT 1'],
       ['agents', "TEXT NOT NULL DEFAULT '[]'"],
+      ['work_core_count', 'INTEGER NOT NULL DEFAULT 1'],
+      ['max_concurrency', 'INTEGER NOT NULL DEFAULT 3'],
     ] as const) addColumnToTableIfNotExists(db, 'task_roles', getTableInfo(db, 'task_roles').map((column) => column.name), name, definition);
     // Older role tables required a provider; unconfigured roles now remain nullable.
     if (getTableInfo(db, 'task_roles').find((column) => column.name === 'provider')?.notnull) {

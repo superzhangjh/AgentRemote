@@ -180,11 +180,14 @@ function parseRolePayload(body: Record<string, unknown>, creating: boolean) {
     (body.presetId !== undefined && body.presetId !== null && !ROLE_PRESETS.some((preset) => preset.id === body.presetId)) ||
     (body.useDefaultAgent !== undefined && typeof body.useDefaultAgent !== 'boolean') ||
     (body.fastMode !== undefined && typeof body.fastMode !== 'boolean') ||
+    ['workCoreCount', 'maxConcurrency'].some((key) => body[key] !== undefined && (typeof body[key] !== 'number' || !Number.isInteger(body[key]) || Number(body[key]) < 1 || Number(body[key]) > 64)) ||
     (body.effort !== undefined && body.effort !== null && (typeof body.effort !== 'string' || !readOptionalString(body.effort) || body.effort.length > 32))) {
     throw new AppError('角色配置无效。', { code: 'INVALID_TASK_ROLE', statusCode: 400 });
   }
   return {
     name, presetId, responsibility, note,
+    workCoreCount: body.workCoreCount as number | undefined,
+    maxConcurrency: body.maxConcurrency as number | undefined,
     credentialId: body.credentialId === null ? null : readOptionalString(body.credentialId),
     useDefaultAgent: body.useDefaultAgent as boolean | undefined,
     kind: body.kind as 'boss' | 'worker' | 'solo' | undefined,
