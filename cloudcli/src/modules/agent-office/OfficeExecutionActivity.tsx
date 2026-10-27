@@ -40,7 +40,7 @@ function activityDuration(messages: TaskHistoryMessage[]): string | null {
   return `${Number(diffSec.toFixed(1))} 秒`;
 }
 
-/** Used beneath office chat messages to retain real tool and thinking records without adding status bubbles. */
+/** Used by role messages and the activity panel to retain attributed tool and thinking records. */
 export function OfficeExecutionActivity({ messages }: { messages: TaskHistoryMessage[] }) {
   if (!messages.length) return null;
   const duration = activityDuration(messages);
@@ -66,6 +66,7 @@ export function OfficeExecutionActivity({ messages }: { messages: TaskHistoryMes
             {entry.kind === 'thinking' ? <Brain size={12} aria-hidden /> : <Terminal size={12} aria-hidden />}
             <span className="office-work-record-title">
               <strong>{title}</strong>
+              <small>{entry.authorName ?? (entry.roleInTask === 'main' ? '负责人' : '员工')}</small>
               {typeof preview === 'string' && <small title={rawPreview ?? undefined}>{preview}</small>}
             </span>
             <time dateTime={entry.timestamp}>{new Date(eventTime(entry.timestamp)).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</time>

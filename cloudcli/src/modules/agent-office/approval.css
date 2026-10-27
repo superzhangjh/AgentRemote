@@ -67,28 +67,3 @@
   .office-approval-footer { padding-right: 12px; padding-left: 12px; }
   .office-person-panel > header { min-height: 62px; padding-right: 12px; padding-left: 12px; }
 }
-
-/* Role workbench: ordered work disciplines, kept visually separate from Agent fallback priority. */
-.office-discipline-priority { display: grid; gap: 10px; margin-top: 14px; padding: 12px; border: 1px solid var(--office-line); border-radius: var(--office-control-radius, 10px); background: var(--office-paper); }
-.office-discipline-priority > header { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
-.office-discipline-priority h3 { margin: 0; font-size: 13px; }
-.office-root .office-discipline-priority > header p { margin: 3px 0 0; color: var(--office-muted); font-size: 12px; }
-.office-discipline-count { flex: none; padding: 2px 8px; border-radius: 999px; background: var(--office-soft); color: var(--office-muted); font-size: 11px; font-variant-numeric: tabular-nums; }
-.office-root .office-discipline-priority > p { margin: 0; color: var(--office-muted); font-size: 12px; }
-.office-discipline-list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
-.office-discipline-row { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 6px 8px; border: 1px solid var(--office-line); border-radius: 9px; background: var(--office-surface); }
-.office-discipline-rank { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 50%; background: var(--office-soft); color: var(--office-accent); font-size: 11px; font-weight: 700; }
-.office-discipline-copy { display: grid; flex: 1; min-width: 0; gap: 1px; }
-.office-discipline-copy strong { font-size: 13px; }
-.office-discipline-copy small { color: var(--office-muted); font-size: 11px; overflow-wrap: anywhere; }
-.office-discipline-actions { display: flex; flex: none; gap: 2px; }
-.office-root .office-discipline-actions button { min-width: 30px; min-height: 30px; padding: 0; border: 1px solid var(--office-line); border-radius: 7px; background: var(--office-paper); color: var(--office-ink); }
-.office-discipline-controls { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; }
-.office-discipline-controls label { flex: 1 1 190px; }
-.office-discipline-presets { display: flex; flex-wrap: wrap; gap: 4px; }
-.office-root .office-discipline-presets button { min-height: 32px; padding: 0 9px; border-radius: 999px; font-size: 12px; }
-.office-root .office-discipline-presets button[aria-pressed=true] { border-color: var(--office-accent); background: var(--office-soft); color: var(--office-accent); font-weight: 700; }
-.office-discipline-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 2px; }
-.office-discipline-footer > span { color: var(--office-muted); font-size: 12px; }
-.office-root .office-discipline-footer button { min-height: 36px; }
-.office-discipline-chip { display: inline-flex; align-items: center; min-height: 22px; margin-left: 8px; padding: 1px 8px; border-radius: 999px; background: var(--office-soft); color: var(--office-accent); font-size: 11px; font-weight: 700; vertical-align: middle; }

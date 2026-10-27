@@ -388,3 +388,97 @@ test('completion-only planning records do not manufacture an assessment', async 
     assert.ok(!message.content?.includes('因为'));
   });
 });
+
+
+test('role status messages are visible before planning finishes and survive transcript loss', async () => {
+  await withIsolatedDatabase(async (projectPath) => {
+    const userId = Number(userDb.createUser('status-owner', 'hash').id);
+    const service = createHistoryFixture(new Map());
+    const boss = service.createRole(userId, { presetId: 'boss', provider: 'codex' });
+    const worker = service.createRole(userId, { presetId: 'backend', provider: 'claude' });
+    sessionsDb.createAppSession('status-boss', 'codex', projectPath, '状态');
+    sessionsDb.createAppSession('status-worker', 'claude', projectPath, '员工');
+    tasksDb.createTask({ taskId: 'status-task', userId, projectPath, primarySessionId: 'status-boss', provider: 'codex', selectedRoles: [boss, worker] });
+    tasksDb.assignSessionToTask('status-worker', 'status-task', 'worker');
+    workItemsDb.createWorkItem({ workItemId: 'status-item', taskId: 'status-task', roleId: worker.roleId, title: '实现接口' });
+    tasksDb.recordEvent({ taskId: 'status-task', executionId: 'status-boss', type: 'work_planning_started' });
+    let history = await service.getHistory('status-task');
+    assert.equal(history.messages.length, 1);
+    assert.equal(history.messages[0].kind, 'status');
+    assert.equal(history.messages[0].authorRoleId, boss.roleId);
+    assert.match(history.messages[0].content ?? '', /分配/);
+    tasksDb.recordEvent({ taskId: 'status-task', executionId: 'status-worker', workItemId: 'status-item', type: 'work_item_started' });
+    history = await service.getHistory('status-task');
+    assert.equal(history.messages[1].authorRoleId, worker.roleId);
+    assert.equal(history.messages[1].executionId, 'status-worker');
+    assert.ok(history.messages[0].timestamp <= history.messages[1].timestamp);
+    assert.equal((await service.getHistory('status-task', 'status-worker')).messages.length, 1);
+
+    // QA regression: the status conversation is persisted locally, so reopening
+    // the database and creating a new service must paint it before any reload.
+    closeConnection();
+    await initializeDatabase();
+    const reopened = await createHistoryFixture(new Map()).getHistory('status-task');
+    assert.deepEqual(reopened.messages.map((message) => message.content), history.messages.map((message) => message.content));
+    assert.equal(reopened.messages[0].authorRoleId, boss.roleId);
+    assert.ok(reopened.messages.every((message) => message.kind === 'status'), 'status rows stay authored messages after restart');
+  });
+});
+
+test('delivery, acceptance and integration statuses keep their acting role in chronological order', async () => {
+  await withIsolatedDatabase(async (projectPath) => {
+    const userId = Number(userDb.createUser('lifecycle-owner', 'hash').id);
+    const service = createHistoryFixture(new Map());
+    const boss = service.createRole(userId, { presetId: 'boss', provider: 'codex' });
+    const worker = service.createRole(userId, { presetId: 'backend', provider: 'claude' });
+    sessionsDb.createAppSession('lifecycle-boss', 'codex', projectPath, '负责人');
+    sessionsDb.createAppSession('lifecycle-worker', 'claude', projectPath, '员工');
+    tasksDb.createTask({ taskId: 'lifecycle-task', userId, projectPath, primarySessionId: 'lifecycle-boss', provider: 'codex', selectedRoles: [boss, worker] });
+    tasksDb.assignSessionToTask('lifecycle-worker', 'lifecycle-task', 'worker');
+    workItemsDb.createWorkItem({ workItemId: 'lifecycle-item', taskId: 'lifecycle-task', roleId: worker.roleId, title: '实现接口' });
+
+    for (const [type, executionId] of [
+      ['work_planning_started', 'lifecycle-boss'],
+      ['work_item_started', 'lifecycle-worker'],
+      ['work_item_delivered', 'lifecycle-worker'],
+      ['work_item_accepted', 'lifecycle-boss'],
+      ['integration_reviewing', 'lifecycle-boss'],
+      ['integration_merging', 'lifecycle-boss'],
+      ['integration_verifying', 'lifecycle-boss'],
+      ['integration_completed', 'lifecycle-boss'],
+    ] as const) {
+      tasksDb.recordEvent({ taskId: 'lifecycle-task', executionId, workItemId: type.startsWith('work_item_') ? 'lifecycle-item' : undefined, type });
+    }
+
+    const statuses = (await service.getHistory('lifecycle-task')).messages.filter((message) => message.kind === 'status');
+    assert.deepEqual(statuses.map((message) => message.text), [
+      'work_planning_started', 'work_item_started', 'work_item_delivered', 'work_item_accepted',
+      'integration_reviewing', 'integration_merging', 'integration_verifying', 'integration_completed',
+    ]);
+    assert.deepEqual(statuses.map((message) => message.authorRoleId), [
+      boss.roleId, worker.roleId, worker.roleId, boss.roleId, boss.roleId, boss.roleId, boss.roleId, boss.roleId,
+    ]);
+    for (let index = 1; index < statuses.length; index += 1) {
+      assert.ok(statuses[index - 1].timestamp <= statuses[index].timestamp, 'statuses stay chronological');
+    }
+    assert.match(statuses[0].content ?? '', /分配/);
+    assert.match(statuses[2].content ?? '', /已交付/);
+    assert.match(statuses[4].content ?? '', /审查/);
+    assert.match(statuses[7].content ?? '', /验收已完成/);
+  });
+});
+
+test('role concurrency configuration validates and survives a database restart', async () => {
+  await withIsolatedDatabase(async () => {
+    const userId = Number(userDb.createUser('core-owner', 'hash').id);
+    const service = createHistoryFixture(new Map());
+    const role = service.createRole(userId, { presetId: 'backend', provider: 'codex', workCoreCount: 2, maxConcurrency: 4 });
+    assert.throws(() => service.updateRole(userId, role.roleId, { workCoreCount: 5 }), { code: 'INVALID_TASK_ROLE' });
+    service.updateRole(userId, role.roleId, { maxConcurrency: 3 });
+    closeConnection();
+    await initializeDatabase();
+    const restored = createHistoryFixture(new Map()).listRoles(userId).find((entry) => entry.roleId === role.roleId)!;
+    assert.equal(restored.workCoreCount, 2);
+    assert.equal(restored.maxConcurrency, 3);
+  });
+});

@@ -994,39 +994,6 @@ async function readOpenCodeHistoryFromDatabase(
   }
 }
 
-/** Session transcript service uses native terminal records to reconcile workers after a restart without replaying them. */
-export async function hasStoredSuccessfulOpenCodeTurn(providerSessionId: string, startedAfter: number): Promise<boolean> {
-  if (!Number.isFinite(startedAfter)) return false;
-  for (const home of listOpenCodeDataHomes()) {
-    const databasePath = path.join(home, 'opencode', 'opencode.db');
-    if (!fs.existsSync(databasePath)) continue;
-    let db: import('better-sqlite3').Database | null = null;
-    try {
-      const { default: Database } = await import('better-sqlite3');
-      db = new Database(databasePath, { readonly: true, fileMustExist: true });
-      const tables = new Set((db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map((row) => row.name));
-      if (tables.has('session_message')) {
-        const latest = db.prepare('SELECT type, data FROM session_message WHERE session_id = ? ORDER BY seq DESC, id DESC LIMIT 1').get(providerSessionId) as { type: string; data: string } | undefined;
-        if (latest) {
-          const data = readJsonRecord(latest.data);
-          return latest.type === 'idle' && data?.outcome === 'succeeded' && Number(readObjectRecord(data.time)?.created) >= startedAfter;
-        }
-      }
-      if (tables.has('message')) {
-        const latest = db.prepare('SELECT data FROM message WHERE session_id = ? ORDER BY COALESCE(time_created, 0) DESC, id DESC LIMIT 1').get(providerSessionId) as { data: string } | undefined;
-        if (!latest) continue;
-        const data = readJsonRecord(latest.data);
-        return data?.role === 'assistant' && data.finish === 'stop' && !data.error && Number(readObjectRecord(data.time)?.completed) >= startedAfter;
-      }
-    } catch {
-      // Missing, locked or unknown stores cannot establish successful completion.
-    } finally {
-      db?.close();
-    }
-  }
-  return false;
-}
-
 /**
  * Lists which OpenCode provider sessions still exist in a known store.
  *

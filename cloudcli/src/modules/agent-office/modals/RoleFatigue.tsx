@@ -9,18 +9,12 @@ type Quota = {
   opencode?: { goAccounts: Array<{ status: string; windows: UsageWindow[] }> };
 };
 
-/** One role's finest-grained remaining quota, with the window and account it came from. */
-type QuotaReading = { remaining: number; label: string; origin: 'host' | 'api_key' };
+/** One role's finest-grained remaining quota, with the window it came from. */
+type QuotaReading = { remaining: number; label: string };
 
 // Window ids are ordered from finest to coarsest; the finest available window is shown.
 const WINDOW_RANK: Record<string, number> = { rolling: 0, weekly: 1, monthly: 2 };
 const WINDOW_LABELS: Record<string, string> = { rolling: '滚动', weekly: '周', monthly: '月' };
-/** Which account a reading belongs to, so a host login is never mistaken for an API key. */
-const ORIGIN_LABELS: Record<QuotaReading['origin'], string> = { host: '电脑账号', api_key: 'API Key' };
-const ORIGIN_TITLES: Record<QuotaReading['origin'], string> = {
-  host: '电脑账号：本机 Agent 登录共用的额度',
-  api_key: 'API Key：角色绑定的接口配置额度',
-};
 
 /** Human label for a window duration in minutes (Codex reports durations, not ids). */
 function durationLabel(minutes: number | null): string {
@@ -32,7 +26,7 @@ function durationLabel(minutes: number | null): string {
 }
 
 /** Picks the finest id-ranked window from a list and returns its remaining percentage. */
-function finestWindowReading(windows: Array<{ id?: string; usedPercent: number; windowDurationMins?: number | null }>, origin: QuotaReading['origin']): QuotaReading | null {
+function finestWindowReading(windows: Array<{ id?: string; usedPercent: number; windowDurationMins?: number | null }>): QuotaReading | null {
   const usable = windows.filter((window) => Number.isFinite(window.usedPercent));
   if (!usable.length) return null;
   const finest = usable.reduce((best, window) => {
@@ -40,7 +34,7 @@ function finestWindowReading(windows: Array<{ id?: string; usedPercent: number; 
     return rank(window) < rank(best) ? window : best;
   });
   const label = finest.windowDurationMins != null ? durationLabel(finest.windowDurationMins) : WINDOW_LABELS[finest.id ?? ''] ?? '额度';
-  return { remaining: Math.round(Math.max(0, Math.min(100, 100 - finest.usedPercent))), label, origin };
+  return { remaining: Math.round(Math.max(0, Math.min(100, 100 - finest.usedPercent))), label };
 }
 
 let quotaSnapshot: { at: number; value: Quota } | null = null;
@@ -70,23 +64,22 @@ function readProfileQuota(credentialId: string): Promise<CredentialProfileQuota>
   return request;
 }
 
-/** Reads shared account windows only when the selected instance can spend them. */
-function remainingQuota(provider: LLMProvider | null, quota: Quota | null): QuotaReading | null {
+/** Reads shared account windows only when the selected model and instance can use them. */
+function remainingQuota(provider: LLMProvider | null, quota: Quota | null, model?: string | null, serverId?: string | null): QuotaReading | null {
   if (!quota) return null;
-  // The Go windows belong to the host OpenCode login and cover every local
-  // instance, so any role shows them whatever model or local service it pins.
-  // Two distinct connected accounts stay unknown because the snapshot cannot
-  // say which instance spends which, and API-key roles read their own profile.
+  // Go quota has no instance/account binding. Only a known default instance with
+  // one Go account can be matched; pinned or missing instance metadata is unknown.
+  const usesDefaultGo = model?.startsWith('opencode-go/') && model.length > 'opencode-go/'.length && serverId === null;
   const windows: Array<{ id?: string; usedPercent: number; windowDurationMins?: number | null }> = provider === 'codex' && quota.codex?.available
     ? quota.codex.limits.flatMap((limit) => [limit.primary, limit.secondary]).filter((entry): entry is UsageWindow => entry !== null)
-    : provider === 'opencode' && quota.opencode?.goAccounts.length === 1 && quota.opencode.goAccounts[0].status === 'available'
+    : provider === 'opencode' && usesDefaultGo && quota.opencode?.goAccounts.length === 1 && quota.opencode.goAccounts[0].status === 'available'
       ? quota.opencode.goAccounts[0].windows
       : [];
-  return finestWindowReading(windows, 'host');
+  return finestWindowReading(windows);
 }
 
 /** Used by office roles, forms and scenes to show quota only for a matching execution target. */
-export function RoleFatigueBadge({ provider, serverId, credentialId, quota }: { provider: LLMProvider | null; serverId?: string | null; credentialId?: string | null; quota?: Quota | null }) {
+export function RoleFatigueBadge({ provider, model, serverId, credentialId, quota }: { provider: LLMProvider | null; model?: string | null; serverId?: string | null; credentialId?: string | null; quota?: Quota | null }) {
   // A real execution can explicitly clear its key; only missing metadata may infer its bound server id.
   const profileId = credentialId === undefined && serverId?.startsWith('credential:') ? serverId.slice('credential:'.length) : credentialId;
   // Profile quota retains its identity so a key change never displays another account's windows.
@@ -111,19 +104,14 @@ export function RoleFatigueBadge({ provider, serverId, credentialId, quota }: { 
   }, [provider, profileId]);
   const matchingProfileQuota = profileQuota && profileQuota.credentialId === profileId ? profileQuota.value : null;
   // Each role shows its finest-grained remaining window (rolling/5-hour) rather than a coarse minimum.
-  // A role explicitly cleared of its key but still bound to a key runtime keeps
-  // its own unknown balance instead of borrowing the host account.
   const reading = profileId
-    ? matchingProfileQuota?.status === 'available' ? finestWindowReading(matchingProfileQuota.windows, 'api_key') : null
-    : serverId?.startsWith('credential:')
-      ? null
-      : remainingQuota(provider, quota === undefined ? loaded : quota);
+    ? matchingProfileQuota?.status === 'available' ? finestWindowReading(matchingProfileQuota.windows) : null
+    : remainingQuota(provider, quota === undefined ? loaded : quota, model, serverId);
   const remaining = reading?.remaining ?? null;
   const state = remaining === null ? 'unknown' : remaining <= 10 ? 'exhausted' : remaining <= 30 ? 'tired' : remaining <= 60 ? 'working' : 'energetic';
   if (!provider) return <span className="office-fatigue office-fatigue-unknown">未配置 Agent · 使用前选择</span>;
-  // Name the account behind the window: the host login and an API key profile
-  // are different balances and must never look interchangeable.
-  return <span className={`office-fatigue office-fatigue-${state}`} title={reading ? ORIGIN_TITLES[reading.origin] : undefined}>{reading === null ? '额度未知' : `剩余 ${reading.remaining}% · ${reading.label} · ${ORIGIN_LABELS[reading.origin]}`}</span>;
+  // Keep the badge short: state colours carry the nuance, so no verbose hint is appended.
+  return <span className={`office-fatigue office-fatigue-${state}`}>{reading === null ? '额度未知' : `剩余 ${reading.remaining}% · ${reading.label}`}</span>;
 }
 
 /** Used by the role manager to fetch one shared quota snapshot for its role list. */

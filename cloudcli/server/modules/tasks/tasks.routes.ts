@@ -3,10 +3,10 @@ import express from 'express';
 import type { ProviderRuntimeGateway } from '@/modules/websocket/index.js';
 import type { OfficeMemoryService } from '@/modules/office-memory/index.js';
 import { officeMemoryService } from '@/modules/office-memory/index.js';
-import { ROLE_ANIMALS, ROLE_PRESETS, isTaskDiscipline } from '@/modules/tasks/role-presets.js';
+import { ROLE_ANIMALS, ROLE_PRESETS } from '@/modules/tasks/role-presets.js';
 import { validateTaskAttachments } from '@/modules/tasks/services/task-attachments.service.js';
 import type { GatewayEnvelope } from '@/modules/tasks/services/gateway-protocol.service.js';
-import type { LLMProvider, RoleAgentConfig, TaskDiscipline } from '@/shared/types.js';
+import type { LLMProvider, RoleAgentConfig } from '@/shared/types.js';
 import { AppError, asyncHandler, createApiSuccessResponse, readTaskPermissionMode } from '@/shared/utils.js';
 
 /** The providers a task can switch its main agent to, or a work item can run on. */
@@ -164,18 +164,6 @@ function parseRoleAgents(value: unknown): RoleAgentConfig[] | undefined {
   });
 }
 
-/**
- * Parses an ordered discipline priority list. Unknown identifiers, duplicates
- * and more than five entries are rejected rather than silently reordered.
- */
-function parseDisciplines(value: unknown): TaskDiscipline[] | undefined {
-  if (value === undefined) return undefined;
-  if (!Array.isArray(value) || value.length > 5 || value.some((entry) => !isTaskDiscipline(entry)) || new Set(value).size !== value.length) {
-    throw new AppError('职能优先级无效。', { code: 'INVALID_TASK_ROLE', statusCode: 400 });
-  }
-  return value as TaskDiscipline[];
-}
-
 function parseRolePayload(body: Record<string, unknown>, creating: boolean) {
   const name = readOptionalString(body.name);
   const presetId = body.presetId === null ? null : readOptionalString(body.presetId);
@@ -192,11 +180,14 @@ function parseRolePayload(body: Record<string, unknown>, creating: boolean) {
     (body.presetId !== undefined && body.presetId !== null && !ROLE_PRESETS.some((preset) => preset.id === body.presetId)) ||
     (body.useDefaultAgent !== undefined && typeof body.useDefaultAgent !== 'boolean') ||
     (body.fastMode !== undefined && typeof body.fastMode !== 'boolean') ||
+    ['workCoreCount', 'maxConcurrency'].some((key) => body[key] !== undefined && (typeof body[key] !== 'number' || !Number.isInteger(body[key]) || Number(body[key]) < 1 || Number(body[key]) > 64)) ||
     (body.effort !== undefined && body.effort !== null && (typeof body.effort !== 'string' || !readOptionalString(body.effort) || body.effort.length > 32))) {
     throw new AppError('角色配置无效。', { code: 'INVALID_TASK_ROLE', statusCode: 400 });
   }
   return {
     name, presetId, responsibility, note,
+    workCoreCount: body.workCoreCount as number | undefined,
+    maxConcurrency: body.maxConcurrency as number | undefined,
     credentialId: body.credentialId === null ? null : readOptionalString(body.credentialId),
     useDefaultAgent: body.useDefaultAgent as boolean | undefined,
     kind: body.kind as 'boss' | 'worker' | 'solo' | undefined,
@@ -209,7 +200,6 @@ function parseRolePayload(body: Record<string, unknown>, creating: boolean) {
     effort: body.effort === null ? null : readOptionalString(body.effort),
     fastMode: body.fastMode as boolean | undefined,
     projectId: readOptionalString(body.projectId),
-    disciplines: parseDisciplines(body.disciplines),
     agents: parseRoleAgents(body.agents),
   };
 }
@@ -357,6 +347,8 @@ export function createTasksRouter(dependencies: TasksRouterDependencies): expres
       fastMode: input.fastMode,
       credentialId: input.credentialId,
       agents: input.agents,
+      workCoreCount: input.workCoreCount,
+      maxConcurrency: input.maxConcurrency,
     })));
   }));
   router.post('/auto', asyncHandler(async (req, res) => {

@@ -873,7 +873,8 @@
 .office-records-header, .office-records-body { display: flex; flex-direction: column; }
 .office-records-memory { display: grid; gap: 7px; margin-bottom: 14px; padding: 12px; border: 1px solid var(--office-line); border-radius: 12px; background: var(--office-paper); }
 .office-records-memory h3 { font-size: 13px; }
-.office-records-memory-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+.office-records-memory-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; }
+.office-records-memory-name { align-self: center; min-width: 0; overflow: hidden; color: var(--office-text); font-size: 12px; font-weight: 550; text-overflow: ellipsis; white-space: nowrap; }
 .office-records-memory-row input { min-height: 38px; cursor: text !important; font-family: ui-monospace, "SFMono-Regular", Menlo, monospace; }
 .office-records-memory-row input:not(:focus) { cursor: text !important; }
 .office-records-memory-row button { min-height: 38px; }

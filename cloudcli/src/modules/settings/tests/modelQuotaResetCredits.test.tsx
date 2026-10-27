@@ -100,18 +100,3 @@ test('a zero-count reset-card block offers no redeem button', async () => {
     false,
   );
 });
-
-test('the OpenCode card shows loading, not a disconnected account, before the first snapshot', async () => {
-  let resolveQuota: (value: unknown) => void = () => {};
-  vi.mocked(api.providers.accountQuota).mockImplementationOnce(
-    () => new Promise((resolve) => { resolveQuota = resolve; }) as never,
-  );
-
-  const { container } = render(React.createElement(ModelQuotaTab));
-  // A slow host must not make an unread account look like a signed-out one.
-  assert.match(container.textContent ?? '', /quota\.loading/);
-  assert.doesNotMatch(container.textContent ?? '', /quota\.opencodeDisconnected/);
-
-  resolveQuota({ data: codexQuota });
-  await waitFor(() => assert.match(container.textContent ?? '', /quota\.opencodeDisconnected/));
-});

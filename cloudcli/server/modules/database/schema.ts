@@ -422,8 +422,8 @@ CREATE TABLE IF NOT EXISTS task_roles (
     effort TEXT,
     fast_mode INTEGER NOT NULL DEFAULT 0,
     agents TEXT NOT NULL DEFAULT '[]',
-    -- JSON array of TaskDiscipline ids ordered by priority; NULL on legacy rows.
-    disciplines TEXT,
+    work_core_count INTEGER NOT NULL DEFAULT 1,
+    max_concurrency INTEGER NOT NULL DEFAULT 3,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
@@ -472,8 +472,6 @@ CREATE TABLE IF NOT EXISTS work_items (
     dependencies TEXT NOT NULL DEFAULT '[]',
     -- Required shape of the returned result.
     result_format TEXT,
-    -- Planned work discipline (design, implement, diagnose, ...); NULL on legacy items.
-    discipline TEXT,
     -- 1 when the worker may write the repository (it then gets its own worktree).
     can_modify_repo INTEGER NOT NULL DEFAULT 1,
     -- pending | running | delivered | accepted | failed | cancelled | interrupted

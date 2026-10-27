@@ -6,14 +6,14 @@ import { getConnection, projectsDb, sessionsDb, taskRoleRequirementsDb, taskRole
 import type { TaskRoleRequirementRow, TaskRoleRow } from '@/modules/database/index.js';
 import { providerModelsService, providerQuotaService, providerTokenUsageService, credentialProfilesService, sessionsService } from '@/modules/providers/index.js';
 import { workItemsService } from '@/modules/tasks/work-items.module.js';
-import { ROLE_ANIMALS, ROLE_PRESETS, normalizeDisciplines, readTaskRoleSnapshot, roleAgentChain } from '@/modules/tasks/role-presets.js';
+import { ROLE_ANIMALS, ROLE_PRESETS, readTaskRoleSnapshot, roleAgentChain } from '@/modules/tasks/role-presets.js';
 import {
   chatRunRegistry,
   isExternalSessionBusy,
   runDetachedChatTurn,
 } from '@/modules/websocket/index.js';
 import type { ProviderRuntimeGateway } from '@/modules/websocket/index.js';
-import type { AgentRequirement, CredentialProfileKind, LLMProvider, NormalizedMessage, PermissionMode, RoleAgentConfig, TaskCostView, TaskDiscipline, TaskRoleDetail, TaskPipelineView, TaskRoleTemplate, TaskDefaultAgent, WorkItemView } from '@/shared/types.js';
+import type { AgentRequirement, CredentialProfileKind, LLMProvider, NormalizedMessage, PermissionMode, RoleAgentConfig, TaskCostView, TaskRoleDetail, TaskPipelineView, TaskRoleTemplate, TaskDefaultAgent, WorkItemView } from '@/shared/types.js';
 import { taskSkillService } from '@/modules/tasks/services/task-skill.service.js';
 // Office memory mirrors agent handoffs into the vault/wiki; imported through its barrel.
 import type { OfficeMemoryService } from '@/modules/office-memory/index.js';
@@ -53,8 +53,6 @@ const autoRecoveryAt = new Map<string, number>();
 const AUTO_RECOVERY_INTERVAL_MS = 60_000;
 /** Bounds how many times the lead automatically re-plans or re-runs a failed unit. */
 const AUTO_RECOVERY_MAX_ATTEMPTS = 3;
-/** Bounds automatic integration attempts for the same set of deliveries. */
-const AUTO_INTEGRATION_MAX_ATTEMPTS = 3;
 const AUTOMATIC_ERROR_MESSAGES: Record<string, string> = {
   WORK_PLAN_NOT_STARTED: '规划未能启动，请检查 Agent 连接后重试。',
   WORK_PLAN_UNPARSEABLE: 'Agent 返回的分工方案无法读取，请重试。',
@@ -68,17 +66,7 @@ const AUTOMATIC_ERROR_MESSAGES: Record<string, string> = {
 };
 
 function toRoleView(row: TaskRoleRow): TaskRoleTemplate {
-  return { roleId: row.role_id, projectId: row.project_id || null, name: row.name, responsibility: row.responsibility, note: row.note, credentialId: row.credential_id, kind: row.kind, presetId: row.preset_id, animalId: row.animal_id, accessory: row.accessory, level: row.level, provider: row.provider, model: row.model, openCodeServerId: row.open_code_server_id, effort: row.effort, fastMode: Boolean(row.fast_mode), agents: parseRoleAgents(row.agents), disciplines: parseRoleDisciplines(row.disciplines), createdAt: row.created_at, updatedAt: row.updated_at };
-}
-
-/** Parses a persisted discipline order; malformed legacy values mean no preference. */
-function parseRoleDisciplines(raw: string | null | undefined): TaskDiscipline[] {
-  if (!raw) return [];
-  try {
-    return normalizeDisciplines(JSON.parse(raw));
-  } catch {
-    return [];
-  }
+  return { roleId: row.role_id, projectId: row.project_id || null, name: row.name, responsibility: row.responsibility, note: row.note, credentialId: row.credential_id, kind: row.kind, presetId: row.preset_id, animalId: row.animal_id, accessory: row.accessory, level: row.level, provider: row.provider, model: row.model, openCodeServerId: row.open_code_server_id, effort: row.effort, fastMode: Boolean(row.fast_mode), agents: parseRoleAgents(row.agents), workCoreCount: row.work_core_count ?? 1, maxConcurrency: row.max_concurrency ?? 3, createdAt: row.created_at, updatedAt: row.updated_at };
 }
 
 /** Parses a persisted role Agent chain, keeping only usable entries. */
@@ -152,9 +140,12 @@ function effectiveRoleModel(role: TaskRoleTemplate, agent: TaskDefaultAgent, use
   return null;
 }
 
-type RoleInput = Pick<TaskRoleTemplate, 'provider'> & Partial<Pick<TaskRoleTemplate, 'name' | 'responsibility' | 'note' | 'credentialId' | 'kind' | 'presetId' | 'animalId' | 'accessory' | 'level' | 'model' | 'openCodeServerId' | 'effort' | 'fastMode' | 'projectId' | 'agents' | 'disciplines'>>;
+type RoleInput = Pick<TaskRoleTemplate, 'provider'> & Partial<Pick<TaskRoleTemplate, 'name' | 'responsibility' | 'note' | 'credentialId' | 'kind' | 'presetId' | 'animalId' | 'accessory' | 'level' | 'model' | 'openCodeServerId' | 'effort' | 'fastMode' | 'projectId' | 'agents' | 'workCoreCount' | 'maxConcurrency'>>;
 
 function normalizeRole(input: RoleInput, current?: TaskRoleRow): Omit<TaskRoleRow, 'created_at' | 'updated_at'> {
+  const workCoreCount = input.workCoreCount ?? current?.work_core_count ?? 1;
+  const maxConcurrency = input.maxConcurrency ?? current?.max_concurrency ?? 3;
+  if (![workCoreCount, maxConcurrency].every((value) => Number.isInteger(value) && value >= 1 && value <= 64) || workCoreCount > maxConcurrency) throw new AppError('工作核心数应为 1 到最大并发数之间的整数，最大并发数不超过 64。', { code: 'INVALID_TASK_ROLE', statusCode: 400 });
   const preset = input.presetId ? ROLE_PRESETS.find((entry) => entry.id === input.presetId) : undefined;
   if (input.presetId && !preset) throw new AppError('未知角色职务。', { code: 'INVALID_TASK_ROLE', statusCode: 400 });
 
@@ -205,14 +196,6 @@ function normalizeRole(input: RoleInput, current?: TaskRoleRow): Omit<TaskRoleRo
   const agents = provider
     ? [primary, ...(inputChain ?? []).slice(1)]
     : [];
-  // A stored order (including an explicit empty list) wins over the preset
-  // default, so clearing a built-in role's priorities is persisted rather than
-  // silently restored.
-  const disciplines = input.disciplines !== undefined
-    ? normalizeDisciplines(input.disciplines)
-    : current?.disciplines !== null && current?.disciplines !== undefined
-      ? parseRoleDisciplines(current.disciplines)
-      : preset?.disciplines ?? [];
   return {
     role_id: current?.role_id ?? randomUUID(), project_id: current?.project_id ?? input.projectId ?? '',
     user_id: current?.user_id ?? null, name,
@@ -223,7 +206,7 @@ function normalizeRole(input: RoleInput, current?: TaskRoleRow): Omit<TaskRoleRo
     open_code_server_id: openCodeServerId,
     effort, fast_mode: Number(fastMode),
     agents: JSON.stringify(provider ? agents : []),
-    disciplines: JSON.stringify(disciplines),
+    work_core_count: workCoreCount, max_concurrency: maxConcurrency,
   };
 }
 
@@ -789,13 +772,24 @@ export function createTasksService(overrides: { prepareTarget?: typeof sessionsS
     const agents = rawAgents && rawAgents.length > 0
       ? rawAgents
       : (provider ? [{ provider, credentialId, model, openCodeServerId, effort, fastMode }] : []);
-    return { provider, credentialId, model, openCodeServerId, effort, fastMode, agents };
+    // Legacy preferences predate global limits; keep scheduler defaults without
+    // surfacing NaN or invalid persisted values.
+    const maxConcurrency = Number.isInteger(stored?.maxConcurrency) && Number(stored?.maxConcurrency) >= 1 && Number(stored?.maxConcurrency) <= 64
+      ? Number(stored?.maxConcurrency)
+      : 3;
+    const requestedCore = Number.isInteger(stored?.workCoreCount) && Number(stored?.workCoreCount) >= 1 && Number(stored?.workCoreCount) <= 64
+      ? Number(stored?.workCoreCount)
+      : 1;
+    return { provider, credentialId, model, openCodeServerId, effort, fastMode, workCoreCount: Math.min(requestedCore, maxConcurrency), maxConcurrency, agents };
   },
 
   /** Saves the shared agent configuration without rewriting active task snapshots. */
   setDefaultAgent(userId: number, input: Partial<TaskDefaultAgent>): TaskDefaultAgent {
     const current = this.getDefaultAgent(userId);
     const agent = { ...current, ...Object.fromEntries(Object.entries(input).filter(([, value]) => value !== undefined)) };
+    if (![agent.workCoreCount, agent.maxConcurrency].every((value) => Number.isInteger(value) && value >= 1 && value <= 64) || agent.workCoreCount > agent.maxConcurrency) {
+      throw new AppError('工作核心数应为 1 到最大并发数之间的整数，最大并发数不超过 64。', { code: 'INVALID_TASK_ROLE', statusCode: 400 });
+    }
 
     // When an ordered Agent chain is explicitly provided, align the primary scalar properties with agents[0]
     if (Array.isArray(input.agents)) {
@@ -846,21 +840,10 @@ export function createTasksService(overrides: { prepareTarget?: typeof sessionsS
     const builtins = ROLE_PRESETS.map((preset): TaskRoleTemplate => {
       const roleId = `${builtinPrefix}${preset.id}`;
       const row = rows.find((entry) => entry.role_id === roleId);
-      if (!row) {
-        return {
-          roleId, builtin: true, agentOverride: false, projectId: null, presetId: preset.id,
-          name: preset.name, responsibility: preset.responsibility, note: '', kind: preset.kind, animalId: preset.animalId,
-          disciplines: preset.disciplines, ...agent, createdAt: '', updatedAt: '',
-        };
-      }
-      const view = toRoleView(row);
-      return {
-        ...view,
-        // Legacy rows have no stored order yet; show the job's preset order.
-        disciplines: row.disciplines === null ? preset.disciplines : view.disciplines,
-        ...(row.agent_override ? {} : { ...agent, agents: agent.agents }),
-        builtin: true,
-        agentOverride: Boolean(row.agent_override),
+      return row ? { ...toRoleView(row), ...(row.agent_override ? {} : { ...agent, agents: agent.agents }), builtin: true, agentOverride: Boolean(row.agent_override) } : {
+        roleId, builtin: true, agentOverride: false, projectId: null, presetId: preset.id,
+        name: preset.name, responsibility: preset.responsibility, note: '', kind: preset.kind, animalId: preset.animalId,
+        ...agent, createdAt: '', updatedAt: '',
       };
     });
     return [...builtins, ...rows.filter((row) => !row.role_id.startsWith(builtinPrefix)).map((row) => ({ ...toRoleView(row), builtin: false, agentOverride: true }))].map((role) => ({ ...role, effectiveModel: effectiveRoleModel(role, agent, userId) }));
@@ -885,15 +868,12 @@ export function createTasksService(overrides: { prepareTarget?: typeof sessionsS
     const changes = Object.fromEntries(Object.entries(input).filter(([, value]) => value !== undefined));
     if (input.provider !== undefined && input.provider !== 'opencode' && input.credentialId === undefined) changes.credentialId = null;
     if (input.credentialId && input.credentialId !== role.credentialId && input.model === undefined) changes.model = null;
-    const hasAgentChanges = ['provider', 'model', 'openCodeServerId', 'credentialId', 'effort', 'fastMode', 'agents'].some((key) => key in changes);
+    const hasAgentChanges = ['provider', 'model', 'openCodeServerId', 'credentialId', 'effort', 'fastMode', 'agents', 'workCoreCount', 'maxConcurrency'].some((key) => key in changes);
     const row = normalizeRole({ ...role, model: role.agentOverride === false ? null : role.model, ...changes, ...(input.useDefaultAgent ? this.getDefaultAgent(userId) : {}) }, current ?? undefined);
     row.role_id = roleId;
     row.user_id = userId;
     row.agent_override = role.builtin ? input.useDefaultAgent ? 0 : hasAgentChanges ? 1 : Number(role.agentOverride) : 1;
     if (current) taskRolesDb.update(row); else taskRolesDb.create(row);
-    // Discipline edits apply to active task snapshots so the current task's
-    // planning and dispatch see the new order; archived tasks keep their history.
-    if (input.disciplines !== undefined) tasksDb.syncRoleDisciplines(userId, roleId, normalizeDisciplines(input.disciplines));
     return this.listRoles(userId).find((entry) => entry.roleId === roleId)!;
   },
 
@@ -987,10 +967,7 @@ export function createTasksService(overrides: { prepareTarget?: typeof sessionsS
     const windows = role.credentialId
       ? profileQuota?.status === 'available' ? profileQuota.windows : []
       : role.provider === 'codex' ? (snapshot?.codex.available ? snapshot.codex.limits.flatMap((limit) => [limit.primary, limit.secondary].filter((window) => window !== null)) : [])
-      // The Go windows belong to the host's OpenCode account and cover every
-      // local instance, so any role on this machine spends them regardless of
-      // the model or service instance it pins.
-      : role.provider === 'opencode' && snapshot?.opencode.goAccounts.length === 1 && snapshot.opencode.goAccounts[0].status === 'available' ? snapshot.opencode.goAccounts[0].windows : [];
+      : !role.openCodeServerId && snapshot?.opencode.goAccounts.length === 1 && snapshot.opencode.goAccounts[0].status === 'available' && (role.model ?? role.effectiveModel)?.startsWith('opencode-go/') ? snapshot.opencode.goAccounts[0].windows : [];
     if (windows.length) {
       const worst = [...windows].sort((a, b) => b.usedPercent - a.usedPercent)[0];
       const fatiguePercent = Math.max(0, Math.min(100, worst.usedPercent));
@@ -1128,7 +1105,7 @@ export function createTasksService(overrides: { prepareTarget?: typeof sessionsS
         if (created.model) providerModelsService.setSessionModel(provider, created.sessionId, created.model);
         if (lead?.effort) providerModelsService.setSessionEffort(provider, created.sessionId, lead.effort);
         tasksDb.recordEvent({ taskId, executionId: created.sessionId, type: 'task_created', payload: { title, goal: input.goal, roleIds, attachments, role: lead ?? null, roleConfiguration: roleConfiguration ?? null, roleConfigurations } });
-        for (const role of selectedRoles.filter((item) => item.kind === 'worker')) scheduler.createWorkItem(taskId, { roleId: role.roleId, title: role.name, goal: `${input.goal}\n\n职责：${role.responsibility}`, discipline: role.disciplines?.[0], provider: role.provider!, model: role.model ?? undefined, openCodeServerId: role.openCodeServerId ?? undefined });
+        for (const role of selectedRoles.filter((item) => item.kind === 'worker')) scheduler.createWorkItem(taskId, { roleId: role.roleId, title: role.name, goal: `${input.goal}\n\n职责：${role.responsibility}`, provider: role.provider!, model: role.model ?? undefined, openCodeServerId: role.openCodeServerId ?? undefined });
       })();
     } catch (error) {
       sessionsDb.deleteSessionById(created.sessionId);
@@ -1167,7 +1144,7 @@ export function createTasksService(overrides: { prepareTarget?: typeof sessionsS
     if (!role.provider) throw new AppError('请先为该角色配置 Agent 或 API Key。', { code: 'TASK_ROLE_AGENT_REQUIRED', statusCode: 409 });
     if (view.status === 'completed') tasksDb.setTaskStatus(taskId, 'active');
     tasksDb.setSelectedRoles(taskId, [...selected, role]);
-    scheduler.createWorkItem(taskId, { roleId: role.roleId, title: role.name, goal: `${view.goal ?? ''}\n\n职责：${role.responsibility}`, discipline: role.disciplines?.[0], provider: role.provider, model: role.model ?? undefined, openCodeServerId: role.openCodeServerId ?? undefined });
+    scheduler.createWorkItem(taskId, { roleId: role.roleId, title: role.name, goal: `${view.goal ?? ''}\n\n职责：${role.responsibility}`, provider: role.provider, model: role.model ?? undefined, openCodeServerId: role.openCodeServerId ?? undefined });
     tasksDb.recordEvent({ taskId, type: 'employee_joined', payload: { roleId: role.roleId, name: role.name, animalId: role.animalId, accessory: role.accessory ?? 'auto', level: role.level ?? 1 } });
     return this.getTaskView(taskId);
   },
@@ -1191,16 +1168,7 @@ export function createTasksService(overrides: { prepareTarget?: typeof sessionsS
    */
   async autoRecoverFailedTasks(runtime?: ProviderRuntimeGateway): Promise<number> {
     let recovered = 0;
-    // The global worker cap is shared by every task. Prefer tasks with fewer
-    // running workers so one busy task cannot monopolize every free slot and
-    // starve a queued task forever.
-    const runningByTask = new Map<string, number>();
-    for (const item of workItemsDb.listRunningWorkItems()) runningByTask.set(item.task_id, (runningByTask.get(item.task_id) ?? 0) + 1);
-    const rows = tasksDb.listTasks({ origin: 'office' }).sort((left, right) =>
-      (runningByTask.get(left.task_id) ?? 0) - (runningByTask.get(right.task_id) ?? 0)
-      || String(right.updated_at ?? right.created_at).localeCompare(String(left.updated_at ?? left.created_at))
-      || right.task_id.localeCompare(left.task_id));
-    for (const row of rows) {
+    for (const row of tasksDb.listTasks({ origin: 'office' })) {
       if (row.status === 'archived' || row.status === 'completed' || row.user_id == null) continue;
       const view = this.getTaskView(row.task_id);
       if (view.isRunning) continue;
@@ -1246,63 +1214,19 @@ export function createTasksService(overrides: { prepareTarget?: typeof sessionsS
       const currentItems = scheduler.listWorkItems(row.task_id, { currentPlanOnly: true });
       for (const item of currentItems.filter((entry) => entry.status === 'failed')) {
         if (!this.recoveryDue(`item:${item.workItemId}`)) continue;
-        // A provider turn can finish successfully after a transient stream
-        // failure already marked the run failed. Publish that completed work
-        // instead of rerunning the item from scratch.
-        if (await scheduler.adoptLateSuccess(item.workItemId)) { recovered += 1; continue; }
-        // A BLOCKED owner report waits for the user; only an explicit retry
-        // recorded after it clears that wait.
-        const latestCoordinationOutcome = [...view.timeline].reverse().find((entry) => entry.workItemId === item.workItemId && ['work_item_coordination_blocked', 'work_item_coordination_completed', 'work_item_coordination_failed'].includes(entry.type));
-        if (latestCoordinationOutcome?.type === 'work_item_coordination_blocked' && !view.timeline.some((entry) => entry.workItemId === item.workItemId && entry.type === 'work_item_retried' && entry.eventId > latestCoordinationOutcome.eventId)) continue;
         // The role's ordered Agent chain advances to the next backup when the current one failed.
         const role = view.selectedRoles?.find((entry) => entry.roleId === item.roleId);
         const chain = roleAgentChain(role, defaultAgents);
-        const currentIndex = chain.findIndex((agent) => agent.provider === item.provider && (agent.credentialId ?? null) === (item.credentialId ?? null) && (!agent.openCodeServerId || !item.openCodeServerId || agent.openCodeServerId === item.openCodeServerId));
+        const currentIndex = chain.findIndex((agent) => agent.provider === item.provider && (agent.credentialId ?? null) === (item.credentialId ?? null) && (agent.openCodeServerId ?? null) === (item.openCodeServerId ?? null));
         // A Git/preflight failure has not exercised the provider. Keep that
         // Agent selected instead of exhausting unrelated backup Agents.
         const next = item.runAttempts > 0 && currentIndex >= 0 ? chain[currentIndex + 1] : undefined;
         const maxAttempts = Math.max(AUTO_RECOVERY_MAX_ATTEMPTS, chain.length);
-        // Count only attempts made since the last owner coordination. The owner
-        // may resolve a structural blocker (for example a dependency conflict),
-        // which must not leave the item permanently marked as retry-exhausted.
-        // Start failures and failed recovery calls have no provider run, so they
-        // are counted separately from runAttempts.
-        const latestCoordination = [...view.timeline].reverse().find((entry) => entry.workItemId === item.workItemId && entry.type === 'work_item_coordination_started');
-        const attemptsAtCoordination = Number(latestCoordination?.payload.runAttempts ?? 0);
-        const failuresSinceCoordination = view.timeline.filter((entry) => entry.workItemId === item.workItemId && (!latestCoordination || entry.eventId > latestCoordination.eventId) && (entry.type === 'work_item_recovery_failed' || (entry.type === 'work_item_failed' && entry.payload.error === 'WORK_ITEM_START_FAILED'))).length;
-        const attemptsUsed = Math.max(0, item.runAttempts - attemptsAtCoordination) + failuresSinceCoordination;
-        // An untried backup Agent is always attempted before escalating to the
-        // owner; the attempt cap must not skip the rest of the role's Agent chain.
-        const triedProviders = new Set<string>([item.provider ?? '']);
-        for (const entry of view.timeline) {
-          if (latestCoordination && entry.eventId <= latestCoordination.eventId) continue;
-          if (entry.workItemId !== item.workItemId || !['work_item_started', 'work_item_retried'].includes(entry.type)) continue;
-          const provider = entry.payload.provider;
-          if (typeof provider === 'string') triedProviders.add(provider);
-        }
-        const hasUntriedFallback = Boolean(next && !triedProviders.has(next.provider));
-        if (attemptsUsed >= maxAttempts && !hasUntriedFallback) {
-          // Automatic Agent retries are exhausted. The owner now coordinates:
-          // it inspects the isolated workspace, repairs blockers such as a
-          // dependency merge conflict, and the item is retried afterwards. A
-          // BLOCKED reply means a human decision/permission is genuinely needed.
-          const coordinationAttempts = view.timeline.filter((entry) => entry.workItemId === item.workItemId && entry.type === 'work_item_coordination_started').length;
-          if (coordinationAttempts < 2 && this.recoveryDue(`coordinate:${item.workItemId}`)) {
-            try {
-              const result = await scheduler.coordinateFailedWorkItem(item.workItemId, { userId: row.user_id });
-              if (result.started) recovered += 1;
-            } catch { /* The owner may already be busy; the next maintenance pass retries. */ }
-          }
-          continue;
-        }
-        // A Boss review rework carries concrete feedback; use it once, until the
-        // item has actually been retried with that feedback.
-        const changesRequested = [...view.timeline].reverse().find((entry) => entry.workItemId === item.workItemId && entry.type === 'work_item_changes_requested');
-        const latestRetry = [...view.timeline].reverse().find((entry) => entry.workItemId === item.workItemId && entry.type === 'work_item_retried');
-        const reworkFeedback = changesRequested && (!latestRetry || changesRequested.eventId > latestRetry.eventId) ? changesRequested.payload.feedback : undefined;
+        const preparationFailures = view.timeline.filter((entry) => entry.workItemId === item.workItemId && (entry.type === 'work_item_recovery_failed' || (entry.type === 'work_item_failed' && entry.payload.error === 'WORK_ITEM_START_FAILED'))).length;
+        if (item.runAttempts + preparationFailures >= maxAttempts) continue;
         const retry = next
-          ? { provider: next.provider, model: next.model ?? undefined, credentialId: next.credentialId ?? null, openCodeServerId: next.openCodeServerId ?? undefined, feedback: `${reworkFeedback ? `${String(reworkFeedback)}。` : ''}当前 Agent 额度耗尽或执行失败，已按优先级自动切换到备选 Agent 继续未完成部分，先检查已有成果避免重复。` }
-          : { feedback: reworkFeedback ? String(reworkFeedback) : '上次执行失败，请先检查已有成果和失败原因，再继续完成未完成部分。' };
+          ? { provider: next.provider, model: next.model ?? undefined, credentialId: next.credentialId ?? null, openCodeServerId: next.openCodeServerId ?? undefined, feedback: '当前 Agent 额度耗尽或执行失败，已按优先级自动切换到备选 Agent 继续未完成部分，先检查已有成果避免重复。' }
+          : { feedback: '上次执行失败，请先检查已有成果和失败原因，再继续完成未完成部分。' };
         try {
           await scheduler.retryWorkItem(item.workItemId, retry);
           if (next) tasksDb.recordEvent({ taskId: row.task_id, workItemId: item.workItemId, type: 'work_item_fallback', payload: { from: item.provider, to: next.provider, credentialId: next.credentialId ?? null } });
@@ -1316,35 +1240,6 @@ export function createTasksService(overrides: { prepareTarget?: typeof sessionsS
       const progressed = view.timeline.some((entry) => ['scheduler_configured', 'work_item_started', 'work_item_delivered', 'work_item_failed'].includes(entry.type));
       if (pending && progressed && this.recoveryDue(`dispatch:${row.task_id}`)) {
         try { await scheduler.dispatchTask(row.task_id, { automatic: true }); recovered += 1; } catch { /* A busy project retries on a later pass. */ }
-      }
-
-      // Once every current item is delivered, the owner integrates and verifies
-      // automatically. Manual acceptance is only for genuine decisions, not a
-      // prerequisite for an ordinary task to finish. A failed integration is
-      // retried a bounded number of times; rework instead turns its items back
-      // into failures above so the normal recovery path reruns them.
-      const finalItems = scheduler.listWorkItems(row.task_id, { currentPlanOnly: true });
-      const readyForIntegration = finalItems.length > 0 && finalItems.every((item) => ['delivered', 'accepted'].includes(item.status));
-      if (readyForIntegration && row.status !== 'completed' && !view.isRunning) {
-        const currentIds = new Set(finalItems.map((item) => item.workItemId));
-        const scopedTimeline = view.timeline.filter((entry) => !entry.workItemId || currentIds.has(entry.workItemId));
-        const lastDelivery = [...scopedTimeline].reverse().find((entry) => ['work_item_delivered', 'work_item_accepted', 'work_item_changes_requested'].includes(entry.type));
-        const lastIntegration = [...scopedTimeline].reverse().find((entry) => ['integration_reviewing', 'integration_merging', 'integration_verifying', 'integration_completed', 'integration_failed', 'integration_cancelled', 'integration_rework_required'].includes(entry.type));
-        const failuresSinceDelivery = scopedTimeline.filter((entry) => entry.type === 'integration_failed' && (!lastDelivery || entry.eventId > lastDelivery.eventId) && !String(entry.payload.error ?? '').includes('项目主工作区仍有 Agent 执行')).length;
-        const staleIntegration = !lastIntegration || lastIntegration.eventId < (lastDelivery?.eventId ?? 0);
-        const latestIntegrationFailure = lastIntegration?.type === 'integration_failed' ? lastIntegration : undefined;
-        const integrationFailureMessage = String(latestIntegrationFailure?.payload.error ?? '');
-        const projectBusyFailure = integrationFailureMessage.includes('项目主工作区仍有 Agent 执行');
-        const lastIntegrationCoordination = [...scopedTimeline].reverse().find((entry) => ['integration_coordination_started', 'integration_coordination_completed', 'integration_coordination_blocked', 'integration_coordination_failed'].includes(entry.type));
-        const integrationCoordinationCount = scopedTimeline.filter((entry) => entry.type === 'integration_coordination_started').length;
-        const integrationBlocked = lastIntegrationCoordination?.type === 'integration_coordination_blocked' && Boolean(latestIntegrationFailure) && lastIntegrationCoordination.eventId > (latestIntegrationFailure?.eventId ?? 0);
-        const needsIntegrationCoordination = Boolean(latestIntegrationFailure) && !projectBusyFailure && !integrationBlocked && (!lastIntegrationCoordination || lastIntegrationCoordination.eventId < (latestIntegrationFailure?.eventId ?? 0)) && integrationCoordinationCount < 2;
-        const retryIntegration = Boolean(latestIntegrationFailure) && failuresSinceDelivery < AUTO_INTEGRATION_MAX_ATTEMPTS;
-        if (needsIntegrationCoordination && this.recoveryDue(`coordinate-integration:${row.task_id}`)) {
-          try { const result = await scheduler.coordinateIntegrationFailure(row.task_id, { userId: row.user_id }); if (result.started) recovered += 1; } catch { /* The owner may already be busy. */ }
-        } else if (!integrationBlocked && (staleIntegration || retryIntegration) && this.recoveryDue(`integrate:${row.task_id}`)) {
-          try { const result = await scheduler.integrateTask(row.task_id, { userId: row.user_id }); if (result.started) recovered += 1; } catch { /* Busy integrations retry on a later pass. */ }
-        }
       }
     }
     return recovered;
@@ -1474,6 +1369,32 @@ export function createTasksService(overrides: { prepareTarget?: typeof sessionsS
         if (attachments.length) Object.assign(native, media);
         if (event.payload.mode === 'steer') native.text = 'message_steered';
       } else messages.push({ id: `office-task-event-${event.eventId}`, sessionId, executionId: sessionId, kind: 'text', role: 'user', content, ...(queueOutcome ? { text: queueOutcome } : event.payload.mode === 'steer' ? { text: 'message_steered' } : {}), timestamp: event.createdAt, provider: execution?.provider ?? task.provider ?? 'claude', roleInTask: execution?.role ?? 'main', workItemId: workItem?.workItemId ?? null, authorRoleId: null, authorAnimalId: 'cat', authorNote: '', authorName: '你', ...(execution ? executionSettings(execution, task.timeline, event.createdAt) : { model: null, effort: null, fastMode: null }), ...media });
+    }
+    const statusLabels: Record<string, string> = {
+      auto_configuration_started: '正在评估目标并分配人员', work_planning_started: '正在规划并分配工作',
+      work_item_started: '正在执行工作单', work_item_delivered: '已交付，等待负责人审查',
+      work_item_failed: '执行失败，需要人工处理', work_item_accepted: '已验收工作单',
+      work_item_changes_requested: '要求返工，需要人工处理', integration_reviewing: '正在审查员工交付',
+      integration_merging: '正在整合已验收的交付', integration_verifying: '正在运行整合验证',
+      integration_completed: '审查与验收已完成', integration_failed: '整合或验证失败，需要人工处理',
+      integration_rework_required: '审查要求返工，等待处理', integration_cancelled: '已停止整合',
+      work_plan_failed: '工作规划失败，需要人工处理', scheduler_paused: '调度已暂停，等待处理',
+    };
+    for (const event of task.timeline) {
+      if (!statusLabels[event.type]) continue;
+      const item = task.workItems.find((entry) => entry.workItemId === event.workItemId);
+      const workerEvent = ['work_item_started', 'work_item_delivered', 'work_item_failed'].includes(event.type);
+      const statusSessionId = event.executionId ?? (workerEvent ? item?.assigneeSessionId : task.primarySessionId) ?? task.primarySessionId;
+      if (!statusSessionId || (executionId && statusSessionId !== executionId)) continue;
+      const execution = executions.find((entry) => entry.sessionId === statusSessionId);
+      const recorded = readObjectRecord(event.payload.role) as TaskRoleTemplate | null;
+      const catalog = readTaskRoleSnapshot(JSON.stringify(task.timeline.find((entry) => entry.type === 'auto_task_created')?.payload.roles ?? []));
+      const author = recorded ?? (workerEvent ? task.selectedRoles.find((role) => role.roleId === item?.roleId) : leadRole(task.selectedRoles) ?? catalog.find((role) => role.kind === 'boss'));
+      messages.push({ id: `office-status-${event.eventId}`, sessionId: statusSessionId, executionId: statusSessionId, kind: 'status', role: 'assistant', text: event.type,
+        content: `${statusLabels[event.type]}${item ? `：${item.title}` : ''}`, timestamp: taskTimestamp(event.createdAt),
+        provider: execution?.provider ?? author?.provider ?? task.provider ?? 'claude', roleInTask: execution?.role ?? (workerEvent ? 'worker' : 'main'), workItemId: event.workItemId,
+        authorRoleId: author?.roleId ?? null, authorAnimalId: author?.animalId ?? 'cat', authorNote: author?.note ?? '', authorName: author?.name ?? (workerEvent ? item?.title ?? '员工' : '负责人'),
+        ...(execution ? executionSettings(execution, task.timeline, event.createdAt) : { model: null, effort: null, fastMode: null }) });
     }
     for (const event of task.timeline.filter((entry) => entry.type === 'employee_joined')) {
       const sessionId = event.executionId ?? task.primarySessionId;

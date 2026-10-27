@@ -14,8 +14,8 @@ export { sessionsService } from './services/sessions.service.js';
 // persist per-user read markers and expose the sidebar's unread state.
 export { sessionReadService } from './services/session-read.service.js';
 
-// sessionTranscriptService: Projects flags unavailable history; Tasks reconciles
-// confirmed native successes at startup without replaying worker turns.
+// sessionTranscriptService: used by the Projects payload to flag a sidebar
+// session whose conversation can no longer be read from any provider store.
 export { sessionTranscriptService } from './services/session-transcript.service.js';
 
 // providerTokenUsageService: used by the Tasks work-item scheduler to attribute

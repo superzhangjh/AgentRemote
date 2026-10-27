@@ -67,15 +67,6 @@
 .office-root .office-event-card[data-tone=failed] .office-event-body { background: color-mix(in srgb, #d34a58 7%, var(--office-paper)); }
 .office-root .office-event-card[data-tone=failed] .office-event-heading > strong { color: #c24151; }
 .office-root .office-event-card[data-tone=complete] .office-event-heading > strong { color: #17856b; }
-.office-root .office-event-card[data-tone=waiting] .office-event-body { background: color-mix(in srgb, #d99720 8%, var(--office-paper)); }
-.office-root .office-event-decision { display: grid; gap: 8px; margin-top: 8px; color: var(--office-ink); font-size: 12px; line-height: 1.7; overflow-wrap: anywhere; }
-.office-root .office-event-decision-status { color: #a56a0b; font-size: 12px; }
-.office-root .office-event-decision p { margin: 0; white-space: pre-wrap; }
-.office-root .office-event-decision b { margin-right: 8px; font-weight: 600; }
-.office-root .office-event-decision ul { display: grid; gap: 8px; margin: 4px 0 0; padding-left: 18px; }
-.office-root .office-event-decision li > button { margin-left: 8px; min-height: 32px; color: var(--office-accent); font-size: 12px; }
-.office-root .office-event-decision .office-actions { align-items: center; }
-.office-root .office-event-decision small { color: var(--office-muted); }
 .office-root .office-event-goal { margin: 5px 0 0; font-size: 12px; color: var(--office-muted); }
 .office-root .office-event-delivery, .office-root .office-event-record { border: 0; padding-top: 8px; }
 .office-root .office-delivery-banner { padding: 0; background: transparent; border: 0; }
@@ -140,3 +131,15 @@
 .office-root .office-team-workspace .office-add-role { display: block; }
 .office-root .office-team-workspace .office-team-config { display: inline-flex; }
 .office-root .office-team-workspace .office-add-role > summary, .office-root .office-team-workspace .office-team-config { background: var(--office-paper); min-height: 34px; }
+/* Compact context bar; team details open in the content region. */
+.office-root .office-discussion-workspace { padding-right: 0; }
+.office-root .office-conversation-controls { min-height: 36px; padding-inline: 14px; }
+.office-root .office-controls-toolbar, .office-root .office-team-bar { min-height: 36px; flex-wrap: nowrap; }
+.office-root .office-workspace-tabs { gap: 16px; }
+.office-root .office-workspace-tabs > button { min-height: 36px; height: 36px; padding-block: 0; }
+.office-root .office-workspace-tabs .office-team-tab { display: inline-flex; }
+.office-root .office-team-workspace { display: none; position: static; width: auto; border: 0; border-radius: 0; padding: 14px; }
+.office-root .office-discussion-workspace[data-panel=team] > .office-team-workspace { display: flex; flex: 1; }
+.office-root .office-discussion-workspace[data-panel=team] > .office-chat-room { display: none; }
+.office-root .office-team-section-heading { margin-top: 0; }
+.office-root .office-conversation-notices:empty { display: none; }

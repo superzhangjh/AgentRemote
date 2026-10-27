@@ -13,11 +13,7 @@ import { AppError } from '@/shared/utils.js';
 
 const runtime: ProviderRuntimeGateway = { hasRuntime: () => true, run: async () => undefined, abort: async () => true, resolveToolApproval: () => {}, getPendingApprovalsForSession: () => [] };
 
-type AccountQuotaReader = NonNullable<NonNullable<Parameters<typeof createTasksService>[0]>['getAccountQuota']>;
-
-const defaultAccountQuota: AccountQuotaReader = async () => ({ codex: { available: true, planType: null, limits: [{ id: 'codex', name: 'Codex', primary: { usedPercent: 100, windowDurationMins: 300, resetsAt: 2000 }, secondary: { usedPercent: 100, windowDurationMins: 10080, resetsAt: 3000 } }], resetCredits: null }, opencode: { connected: false, providers: [], goAccounts: [] } });
-
-async function withOffice(run: (fixture: { service: ReturnType<typeof createTasksService>; userId: number; projectId: string; directory: string; projectPath: string }) => Promise<void>, accountQuota: AccountQuotaReader = defaultAccountQuota) {
+async function withOffice(run: (fixture: { service: ReturnType<typeof createTasksService>; userId: number; projectId: string; directory: string; projectPath: string }) => Promise<void>) {
   const previous = process.env.DATABASE_PATH;
   const directory = await mkdtemp(path.join(tmpdir(), 'office-features-'));
   closeConnection();
@@ -31,7 +27,7 @@ async function withOffice(run: (fixture: { service: ReturnType<typeof createTask
   const service = createTasksService({ memory: noopOfficeMemoryService,
     prepareTarget: async (input) => ({ ...input, credentialId: input.credentialId ?? undefined }),
     getSessionTokenUsage: async () => ({ used: 120 }),
-    getAccountQuota: accountQuota,
+    getAccountQuota: async () => ({ codex: { available: true, planType: null, limits: [{ id: 'codex', name: 'Codex', primary: { usedPercent: 100, windowDurationMins: 300, resetsAt: 2000 }, secondary: { usedPercent: 100, windowDurationMins: 10080, resetsAt: 3000 } }], resetCredits: null }, opencode: { connected: false, providers: [], goAccounts: [] } }),
   });
   try { await run({ service, userId, projectId, directory, projectPath }); } finally {
     closeConnection();
@@ -171,43 +167,6 @@ test('role details attribute usage per project, derive real recovery, and pipeli
     assert.equal(pipeline.nodes[0].note, '检查回归');
     assert.deepEqual(pipeline.nodes[1].dependencies, ['node-1']);
   });
-});
-
-test('an OpenCode role on the default instance reads the host Go quota without a Go model', async () => {
-  await withOffice(async ({ service, userId, projectPath }) => {
-    const boss = service.updateRole(userId, service.listRoles(userId).find((role) => role.kind === 'boss')!.roleId, { provider: 'opencode', model: null });
-    sessionsDb.createAppSession('go-main', 'opencode', projectPath, '负责人');
-    tasksDb.createTask({ taskId: 'go-task', userId, projectPath, primarySessionId: 'go-main', provider: 'opencode', origin: 'office', selectedRoles: [boss] });
-    tasksDb.assignSessionToTask('go-main', 'go-task', 'main');
-
-    const detail = await service.getRoleDetail(userId, boss.roleId);
-    assert.equal(detail.quota.source, 'opencode');
-    assert.equal(detail.quota.fatiguePercent, 60);
-    assert.equal(detail.quota.state, 'ready');
-
-    // A pinned local service still spends the same host account.
-    service.updateRole(userId, boss.roleId, { openCodeServerId: 'service:agentremote-cli' });
-    assert.equal((await service.getRoleDetail(userId, boss.roleId)).quota.state, 'ready');
-  }, async () => ({
-    codex: { available: false, limits: [], resetCredits: null },
-    opencode: { connected: true, providers: ['opencode-go'], goAccounts: [{ label: 'OpenCode · AgentRemote CLI', status: 'available', windows: [{ id: 'rolling', usedPercent: 60, resetsAt: 4000 }] }] },
-  }));
-});
-
-test('two connected Go accounts leave the role quota unknown', async () => {
-  await withOffice(async ({ service, userId, projectPath }) => {
-    const boss = service.updateRole(userId, service.listRoles(userId).find((role) => role.kind === 'boss')!.roleId, { provider: 'opencode' });
-    sessionsDb.createAppSession('two-main', 'opencode', projectPath, '负责人');
-    tasksDb.createTask({ taskId: 'two-task', userId, projectPath, primarySessionId: 'two-main', provider: 'opencode', origin: 'office', selectedRoles: [boss] });
-    tasksDb.assignSessionToTask('two-main', 'two-task', 'main');
-    assert.equal((await service.getRoleDetail(userId, boss.roleId)).quota.state, 'unknown');
-  }, async () => ({
-    codex: { available: false, limits: [], resetCredits: null },
-    opencode: { connected: true, providers: ['opencode-go'], goAccounts: [
-      { label: 'OpenCode · Desktop', status: 'available', windows: [{ id: 'rolling', usedPercent: 20, resetsAt: 1000 }] },
-      { label: 'OpenCode · AgentRemote CLI', status: 'available', windows: [{ id: 'rolling', usedPercent: 60, resetsAt: 2000 }] },
-    ] },
-  }));
 });
 
 test('task CRUD checks active workers and keeps independent session history after delete', async () => {

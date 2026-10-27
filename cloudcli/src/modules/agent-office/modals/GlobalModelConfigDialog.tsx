@@ -4,6 +4,7 @@ import { SlidersHorizontal, X } from 'lucide-react';
 import { Dialog, DialogContent, DialogTitle } from '@/shared/ui';
 import { api, readApiJson } from '@/shared/api';
 import type { CredentialProfile, RoleAgentConfig, TaskDefaultAgent } from '@/shared/types';
+import { AgentConcurrencyFields } from '@/modules/agent-office/modals/AgentFields';
 import { RoleAgentChain, type AgentChainDraft } from '@/modules/agent-office/modals/RoleAgentChain';
 
 function toDraft(config: RoleAgentConfig): AgentChainDraft {
@@ -48,26 +49,34 @@ export function GlobalModelConfigDialog({
   const [chain, setChain] = useState<AgentChainDraft[]>([]);
   // Loading prevents edits until the saved global configuration arrives.
   const [loading, setLoading] = useState(false);
+  // A failed fetch must not allow an empty draft to replace the saved Agent chain.
+  const [loaded, setLoaded] = useState(false);
   // Lock the draft while its save request is pending.
   const [saving, setSaving] = useState(false);
   // Request failures remain visible without discarding changes.
   const [error, setError] = useState<string | null>(null);
   // A valid preferred Agent is required before a nonempty configuration can save.
   const [ready, setReady] = useState(false);
+  // Preserve parallel worker edits independently of model and backup selection.
+  const [limits, setLimits] = useState({ core: 1, maximum: 3 });
+  // Track numeric validation before permitting a save.
+  const [limitsReady, setLimitsReady] = useState(true);
 
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
     setLoading(true);
+    setLoaded(false);
     setReady(false);
     setError(null);
 
     void api.tasks
       .defaultAgent()
       .then(readApiJson<{ data: TaskDefaultAgent }>)
-      .then((res: { data: TaskDefaultAgent }) => {
+      .then((res) => {
         if (cancelled) return;
         const agent = res.data;
+        setLimits({ core: agent.workCoreCount ?? 1, maximum: agent.maxConcurrency ?? 3 });
         const rawAgents = Array.isArray(agent?.agents) && agent.agents.length > 0
           ? agent.agents
           : agent?.provider
@@ -81,6 +90,7 @@ export function GlobalModelConfigDialog({
             }]
           : [];
         setChain(rawAgents.map(toDraft));
+        setLoaded(true);
       })
       .catch((err: unknown) => {
         if (!cancelled) {
@@ -97,6 +107,7 @@ export function GlobalModelConfigDialog({
   }, [open]);
 
   const handleSave = async () => {
+    if (saving || loading || !loaded || !limitsReady || (chain.length > 0 && !ready)) return;
     setSaving(true);
     setError(null);
     try {
@@ -104,6 +115,8 @@ export function GlobalModelConfigDialog({
       const targetAgents = validDrafts.map(toConfig);
 
       const payload = {
+        workCoreCount: limits.core,
+        maxConcurrency: limits.maximum,
         agents: targetAgents,
         provider: targetAgents[0]?.provider ?? null,
         model: targetAgents[0]?.model ?? null,
@@ -113,7 +126,7 @@ export function GlobalModelConfigDialog({
         fastMode: targetAgents[0]?.fastMode ?? false,
       };
 
-      await api.tasks.updateDefaultAgent(payload);
+      await api.tasks.updateDefaultAgent(payload).then(readApiJson);
       onSaved?.();
       onClose();
     } catch (err: unknown) {
@@ -151,6 +164,7 @@ export function GlobalModelConfigDialog({
                 onChange={setChain}
                 onReady={setReady}
               />
+              <AgentConcurrencyFields core={limits.core} maximum={limits.maximum} disabled={saving} onChange={(core, maximum) => setLimits({ core, maximum })} onReady={setLimitsReady} />
               {error && <div className="office-error" role="alert">{error}</div>}
             </>
           )}
@@ -164,7 +178,7 @@ export function GlobalModelConfigDialog({
             type="button"
             className="primary"
             onClick={handleSave}
-            disabled={saving || loading || (chain.length > 0 && !ready)}
+            disabled={saving || loading || !loaded || !limitsReady || (chain.length > 0 && !ready)}
           >
             {saving ? '保存中…' : '保存全局配置'}
           </button>

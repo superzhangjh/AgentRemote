@@ -456,9 +456,10 @@ async function startServer() {
             // synchronously, so it must run before the scheduled-message poll
             // below can claim the same session.
             resumeInterruptedChatRuns(providerRuntimeService);
-            // Reconcile native successes before marking uncertain workers
-            // interrupted; recovery never replays delegated model turns.
-            const interruptedWorkItems = await workItemsService.recoverOnStartup();
+            // Delegated worker turns are deliberately non-resumable, so mark
+            // the items that were running as interrupted instead of replaying
+            // file changes that may already have been applied.
+            const interruptedWorkItems = workItemsService.recoverOnStartup();
             if (interruptedWorkItems > 0) {
                 console.log(`[Tasks] Marked ${interruptedWorkItems} interrupted work item(s) for review`);
             }

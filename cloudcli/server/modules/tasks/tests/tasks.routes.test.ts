@@ -17,20 +17,16 @@ const tasksService = createTasksService({ memory: noopOfficeMemoryService, prepa
 import { createWorkItemsService } from '@/modules/tasks/services/work-items.service.js';
 import { workItemsService } from '@/modules/tasks/work-items.module.js';
 import type { ProviderRuntimeGateway } from '@/modules/websocket/index.js';
-import { AppError, createCompleteMessage } from '@/shared/utils.js';
+import { AppError } from '@/shared/utils.js';
 import { getGlobalImageAssetsDir } from '@/shared/image-attachments.js';
 
 /**
- * Runtime stub: the switch dispatches its handoff turn detached, so this
- * resolves like a real runtime does — after emitting its terminal `complete`.
- * A silent stub is reported as a failed turn, which would roll a completed
- * switch back and make the route assertions inspect the source session.
+ * Runtime stub: the switch dispatches its handoff turn detached, so this only
+ * has to resolve for the fire-and-forget promise to settle.
  */
 const fakeRuntime: ProviderRuntimeGateway = {
   hasRuntime: () => true,
-  run: async (provider, _command, _options, writer) => {
-    writer.send(createCompleteMessage({ provider, exitCode: 0 }));
-  },
+  run: async () => undefined,
   abort: async () => true,
   resolveToolApproval: () => {},
   getPendingApprovalsForSession: () => [],
@@ -295,10 +291,7 @@ test('role presets expose animal catalog and Codex effort and fast mode reach th
     assert.equal(task.selectedRoles[0].effort, 'high');
     const commands: Array<{ options: Record<string, unknown> }> = [];
     const originalRun = fakeRuntime.run;
-    fakeRuntime.run = async (provider, _command, options, writer) => {
-      commands.push({ options });
-      writer.send(createCompleteMessage({ provider, exitCode: 0 }));
-    };
+    fakeRuntime.run = async (_provider, _command, options) => { commands.push({ options }); };
     try {
       const sent = await fetch(`${baseUrl}/api/tasks/${task.taskId}/message`, { method: 'POST', headers, body: JSON.stringify({ content: '开始工作' }) });
       assert.equal(sent.status, 200);
@@ -350,10 +343,7 @@ test('solo responsibility reaches the first agent turn only once', async () => {
     const headers = { 'content-type': 'application/json', 'x-test-user': 'yes' };
     const commands: string[] = [];
     const originalRun = fakeRuntime.run;
-    fakeRuntime.run = async (provider, command, _options, writer) => {
-      commands.push(command);
-      writer.send(createCompleteMessage({ provider, exitCode: 0 }));
-    };
+    fakeRuntime.run = async (_provider, command) => { commands.push(command); };
     try {
       const roleResponse = await fetch(`${baseUrl}/api/tasks/roles`, { method: 'POST', headers, body: JSON.stringify({ projectId: project.project_id, name: '牛马', kind: 'solo', responsibility: '独立设计开发测试', provider: 'codex' }) });
       const roleId = (await roleResponse.json() as { data: { roleId: string } }).data.roleId;
@@ -405,42 +395,30 @@ test('role defaults and built-in overrides are validated, inherited and scoped b
     assert.equal((await reset.json() as { data: { model: string } }).data.model, 'configured-model');
     const invalidFast = await fetch(`${baseUrl}/api/tasks/default-agent`, { method: 'PATCH', headers, body: JSON.stringify({ provider: 'opencode', fastMode: true }) });
     assert.equal(invalidFast.status, 400);
+    const defaultLimits = await fetch(`${baseUrl}/api/tasks/default-agent`, { method: 'PATCH', headers, body: JSON.stringify({ workCoreCount: 2, maxConcurrency: 6 }) });
+    assert.equal(defaultLimits.status, 200);
+    const limitsData = (await defaultLimits.json() as { data: { workCoreCount: number; maxConcurrency: number } }).data;
+    assert.equal(limitsData.workCoreCount, 2);
+    assert.equal(limitsData.maxConcurrency, 6);
+    const inheritedLimits = (await fetch(`${baseUrl}/api/tasks/roles`, { headers }).then((response) => response.json()) as { data: Array<{ builtin: boolean; workCoreCount: number; maxConcurrency: number }> }).data;
+    assert.ok(inheritedLimits.filter((role) => role.builtin).every((role) => role.workCoreCount === 2 && role.maxConcurrency === 6));
+    const invalidLimits = await fetch(`${baseUrl}/api/tasks/default-agent`, { method: 'PATCH', headers, body: JSON.stringify({ workCoreCount: 7, maxConcurrency: 3 }) });
+    assert.equal(invalidLimits.status, 400);
+    const overriddenLimits = await fetch(`${baseUrl}/api/tasks/roles/${frontend.roleId}`, { method: 'PATCH', headers, body: JSON.stringify({ workCoreCount: 3, maxConcurrency: 5 }) });
+    assert.equal(overriddenLimits.status, 200);
+    const ownLimits = (await overriddenLimits.json() as { data: { workCoreCount: number; maxConcurrency: number; agentOverride: boolean } }).data;
+    assert.equal(ownLimits.agentOverride, true);
+    assert.equal(ownLimits.workCoreCount, 3);
+    assert.equal(ownLimits.maxConcurrency, 5);
+    const restoredLimits = await fetch(`${baseUrl}/api/tasks/roles/${frontend.roleId}`, { method: 'PATCH', headers, body: JSON.stringify({ useDefaultAgent: true }) });
+    const restoredData = (await restoredLimits.json() as { data: { workCoreCount: number; maxConcurrency: number } }).data;
+    assert.equal(restoredData.workCoreCount, 2);
+    assert.equal(restoredData.maxConcurrency, 6);
     const custom = await fetch(`${baseUrl}/api/tasks/roles`, { method: 'POST', headers, body: JSON.stringify({ presetId: null, name: '自定义员工', kind: 'worker', responsibility: '自定义工作职责' }) });
     assert.equal(custom.status, 201);
     const customData = (await custom.json() as { data: { model: string | null; effectiveModel: string | null } }).data;
     assert.equal(customData.model, null);
     assert.equal(customData.effectiveModel, 'configured-model');
-  });
-});
-
-test('role discipline priorities validate, default from presets and reach active task snapshots', async () => {
-  await withTasksServer(async (baseUrl) => {
-    const headers = { 'content-type': 'application/json', 'x-test-user': 'yes' };
-    assert.equal((await fetch(`${baseUrl}/api/tasks/default-agent`, { method: 'PATCH', headers, body: JSON.stringify({ provider: 'codex', model: 'discipline-model' }) })).status, 200);
-    const roles = (await fetch(`${baseUrl}/api/tasks/roles`, { headers }).then((response) => response.json()) as { data: Array<{ roleId: string; presetId: string | null; kind: string; disciplines: string[] }> }).data;
-    const boss = roles.find((role) => role.kind === 'boss')!;
-    const backend = roles.find((role) => role.presetId === 'backend')!;
-    assert.deepEqual(backend.disciplines, ['implement', 'diagnose', 'verify'], 'built-in jobs expose their preset order');
-    const project = projectsDb.createProjectPath('/tmp/discipline-project', '职能项目').project!;
-    const taskResponse = await fetch(`${baseUrl}/api/tasks`, { method: 'POST', headers, body: JSON.stringify({ projectId: project.project_id, goal: '实现并排查接口', roleIds: [boss.roleId, backend.roleId] }) });
-    assert.equal(taskResponse.status, 201);
-
-    const saved = await fetch(`${baseUrl}/api/tasks/roles/${backend.roleId}`, { method: 'PATCH', headers, body: JSON.stringify({ disciplines: ['diagnose', 'implement'] }) });
-    assert.equal(saved.status, 200);
-    assert.deepEqual((await saved.json() as { data: { disciplines: string[] } }).data.disciplines, ['diagnose', 'implement']);
-    assert.deepEqual((await fetch(`${baseUrl}/api/tasks/roles`, { headers }).then((response) => response.json()) as { data: Array<{ roleId: string; disciplines: string[] }> }).data.find((role) => role.roleId === backend.roleId)?.disciplines, ['diagnose', 'implement']);
-    const taskId = (await taskResponse.json() as { data: { taskId: string } }).data.taskId;
-    const snapshot = (await fetch(`${baseUrl}/api/tasks/${taskId}`, { headers }).then((response) => response.json()) as { data: { selectedRoles: Array<{ roleId: string; disciplines: string[] }> } }).data;
-    assert.deepEqual(snapshot.selectedRoles.find((role) => role.roleId === backend.roleId)?.disciplines, ['diagnose', 'implement'], 'active task snapshots follow the edit');
-
-    for (const disciplines of [['typo'], ['design', 'design'], ['design', 'implement', 'diagnose', 'verify', 'review', 'research']]) {
-      const invalid = await fetch(`${baseUrl}/api/tasks/roles/${backend.roleId}`, { method: 'PATCH', headers, body: JSON.stringify({ disciplines }) });
-      assert.equal(invalid.status, 400, `${disciplines.join('/')} must be rejected`);
-    }
-    const custom = await fetch(`${baseUrl}/api/tasks/roles`, { method: 'POST', headers, body: JSON.stringify({ presetId: null, name: '排障专员', kind: 'worker', responsibility: '定位并修复缺陷', provider: 'codex', disciplines: ['diagnose', 'verify'] }) });
-    assert.equal(custom.status, 201);
-    assert.deepEqual((await custom.json() as { data: { disciplines: string[] } }).data.disciplines, ['diagnose', 'verify']);
-    assert.deepEqual((await fetch(`${baseUrl}/api/tasks/${taskId}`, { headers }).then((response) => response.json()) as { data: { selectedRoles: Array<{ roleId: string; disciplines: string[] }> } }).data.selectedRoles.find((role) => role.roleId === backend.roleId)?.disciplines, ['diagnose', 'implement'], 'rejected or unrelated edits cannot rewrite the snapshot');
   });
 });
 
