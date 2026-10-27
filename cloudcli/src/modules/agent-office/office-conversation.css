@@ -68,12 +68,13 @@
 .office-root .office-event-card[data-tone=failed] .office-event-heading > strong { color: #c24151; }
 .office-root .office-event-card[data-tone=complete] .office-event-heading > strong { color: #17856b; }
 .office-root .office-event-card[data-tone=waiting] .office-event-body { background: color-mix(in srgb, #d99720 8%, var(--office-paper)); }
-.office-root .office-event-decision { display: grid; gap: 8px; margin-top: 8px; color: var(--office-ink); font-size: 12px; line-height: 1.7; overflow-wrap: anywhere; }
+.office-root .office-event-decision { display: grid; gap: 6px; margin-top: 8px; color: var(--office-ink); font-size: 12px; line-height: 1.7; overflow-wrap: anywhere; }
 .office-root .office-event-decision-status { color: var(--office-ink); font-size: 12px; }
-.office-root .office-event-decision p { margin: 0; white-space: pre-wrap; }
-.office-root .office-event-decision b { margin-right: 8px; font-weight: 600; }
-.office-root .office-event-decision ul { display: grid; gap: 8px; margin: 4px 0 0; padding-left: 18px; }
-.office-root .office-event-decision li > button { margin-left: 8px; min-height: 32px; color: var(--office-accent); font-size: 12px; }
+.office-root .office-event-decision p { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 8px; margin: 0; white-space: pre-wrap; }
+.office-root .office-event-decision b { font-weight: 600; }
+.office-root .office-event-decision ul { display: grid; gap: 6px; margin: 4px 0 0; padding: 0; list-style: none; }
+.office-root .office-decision-option { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; width: 100%; min-width: 0; min-height: 40px; padding: 8px 10px; border: 1px solid var(--office-line); border-radius: 8px; background: var(--office-paper); color: var(--office-ink); font-size: 12px; line-height: 1.6; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+.office-root .office-event-decision .office-decision-option small { color: var(--office-accent); }
 .office-root .office-event-decision .office-actions { align-items: center; }
 .office-root .office-event-decision small { color: var(--office-muted); }
 .office-root .office-event-goal { margin: 5px 0 0; font-size: 12px; color: var(--office-muted); }

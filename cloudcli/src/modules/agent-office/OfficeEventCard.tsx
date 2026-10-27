@@ -55,7 +55,7 @@ type EventCardActions = {
 };
 
 /** Used by AgentOfficeRoute to render one persisted timeline milestone as a chat bubble card. */
-export function OfficeEventCard({ event, task, credentials = [], disabled, decisionPending = false, onAction }: { event: TaskTimelineEntry; task: TaskView; credentials?: CredentialProfile[]; disabled: boolean; decisionPending?: boolean; onAction: EventCardActions }) {
+export function OfficeEventCard({ event, task, credentials = [], disabled, decisionPending = false, runtimeNotice, onAction }: { event: TaskTimelineEntry; task: TaskView; credentials?: CredentialProfile[]; disabled: boolean; decisionPending?: boolean; runtimeNotice?: string; onAction: EventCardActions }) {
   const item: WorkItemView | undefined = event.workItemId ? task.workItems.find((entry) => entry.workItemId === event.workItemId) : undefined;
   const owner: TaskRoleTemplate | undefined = item
     ? task.selectedRoles?.find((role) => item.roleId ? role.roleId === item.roleId : role.kind === 'worker' && role.name === item.title)
@@ -93,9 +93,10 @@ export function OfficeEventCard({ event, task, credentials = [], disabled, decis
       {coordination && !decision && typeof coordinationMessage === 'string' && <p className="office-event-goal">{coordinationMessage}</p>}
       {decision && <div className="office-event-decision">
         <strong className="office-event-decision-status">{decisionPending ? '等待你处理' : '已进入后续处理'}</strong>
-        <p><b>原因</b>{reason || '负责人暂时无法自行解决，需要你确认处理方式。'}</p>
-        <p><b>影响</b>{impact}</p>
-        {suggestions.length > 0 && <div><b>建议处理</b><ul>{suggestions.map((suggestion, index) => <li key={`${index}:${suggestion}`}><span>{suggestion}</span>{decisionPending && onAction.onDecision && <button type="button" disabled={disabled} aria-label={`使用建议 ${index + 1} 回复`} onClick={() => onAction.onDecision!(event.eventId, `关于「${decisionSubject}」的待处理问题，我的决策是：${suggestion}`)}>用此建议回复</button>}</li>)}</ul></div>}
+        {runtimeNotice && decisionPending && <div role="status">{runtimeNotice}</div>}
+        <p><b>原因</b><span>{reason || '负责人暂时无法自行解决，需要你确认处理方式。'}</span></p>
+        <p><b>影响</b><span>{impact}</span></p>
+        {suggestions.length > 0 && <div><b>建议处理</b><ul>{suggestions.map((suggestion, index) => <li key={`${index}:${suggestion}`}>{decisionPending && onAction.onDecision ? <button type="button" className="office-decision-option" disabled={disabled} aria-label={`使用建议 ${index + 1} 回复`} onClick={() => onAction.onDecision!(event.eventId, `关于「${decisionSubject}」的待处理问题，我的决策是：${suggestion}`)}><span>{suggestion}</span><small>填入回复</small></button> : <span>{suggestion}</span>}</li>)}</ul></div>}
         {decisionPending && onAction.onDecision && <div className="office-actions"><button type="button" disabled={disabled} onClick={() => onAction.onDecision!(event.eventId, `关于「${decisionSubject}」的待处理问题，我的决策是：`)}>回复我的决定</button><small>仅填入草稿，确认后发送给负责人。</small></div>}
       </div>}
       {item?.delivery && (event.type === 'work_item_delivered' || (event.type === 'work_item_retried' && item.delivery)) && <div className="office-event-delivery">

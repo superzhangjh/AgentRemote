@@ -10,7 +10,7 @@ import { noopOfficeMemoryService } from '@/modules/office-memory/index.js';
 import { createWorkItemsService } from '@/modules/tasks/services/work-items.service.js';
 import { createTasksService } from '@/modules/tasks/tasks.service.js';
 import type { ProviderRuntimeGateway } from '@/modules/websocket/index.js';
-import { chatRunRegistry } from '@/modules/websocket/index.js';
+import { chatRunRegistry, setExternalSessionActivity } from '@/modules/websocket/index.js';
 import { AppError } from '@/shared/utils.js';
 import { getGlobalImageAssetsDir } from '@/shared/image-attachments.js';
 import { worktreeServices } from '@/modules/worktrees/index.js';
@@ -1125,4 +1125,73 @@ test('a verified work-item decision restarts that item and resumes its paused sc
     finish(resumed.assigneeSessionId!, '完成剩余工作');
     await settle();
   }, { readChangedFiles: async () => '' });
+});
+
+test('validation connection failures keep their real phase and correct legacy dirty-workspace attribution', async () => {
+  await withAutomaticFixture(async ({ service, scheduler, runtime, userId, projectId, turns }) => {
+    const boss = service.listRoles(userId).find((role) => role.kind === 'boss')!;
+    const task = await service.createTask({ userId, projectId, goal: '纠正验证错误归因', roleIds: [boss.roleId] }, runtime);
+    tasksDb.recordEvent({ taskId: task.taskId, executionId: task.primarySessionId, type: 'integration_verifying', payload: {} });
+    const failureEventId = tasksDb.recordEvent({ taskId: task.taskId, executionId: task.primarySessionId, type: 'integration_failed', payload: { error: 'fetch failed' } });
+    tasksDb.recordEvent({ taskId: task.taskId, executionId: task.primarySessionId, type: 'integration_coordination_blocked', payload: { failureEventId, code: 'WORKTREE_TARGET_DIRTY', requiresDecision: true, reason: '错误归因：未提交改动' } });
+    tasksDb.recordEvent({ taskId: task.taskId, type: 'scheduler_paused', payload: {} });
+    await service.autoRecoverFailedTasks(runtime);
+    await service.autoRecoverFailedTasks(runtime);
+    const decisions = service.getTaskView(task.taskId).timeline.filter((event) => event.type === 'integration_coordination_blocked');
+    assert.equal(decisions.length, 2, 'append one corrected decision while retaining the original audit event');
+    assert.equal(decisions[1].payload.code, 'INTEGRATION_MONITOR_DISCONNECTED');
+    assert.equal(decisions[1].payload.phase, 'validation');
+    assert.equal(decisions[1].payload.originalError, 'fetch failed');
+    assert.equal(decisions[1].payload.failureEventId, failureEventId);
+    assert.equal(turns.size, 0, 'correcting feedback never starts or replays the owner');
+    assert.equal((await scheduler.coordinateIntegrationFailure(task.taskId)).started, false);
+  }, { readChangedFiles: async () => ' M unrelated-edit.ts' });
+});
+
+test('task execution status distinguishes a disconnected monitor from native work and from a newer turn', async () => {
+  await withAutomaticFixture(async ({ service, runtime, userId, projectId }) => {
+    const boss = service.listRoles(userId).find((role) => role.kind === 'boss')!;
+    const task = await service.createTask({ userId, projectId, goal: '区分真实执行和连接状态', roleIds: [boss.roleId] }, runtime);
+    const sessionId = task.primarySessionId!;
+    tasksDb.recordEvent({ taskId: task.taskId, executionId: sessionId, type: 'execution_started', payload: {} });
+    const failureEventId = tasksDb.recordEvent({ taskId: task.taskId, type: 'integration_failed', payload: { error: 'fetch failed', phase: 'validation' } });
+    setExternalSessionActivity(sessionId, 'opencode', true);
+    try {
+      let view = service.getTaskView(task.taskId);
+      assert.equal(view.executions.find((execution) => execution.isPrimary)?.status, 'monitoring_disconnected');
+      assert.equal(view.isRunning, true, 'native work must not be hidden by its failed monitor');
+      setExternalSessionActivity(sessionId, 'opencode', false);
+      view = service.getTaskView(task.taskId);
+      assert.equal(view.executions.find((execution) => execution.isPrimary)?.status, 'failed');
+      assert.equal(view.isRunning, false);
+      tasksDb.recordEvent({ taskId: task.taskId, executionId: sessionId, type: 'execution_started', payload: {} });
+      setExternalSessionActivity(sessionId, 'opencode', true);
+      assert.equal(service.getTaskView(task.taskId).executions.find((execution) => execution.isPrimary)?.status, 'running');
+      const staleDecisionId = tasksDb.recordEvent({ taskId: task.taskId, type: 'integration_coordination_blocked', payload: { failureEventId, code: 'WORKTREE_TARGET_DIRTY', requiresDecision: true, reason: '过期的错误归因' } });
+      const sequence = service.getTaskView(task.taskId).sequence;
+      await service.autoRecoverFailedTasks(runtime);
+      assert.equal(service.getTaskView(task.taskId).sequence, sequence, 'reporting must not attach an old failure to a newer active turn');
+      const stale = service.getTaskView(task.taskId).timeline.find((event) => event.eventId === staleDecisionId)!;
+      assert.equal(stale.payload.superseded, true);
+      assert.equal(stale.payload.requiresDecision, false);
+      await assert.rejects(service.sendMessage(task.taskId, { userId, content: '不能回复旧问题', decisionEventId: staleDecisionId }, runtime), (error) => error instanceof AppError && error.code === 'TASK_DECISION_EXPIRED');
+    } finally { setExternalSessionActivity(sessionId, 'opencode', false); }
+  });
+});
+
+test('a coordination-owned native start preserves BLOCKED until an actual agent handoff supersedes its failure', async () => {
+  await withAutomaticFixture(async ({ service, scheduler, runtime, userId, projectId }) => {
+    const boss = service.listRoles(userId).find((role) => role.kind === 'boss')!;
+    const task = await service.createTask({ userId, projectId, goal: '区分协调回复与过期问题', roleIds: [boss.roleId] }, runtime);
+    const failureEventId = tasksDb.recordEvent({ taskId: task.taskId, executionId: task.primarySessionId, type: 'integration_failed', payload: { error: 'merge conflict' } });
+    tasksDb.recordEvent({ taskId: task.taskId, executionId: task.primarySessionId, type: 'integration_coordination_started', payload: {} });
+    tasksDb.recordEvent({ taskId: task.taskId, executionId: task.primarySessionId, type: 'execution_started', payload: {} });
+    const blocked = tasksDb.recordEvent({ taskId: task.taskId, executionId: task.primarySessionId, type: 'integration_coordination_blocked', payload: { failureEventId, reason: '请决定保留哪版实现', requiresDecision: true } });
+    assert.equal(scheduler.getPendingDecision(task.taskId, blocked).eventId, blocked);
+    assert.notEqual(service.getTaskView(task.taskId).timeline.find((event) => event.eventId === blocked)?.payload.superseded, true);
+    tasksDb.recordEvent({ taskId: task.taskId, type: 'agent_switch', payload: {} });
+    const late = tasksDb.recordEvent({ taskId: task.taskId, type: 'integration_coordination_blocked', payload: { failureEventId, reason: '切换后迟写的旧问题', requiresDecision: true } });
+    assert.throws(() => scheduler.getPendingDecision(task.taskId, late), (error) => error instanceof AppError && error.code === 'TASK_DECISION_EXPIRED');
+    assert.equal(service.getTaskView(task.taskId).timeline.find((event) => event.eventId === late)?.payload.superseded, true);
+  });
 });

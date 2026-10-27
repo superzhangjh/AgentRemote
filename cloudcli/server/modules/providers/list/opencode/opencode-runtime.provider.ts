@@ -20,6 +20,55 @@ import { createCompleteMessage, createNormalizedMessage, readOpenCodeContextUsag
 
 type OpenCodeClient = ReturnType<typeof createOpencodeClient>;
 
+/** Runtime and its tests share this read-only monitor; reconnects never submit a second prompt. */
+export async function monitorOpenCodeDesktopTurn(input: {
+  readMessages: () => Promise<AnyRecord>;
+  inspect: (messages: AnyRecord) => boolean;
+  signal: AbortSignal;
+  awaitingApproval: () => boolean;
+  /** A lost prompt response may be observed only after a new matching user message proves acceptance. */
+  confirmPrompt?: (messages: AnyRecord) => boolean;
+  now?: () => number;
+  wait?: (delay: number) => Promise<void>;
+}): Promise<void> {
+  const now = input.now ?? Date.now;
+  const wait = input.wait ?? ((delay: number) => new Promise<void>((resolve) => setTimeout(resolve, delay)));
+  let activeMs = 0;
+  let previousAt = now();
+  let wasWaiting = input.awaitingApproval();
+  let failures = 0;
+  let promptConfirmed = !input.confirmPrompt;
+  let confirmationReads = 0;
+  for (let attempt = 0; !input.signal.aborted; attempt++) {
+    const waiting = input.awaitingApproval();
+    const current = now();
+    // Approval waits, including the interval in which approval is resolved, do not spend the execution limit.
+    if (!waiting && !wasWaiting) activeMs += Math.max(0, current - previousAt);
+    previousAt = current;
+    wasWaiting = waiting;
+    if (activeMs >= 60 * 60 * 1000) throw new Error('OpenCode execution monitoring exceeded one hour of active execution.');
+    let messages: AnyRecord | null = null;
+    try {
+      messages = await input.readMessages();
+      failures = 0;
+    } catch (error) {
+      if (input.signal.aborted) return;
+      const message = error instanceof Error ? error.message : String(error);
+      const cause = readRecord(readRecord(error)?.cause);
+      const code = readString(cause?.code) ?? readString(readRecord(cause?.cause)?.code) ?? readString(readRecord(error)?.code);
+      // A transient read failure does not prove that the native execution stopped.
+      // Never retry a prompt POST here, even if its response was lost.
+      if (!/fetch failed|network|timeout|timed out|ECONNRESET|ECONNREFUSED|ETIMEDOUT|UND_ERR_|OpenCode request failed \((?:408|429|5\d\d)\)/i.test(`${message} ${code ?? ''}`) || ++failures >= 5) throw new Error(`OpenCode execution monitoring disconnected: ${message}${code ? ` (${code})` : ''}. The native Agent may still be running.`, { cause: error });
+    }
+    if (messages && !promptConfirmed) {
+      promptConfirmed = input.confirmPrompt?.(messages) === true;
+      if (!promptConfirmed && ++confirmationReads >= 5) throw new Error('OpenCode execution monitoring disconnected: prompt response was lost and acceptance could not be confirmed. The native Agent may still be running; the prompt was not replayed.');
+    }
+    if (messages && promptConfirmed && input.inspect(messages)) return;
+    await wait(failures ? Math.min(failures * 1000, 5000) : attempt < 20 ? 250 : 1000);
+  }
+}
+
 /** Native SDK parts carry image bytes so remote OpenCode servers can read uploaded images too. */
 async function buildOpenCodeImageParts(images: unknown, cwd: string): Promise<AnyRecord[]> {
   return Promise.all(normalizeImageDescriptors(images).map(async (image) => {
@@ -766,7 +815,12 @@ async function runOpenCodeSession(
         method,
         headers: { ...serverConfig!.headers, ...(body ? { 'Content-Type': 'application/json' } : {}) },
         ...(body ? { body: JSON.stringify(body) } : {}),
-        signal: controller.signal,
+        // Read retries are bounded individually as well as by their retry count.
+        signal: method === 'GET' ? AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]) : controller.signal,
+      }).catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error);
+        const code = readString(readRecord(readRecord(error)?.cause)?.code);
+        throw new Error(`OpenCode ${method} ${path} failed: ${message}${code ? ` (${code})` : ''}`, { cause: error });
       });
       if (!response.ok) {
         throw new Error(`OpenCode request failed (${response.status}): ${await response.text()}`);
@@ -844,12 +898,26 @@ async function runOpenCodeSession(
       const previousMessages = await requestDesktop(`/api/session/${encodeURIComponent(runProviderSessionId)}/message?limit=100`);
       const previousIds = new Set((Array.isArray(previousMessages.data) ? previousMessages.data : [])
         .map((entry) => readString(readRecord(entry)?.id)));
-      await requestDesktop(`/api/session/${encodeURIComponent(runProviderSessionId)}/prompt`, 'POST', { text: promptText });
-      let settled = false;
-      const pollDeadline = Date.now() + 60 * 60 * 1000;
-      for (let attempt = 0; Date.now() < pollDeadline && !settled; attempt++) {
+      let lostPromptResponse = false;
+      try {
+        await requestDesktop(`/api/session/${encodeURIComponent(runProviderSessionId)}/prompt`, 'POST', { text: promptText });
+      } catch (error) {
         if (controller.signal.aborted) return;
-        const messages = await requestDesktop(`/api/session/${encodeURIComponent(runProviderSessionId)}/message?limit=100`);
+        if (!/fetch failed|network|timeout|ECONNRESET|ECONNREFUSED|ETIMEDOUT|UND_ERR_/i.test(error instanceof Error ? error.message : String(error))) throw error;
+        // Sending again could duplicate a native run. Reattach only after the
+        // native transcript proves that this exact prompt was accepted.
+        lostPromptResponse = true;
+      }
+      let settled = false;
+      await monitorOpenCodeDesktopTurn({
+        signal: controller.signal,
+        awaitingApproval: () => permissions.listPending(finalSessionId()).length > 0,
+        ...(lostPromptResponse ? { confirmPrompt: (messages: AnyRecord) => (Array.isArray(messages.data) ? messages.data : []).some((entry) => {
+          const message = readRecord(entry);
+          return message?.type === 'user' && !previousIds.has(readString(message.id)) && (Array.isArray(message.content) ? message.content : []).filter((part) => readRecord(part)?.type === 'text').map((part) => String(readRecord(part)?.text ?? '')).join('\n').trim() === promptText.trim();
+        }) } : {}),
+        readMessages: () => requestDesktop(`/api/session/${encodeURIComponent(runProviderSessionId)}/message?limit=100`),
+        inspect: (messages) => {
         const entries = Array.isArray(messages.data) ? messages.data : [];
         for (const entry of entries.reverse()) {
           const message = readRecord(entry);
@@ -872,10 +940,10 @@ async function runOpenCodeSession(
           if (message.error) streamError = formatRuntimeError(message.error);
           if (message.finish && message.finish !== 'tool-calls') settled = true;
         }
-        // Show the first answer promptly, then back off while a long tool runs.
-        if (!settled) await new Promise((resolve) => setTimeout(resolve, attempt < 20 ? 250 : 1000));
-      }
-      if (!settled) throw new Error('OpenCode did not finish the session within one hour.');
+          return settled;
+        },
+      });
+      if (controller.signal.aborted) return;
     } else {
     // Subscribe before prompting so no streamed part is missed between the
     // prompt being admitted and the stream attaching.

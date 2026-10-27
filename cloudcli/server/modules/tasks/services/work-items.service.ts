@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { copyFile, mkdir, mkdtemp, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -47,6 +48,10 @@ const COORDINATION_BLOCKED_PREFIX = /^BLOCKED\s*[:：]\s*/i;
 /** A dirty shared checkout requires the user's decision, even when an older event lost its error code. */
 function isDirtyIntegrationFailure(message: string, code?: string): boolean {
   return code === 'WORKTREE_TARGET_DIRTY' || /WORKTREE_TARGET_DIRTY|uncommitted changes|主工作区.*未提交|主工作区.*未保存/i.test(message);
+}
+
+function isIntegrationTransportFailure(message: string): boolean {
+  return /fetch failed|network|ECONNRESET|ECONNREFUSED|ETIMEDOUT|UND_ERR_|monitoring.*disconnect/i.test(message);
 }
 
 /** Accepts structured owner replies while retaining the original BLOCKED: <reason> protocol. */
@@ -691,18 +696,41 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
     return task;
   };
 
-  const recordDecision = (input: { taskId: string; executionId?: string | null; workItemId?: string | null; reason: string; impact: string; suggestedActions: string[]; failureEventId?: number; code?: string }) => {
+  const recordDecision = (input: { taskId: string; executionId?: string | null; workItemId?: string | null; reason: string; impact: string; suggestedActions: string[]; failureEventId?: number; code?: string; phase?: string; originalError?: string }) => {
     const type = input.workItemId ? 'work_item_coordination_blocked' : 'integration_coordination_blocked';
     const latest = [...tasksDb.listEvents(input.taskId)].reverse().find((event) => event.work_item_id === (input.workItemId ?? null) && (event.type.startsWith(input.workItemId ? 'work_item_coordination_' : 'integration_coordination_') || event.type === 'work_plan_created'));
-    if (latest?.type === type && input.failureEventId !== undefined && (JSON.parse(latest.payload) as { failureEventId?: number }).failureEventId === input.failureEventId) return;
-    recordEvent({ taskId: input.taskId, executionId: input.executionId ?? undefined, workItemId: input.workItemId ?? undefined, type, payload: { reason: input.reason, impact: input.impact, suggestedActions: input.suggestedActions, requiresDecision: true, ...(input.failureEventId !== undefined ? { failureEventId: input.failureEventId } : {}), ...(input.code ? { code: input.code } : {}) } });
+    if (latest?.type === type && input.failureEventId !== undefined && (JSON.parse(latest.payload) as { failureEventId?: number; code?: string }).failureEventId === input.failureEventId && (!input.code || (JSON.parse(latest.payload) as { code?: string }).code === input.code)) return;
+    recordEvent({ taskId: input.taskId, executionId: input.executionId ?? undefined, workItemId: input.workItemId ?? undefined, type, payload: { reason: input.reason, impact: input.impact, suggestedActions: input.suggestedActions, requiresDecision: true, ...(input.failureEventId !== undefined ? { failureEventId: input.failureEventId } : {}), ...(input.code ? { code: input.code } : {}), ...(input.phase ? { phase: input.phase } : {}), ...(input.originalError ? { originalError: input.originalError } : {}) } });
+  };
+
+  const reportValidationFailure = (taskId: string, executionId: string | null, failureEventId: number, message: string, phase: string) => recordDecision({ taskId, executionId, failureEventId, phase, originalError: message, code: isIntegrationTransportFailure(message) ? 'INTEGRATION_MONITOR_DISCONNECTED' : 'INTEGRATION_VALIDATION_FAILED', reason: isIntegrationTransportFailure(message) ? `${phase === 'validation' ? '整合验证' : '整合'}的执行监控连接中断：${message}。` : `整合验证未通过：${message}`, impact: isIntegrationTransportFailure(message) ? '已验收成果保留；原生 Agent 可能仍在执行，请先确认当前执行状态，避免重复验证或覆盖改动。' : '交付已进入验证阶段，验证未通过，任务尚未完成；已有成果保留。', suggestedActions: isIntegrationTransportFailure(message) ? ['请先确认原生 Agent 是否仍在执行，并读取本次验证结果，不要重复发送任务。', '确认原执行结束后，继续未完成的整合验证。', '暂缓验证，保留已有成果，等待我处理。'] : ['请说明失败的验证命令、实际错误和可行修复方式，等我决定下一步。', '暂缓验证，保留已有成果，等待我处理。'] });
+
+  const decisionSuperseded = (request: ReturnType<typeof tasksDb.listEvents>[number], events: ReturnType<typeof tasksDb.listEvents>, primarySessionId: string | null) => {
+    const scope = request.work_item_id ? 'work_item' : 'integration';
+    const payload = readObjectRecord(JSON.parse(request.payload));
+    const failureEventId = Number(payload?.failureEventId);
+    const failure = Number.isSafeInteger(failureEventId) ? events.find((event) => event.event_id === failureEventId) : null;
+    const anchor = failure?.event_id ?? request.event_id;
+    return events.some((event) => {
+      if (event.event_id <= anchor) return false;
+      if (event.type === 'work_plan_created') return true;
+      if (event.work_item_id !== request.work_item_id) return false;
+      if (event.event_id > request.event_id && [`${scope}_coordination_started`, `${scope}_coordination_blocked`, `${scope}_coordination_completed`, ...(request.work_item_id ? ['work_item_retried', 'work_item_started', 'work_item_delivered', 'work_item_accepted'] : ['integration_reviewing', 'integration_completed'])].includes(event.type)) return true;
+      if (request.work_item_id) return ['work_item_retried', 'work_item_started', 'work_item_delivered', 'work_item_accepted'].includes(event.type);
+      if (['agent_switch', 'integration_reviewing', 'integration_completed'].includes(event.type)) return true;
+      if (event.type !== 'execution_started' || event.execution_id !== primarySessionId) return false;
+      // A coordination turn itself can end with a valid BLOCKED report. Only
+      // an independent new run supersedes the failure it is anchored to.
+      const previousTransition = [...events].reverse().find((entry) => entry.event_id < event.event_id && entry.event_id > anchor && entry.work_item_id === request.work_item_id && (entry.type.startsWith(`${scope}_coordination_`) || ['user_message', 'execution_started', 'agent_switch'].includes(entry.type)));
+      return previousTransition?.type !== `${scope}_coordination_started`;
+    });
   };
 
   const pendingDecision = (taskId: string, eventId: number) => {
     const task = requireWritableTask(taskId);
     const events = tasksDb.listEvents(taskId);
     const request = events.find((event) => event.event_id === eventId && ['integration_coordination_blocked', 'work_item_coordination_blocked'].includes(event.type));
-    const obsolete = request && events.some((event) => event.event_id > request.event_id && (event.type === 'work_plan_created' || (event.work_item_id === request.work_item_id && (request.work_item_id ? ['work_item_coordination_started', 'work_item_coordination_blocked', 'work_item_coordination_completed', 'work_item_retried', 'work_item_started', 'work_item_delivered', 'work_item_accepted'] : ['integration_coordination_started', 'integration_coordination_blocked', 'integration_coordination_completed', 'integration_reviewing', 'integration_completed']).includes(event.type))));
+    const obsolete = request && decisionSuperseded(request, events, task.primary_session_id);
     if (!request || obsolete || task.status === 'completed' || (request.work_item_id && !currentPlanItems(taskId).some((item) => item.work_item_id === request.work_item_id))) throw new AppError('这个待处理问题已过期，请刷新后查看最新状态。', { code: 'TASK_DECISION_EXPIRED', statusCode: 409 });
     return { eventId: request.event_id, workItemId: request.work_item_id, payload: readObjectRecord(JSON.parse(request.payload)) ?? {} };
   };
@@ -761,6 +789,39 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
     };
     for (const id of active) include(id);
     return items.filter((item) => active.has(item.work_item_id));
+  };
+
+
+  type IntegrationWorkspace = { worktreePath: string; branch: string };
+
+  /** The task's dedicated integration checkout, if one was already prepared. */
+  const readIntegrationWorkspace = (taskId: string): IntegrationWorkspace | null => {
+    const event = [...tasksDb.listEvents(taskId)].reverse().find((entry) => entry.type === 'integration_workspace_prepared');
+    if (!event) return null;
+    const payload = readObjectRecord(JSON.parse(event.payload));
+    if (typeof payload?.worktreePath !== 'string' || typeof payload?.branch !== 'string' || !existsSync(payload.worktreePath)) return null;
+    return { worktreePath: payload.worktreePath, branch: payload.branch };
+  };
+
+  /**
+   * Prepares a task-private checkout for merging and validating deliveries.
+   *
+   * The owner never merges into the user's main checkout during integration.
+   * All accepted branches are combined and verified here; only after the
+   * validation passes is this branch fast-forwarded/merged into main.
+   */
+  const ensureIntegrationWorkspace = async (task: { task_id: string; project_path: string | null }): Promise<IntegrationWorkspace> => {
+    const existing = readIntegrationWorkspace(task.task_id);
+    if (existing) return existing;
+    if (!task.project_path) throw new AppError('这个任务没有可整合的项目路径。', { code: 'INTEGRATION_PROJECT_MISSING', statusCode: 409 });
+    const shortTask = task.task_id.replace(/[^a-zA-Z0-9]/g, '').slice(0, 8);
+    const branch = `codex/tasks/${shortTask}/integration-${Date.now().toString(36)}`;
+    const baseBranch = await dependencies.readProjectBranch(task.project_path);
+    const created = await dependencies.worktrees.create({ projectPath: task.project_path, branch, baseBranch });
+    recordEvent({ taskId: task.task_id, type: 'integration_workspace_prepared', payload: { worktreePath: created.worktreePath, branch: created.branch, baseBranch } });
+    // Internal checkouts are not projects the user opened.
+    dependencies.archiveProjectPath(created.worktreePath);
+    return { worktreePath: created.worktreePath, branch: created.branch };
   };
 
   const listWorkItems = (taskId: string, options: { currentPlanOnly?: boolean } = {}): WorkItemView[] =>
@@ -1986,10 +2047,15 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
         });
       }
       if (mergingProjects.has(task.project_path)) throw new AppError('项目正在整合另一份交付，请稍候。', { code: 'PROJECT_MERGE_BUSY', statusCode: 409 });
+      const integration = readIntegrationWorkspace(item.task_id);
+      const targetPath = integration?.worktreePath ?? task.project_path;
+      const mergingMain = targetPath === task.project_path;
       // The task's own Boss just finished reviewing and is excluded: the review
       // prompt forbids modifying the main workspace, and its turn may still be
       // finalizing when the merge starts. Other non-worker sessions still block.
-      if (dependencies.isProjectActive(task.project_path, task.primary_session_id ?? undefined)) throw new AppError('项目主工作区仍有 Agent 执行，请等待完成。', { code: 'PROJECT_AGENT_BUSY', statusCode: 409 });
+      // An isolated integration checkout belongs only to this task, so a user
+      // session in main can keep working without blocking it.
+      if (mergingMain && dependencies.isProjectActive(task.project_path, task.primary_session_id ?? undefined)) throw new AppError('项目主工作区仍有 Agent 执行，请等待完成。', { code: 'PROJECT_AGENT_BUSY', statusCode: 409 });
       const previouslyMerged = tasksDb.listEvents(item.task_id).find((event) => event.type === 'work_item_merged' && event.work_item_id === workItemId && (JSON.parse(event.payload) as { attempt?: number }).attempt === item.run_attempts);
       if (previouslyMerged) return JSON.parse(previouslyMerged.payload).result as MergeWorktreeResult;
       mergingProjects.add(task.project_path);
@@ -1998,14 +2064,14 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
         await dependencies.checkpointWorkspace(item.worktree_path, item.title ?? workItemId);
         const result = await dependencies.worktrees.merge({
           projectPath: task.project_path,
-          targetWorktreePath: task.project_path,
+          targetWorktreePath: targetPath,
           worktreePath: item.worktree_path,
           // Regular merges preserve dependency ancestry so delivered branches
           // that were merged into a dependent worktree are not applied twice.
           squash: false,
           message: `work item: ${item.title?.trim() || item.work_item_id}`,
         });
-        recordEvent({ taskId: item.task_id, workItemId, type: 'work_item_merged', payload: { attempt: item.run_attempts, result } });
+        recordEvent({ taskId: item.task_id, workItemId, type: 'work_item_merged', payload: { attempt: item.run_attempts, result, target: mergingMain ? 'main' : 'integration', integrationBranch: integration?.branch ?? null } });
         return result;
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
@@ -2031,13 +2097,36 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
       if (!task || task.status === 'archived' || task.status === 'completed') return;
       const events = tasksDb.listEvents(taskId);
       const failure = [...events].reverse().find((event) => event.type === 'integration_failed');
-      if (!failure || events.some((event) => event.event_id > failure.event_id && ['work_plan_created', 'integration_completed', 'integration_coordination_completed'].includes(event.type))) return;
+      if (!failure || (failure.execution_id !== null && failure.execution_id !== task.primary_session_id) || events.some((event) => event.event_id > failure.event_id && (['work_plan_created', 'integration_reviewing', 'integration_completed', 'integration_coordination_completed', 'agent_switch'].includes(event.type) || (event.type === 'execution_started' && event.execution_id === task.primary_session_id)))) return;
       const payload = readObjectRecord(JSON.parse(failure.payload));
       const message = String(payload?.error ?? '');
+      const previousStage = [...events].reverse().find((event) => event.event_id < failure.event_id && ['integration_reviewing', 'integration_merging', 'integration_verifying'].includes(event.type));
+      const phase = String(payload?.phase ?? (previousStage?.type === 'integration_verifying' ? 'validation' : previousStage?.type === 'integration_merging' ? 'merge' : 'review'));
+      if (isIntegrationTransportFailure(message) || phase === 'validation') {
+        const outcome = [...events].reverse().find((event) => event.type.startsWith('integration_coordination_'));
+        if (outcome?.type === 'integration_coordination_blocked') {
+          const blocked = readObjectRecord(JSON.parse(outcome.payload));
+          if (blocked?.code === 'WORKTREE_TARGET_DIRTY' && !isDirtyIntegrationFailure(message, String(payload?.code ?? ''))) reportValidationFailure(taskId, task.primary_session_id, failure.event_id, message, phase);
+        }
+        return;
+      }
+      // Isolated integrations never touch main before promotion, so user
+      // changes there are irrelevant for merge/validation failures.
+      if (readIntegrationWorkspace(taskId) && phase !== 'promote') return;
       if (!isDirtyIntegrationFailure(message, String(payload?.code ?? ''))) return;
+      if (task.primary_session_id && dependencies.isSessionActive(task.primary_session_id)) return;
       const outcome = [...events].reverse().find((event) => event.type.startsWith('integration_coordination_'));
       if (outcome?.type === 'integration_coordination_blocked' && (readObjectRecord(JSON.parse(outcome.payload)))?.requiresDecision === true) return;
-      recordDecision({ taskId, executionId: task.primary_session_id, reason: `主工作区有未提交的改动，无法安全合入已验收的交付。原始错误：${message}`, impact: '开发成果已保留，最终整合暂停；系统不会提交、暂存或覆盖这些已有改动。', suggestedActions: ['我会先处理主工作区的未提交改动，处理后再继续整合。', '先说明主工作区现有改动与本次交付的关系，等我确认处理方式。', '暂缓整合，保留所有已验收成果，等待我处理。'], failureEventId: failure.event_id, code: 'WORKTREE_TARGET_DIRTY' });
+      recordDecision({ taskId, executionId: task.primary_session_id, reason: `主工作区有未提交的改动，无法安全合入已验收的交付。原始错误：${message}`, impact: '开发成果已保留，最终整合暂停；系统不会提交、暂存或覆盖这些已有改动。', suggestedActions: ['我会先处理主工作区的未提交改动，处理后再继续整合。', '先说明主工作区现有改动与本次交付的关系，等我确认处理方式。', '暂缓整合，保留所有已验收成果，等待我处理。'], failureEventId: failure.event_id, code: 'WORKTREE_TARGET_DIRTY', phase, originalError: message });
+    },
+
+    /** Task views mark superseded decision cards without rewriting their audit events. */
+    getPendingDecisionIds(taskId: string): Set<number> {
+      const task = tasksDb.getTaskById(taskId);
+      if (!task || ['archived', 'completed'].includes(task.status)) return new Set();
+      const events = tasksDb.listEvents(taskId);
+      const activeItems = new Set(currentPlanItems(taskId).map((item) => item.work_item_id));
+      return new Set(events.filter((event) => ['integration_coordination_blocked', 'work_item_coordination_blocked'].includes(event.type) && (!event.work_item_id || activeItems.has(event.work_item_id)) && !decisionSuperseded(event, events, task.primary_session_id)).map((event) => event.event_id));
     },
 
     /** Tasks validates a user's reply against a still-pending decision on this task. */
@@ -2118,17 +2207,29 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
       if (latestOutcome && latestOutcome.event_id > latestFailure.event_id) return { started: false, error: null };
       const failure = readObjectRecord(JSON.parse(latestFailure.payload));
       const failureMessage = String(failure?.error ?? '整合合并失败');
-      const changedFiles = task.project_path ? await dependencies.readChangedFiles(task.project_path).catch(() => null) : null;
-      if (isDirtyIntegrationFailure(failureMessage, String(failure?.code ?? '')) || Boolean(changedFiles?.trim())) {
-        recordDecision({ taskId, executionId: bossSessionId, reason: `主工作区有未提交的改动，无法安全合入已验收的交付。原始错误：${failureMessage}`, impact: '开发成果已保留，最终整合暂停；系统不会提交、暂存或覆盖这些已有改动。', suggestedActions: ['我会先处理主工作区的未提交改动，处理后再继续整合。', '先说明主工作区现有改动与本次交付的关系，等我确认处理方式。', '暂缓整合，保留所有已验收成果，等待我处理。'], failureEventId: latestFailure.event_id, code: 'WORKTREE_TARGET_DIRTY' });
+      const previousStage = [...events].reverse().find((event) => event.event_id < latestFailure.event_id && ['integration_reviewing', 'integration_merging', 'integration_verifying'].includes(event.type));
+      const phase = String(failure?.phase ?? (previousStage?.type === 'integration_verifying' ? 'validation' : previousStage?.type === 'integration_merging' ? 'merge' : 'review'));
+      if (isIntegrationTransportFailure(failureMessage) || phase === 'validation') {
+        reportValidationFailure(taskId, bossSessionId, latestFailure.event_id, failureMessage, phase);
         return { started: false, error: null };
       }
-      if (attempts >= COORDINATION_MAX_ATTEMPTS || changedFiles === null) {
-        recordDecision({ taskId, executionId: bossSessionId, reason: changedFiles === null ? `无法确认主工作区是否可以安全整合：${failureMessage}` : `负责人整合协调已尝试 ${attempts} 次，仍未解除阻塞：${failureMessage}`, impact: '最终整合已暂停自动重试，已验收成果保留。', suggestedActions: ['请说明剩余阻塞和可行处理方式，按我的决定继续整合。', '暂缓整合，保留所有已验收成果，等待我处理。'], failureEventId: latestFailure.event_id, code: changedFiles === null ? 'INTEGRATION_STATE_UNKNOWN' : 'COORDINATION_EXHAUSTED' });
+      if (phase === 'promote') {
+        recordDecision({ taskId, executionId: bossSessionId, reason: `整合验证已通过，但主工作区有未提交改动或无法快进：${failureMessage}`, impact: '已验证的交付保留在独立整合分支，主工作区未被修改；提交或暂存主工作区改动后即可完成最后一步。', suggestedActions: ['我会先处理主工作区未提交改动，然后继续完成整合。', '先说明主工作区改动与本次交付的关系，等我确认处理方式。', '暂缓整合，保留已验证成果和整合分支。'], failureEventId: latestFailure.event_id, code: 'WORKTREE_TARGET_DIRTY', phase, originalError: failureMessage });
         return { started: false, error: null };
       }
       const items = currentPlanItems(taskId).filter((item) => item.status === 'accepted' && item.worktree_path);
       if (!items.length) return { started: false, error: null };
+      const integration = items.some((item) => item.canModifyRepo) ? await ensureIntegrationWorkspace(task) : null;
+      const workingPath = integration?.worktreePath ?? task.project_path;
+      const changedFiles = workingPath ? await dependencies.readChangedFiles(workingPath).catch(() => null) : null;
+      if (changedFiles?.trim()) {
+        recordDecision({ taskId, executionId: bossSessionId, reason: `原整合错误：${failureMessage}。进一步协调前发现整合工作区存在未提交改动，需要你确认处理方式。`, impact: '原失败原因保持不变；为保护当前改动，负责人暂停进一步合并操作。', suggestedActions: ['先说明原错误及现有改动的关系，等我决定下一步。', '暂缓整合，保留所有已有成果。'], failureEventId: latestFailure.event_id, code: 'INTEGRATION_COORDINATION_PRECHECK_DIRTY', phase, originalError: failureMessage });
+        return { started: false, error: null };
+      }
+      if (attempts >= COORDINATION_MAX_ATTEMPTS || changedFiles === null) {
+        recordDecision({ taskId, executionId: bossSessionId, reason: changedFiles === null ? `无法确认整合工作区是否可以安全合并：${failureMessage}` : `负责人整合协调已尝试 ${attempts} 次，仍未解除阻塞：${failureMessage}`, impact: '最终整合已暂停自动重试，已验收成果保留。', suggestedActions: ['请说明剩余阻塞和可行处理方式，按我的决定继续整合。', '暂缓整合，保留所有已验收成果，等待我处理。'], failureEventId: latestFailure.event_id, code: changedFiles === null ? 'INTEGRATION_STATE_UNKNOWN' : 'COORDINATION_EXHAUSTED' });
+        return { started: false, error: null };
+      }
       // The workspace read awaited I/O. A user action may have started another turn.
       if (dependencies.isSessionActive(bossSessionId) || integratingTasks.has(taskId) || coordinatingIntegrations.has(taskId)) return { started: false, error: null };
       const branchLines = items.map((item) => `- ${item.title?.trim() || item.work_item_id}：分支 ${item.branch ?? '无'}；工作区 ${item.worktree_path}`);
@@ -2136,13 +2237,13 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
         '===== 负责人处理整合冲突 =====',
         `任务：${task.title?.trim() || taskId}`,
         `任务目标：${task.goal ?? '未记录'}`,
-        `主工作区：${task.project_path ?? '未记录'}`,
+        `独立整合工作区：${workingPath ?? '未记录'}`,
         `整合失败原因：${failureMessage}`,
         '需要合入的已验收交付：',
         ...branchLines,
-        '你是本任务的负责人。所有工作单已验收，但整合受阻。先检查主工作区状态；存在用户未提交改动、未结束的合并或其他 Agent 正在写入时立即报告 BLOCKED。未经用户明确决定，禁止提交、暂存、重置或覆盖用户已有改动。',
-        '仅当主工作区干净且没有并发写入时，才可按依赖顺序合并已验收交付并解决职责范围内的冲突，保留双方意图、最新实现和自动恢复语义。存在产品取舍或无法确定应保留哪版实现时，停止并请求用户决定。',
-        '完成后只回复一行：DONE: <处理摘要>。需要用户决定时只回复：BLOCKED: {"reason":"具体原因及需要决定的问题","impact":"影响范围","suggestedActions":["建议用户选择的处理方式","另一种可行方式"]}。',
+        '你是本任务的负责人。所有工作单已验收，但独立整合工作区中的合并受阻。只允许在该整合工作区操作，禁止修改用户的主工作区。',
+        '请按依赖顺序合并已验收交付并解决职责范围内的冲突，保留双方意图、最新实现和自动恢复语义。存在产品取舍或无法确定应保留哪版实现时，停止并请求用户决定。',
+        '完成后提交整合工作区并只回复一行：DONE: <处理摘要>。需要用户决定时只回复：BLOCKED: {"reason":"具体原因及需要决定的问题","impact":"影响范围","suggestedActions":["建议用户选择的处理方式","另一种可行方式"]}。',
       ].join('\n');
 
       coordinatingIntegrations.add(taskId);
@@ -2173,7 +2274,7 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
         const state = task.project_path ? await dependencies.readChangedFiles(task.project_path).catch(() => null) : null;
         if (!stillOwned()) return;
         if (state === null || state.trim()) {
-          recordDecision({ taskId, executionId: bossSessionId, reason: '负责人已回复处理完成，但主工作区尚未确认干净，无法恢复自动整合。', impact: '已验收成果保留，等待你确认主工作区改动的处理方式。', suggestedActions: ['我会先处理主工作区改动，处理后再继续整合。', '暂缓整合，等待我处理。'], failureEventId: latestFailure.event_id, code: 'WORKTREE_TARGET_DIRTY' });
+          recordDecision({ taskId, executionId: bossSessionId, reason: '负责人已回复处理完成，但主工作区尚未确认干净，无法恢复自动整合。', impact: '已验收成果保留，等待你确认主工作区改动的处理方式。', suggestedActions: ['我会先处理主工作区改动，处理后再继续整合。', '暂缓整合，等待我处理。'], failureEventId: latestFailure.event_id, code: 'WORKTREE_TARGET_DIRTY', phase, originalError: failureMessage });
           return;
         }
         recordEvent({ taskId, executionId: bossSessionId, type: 'integration_coordination_completed', payload: { summary: text } });
@@ -2240,12 +2341,14 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
       lines.push('===== 本轮的指令 =====');
       lines.push('请读取各交付工作区审查范围、验收条件和测试结果。本轮禁止修改主工作区、合并、提交。只返回 JSON：{"approvedWorkItems":[验收通过的工作单ID],"rework":[{"workItemId":"ID","feedback":"明确返工要求"}],"summary":"具体交付与验收结论"}。所有工作单都必须明确评估，不能因为员工声称完成就跳过审查。只读分析任务应核对交付内容与任务验收要求，不要求运行无关构建，也不得声称未运行的命令已通过。需要合并的改动由系统下一步执行。');
 
+      let integrationPhase = 'review';
       const handleIntegrationError = (error: unknown) => {
         if (tasksDb.getTaskById(taskId)?.status !== 'archived') tasksDb.setTaskStatus(taskId, 'active');
         const message = error instanceof Error ? error.message : String(error);
         const code = error instanceof AppError ? error.code : undefined;
-        const failureEventId = recordEvent({ taskId, executionId: bossSessionId, type: code === 'INTEGRATION_CANCELLED' ? 'integration_cancelled' : 'integration_failed', payload: { error: message, ...(code ? { code } : {}) } });
-        if (isDirtyIntegrationFailure(message, code)) recordDecision({ taskId, executionId: bossSessionId, reason: `主工作区有未提交的改动，无法安全合入已验收的交付。原始错误：${message}`, impact: '开发成果已保留，最终整合暂停；系统不会提交、暂存或覆盖这些已有改动。', suggestedActions: ['我会先处理主工作区的未提交改动，处理后再继续整合。', '先说明主工作区现有改动与本次交付的关系，等我确认处理方式。', '暂缓整合，保留所有已验收成果，等待我处理。'], failureEventId, code: 'WORKTREE_TARGET_DIRTY' });
+        const failureEventId = recordEvent({ taskId, executionId: bossSessionId, type: code === 'INTEGRATION_CANCELLED' ? 'integration_cancelled' : 'integration_failed', payload: { error: message, originalError: message, phase: integrationPhase, ...(code ? { code } : {}) } });
+        if (code !== 'INTEGRATION_CANCELLED' && (isIntegrationTransportFailure(message) || integrationPhase === 'validation')) reportValidationFailure(taskId, bossSessionId, failureEventId, message, integrationPhase);
+        if (isDirtyIntegrationFailure(message, code)) recordDecision({ taskId, executionId: bossSessionId, reason: `主工作区有未提交的改动，无法安全合入已验收的交付。原始错误：${message}`, impact: '开发成果已保留，最终整合暂停；系统不会提交、暂存或覆盖这些已有改动。', suggestedActions: ['我会先处理主工作区的未提交改动，处理后再继续整合。', '先说明主工作区现有改动与本次交付的关系，等我确认处理方式。', '暂缓整合，保留所有已验收成果，等待我处理。'], failureEventId, code: 'WORKTREE_TARGET_DIRTY', phase: integrationPhase, originalError: message });
       };
 
       /** Merges accepted deliveries and runs the project-level validation. */
@@ -2255,20 +2358,43 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
           const cancelled = current?.primary_session_id !== bossSessionId || current?.status === 'archived' || tasksDb.listEvents(taskId).some((event) => event.event_id > referenceEventId && (event.type === 'scheduler_paused' || event.type === 'agent_switch' || (event.type === 'execution_stop_requested' && event.execution_id === bossSessionId)));
           if (cancelled) throw new AppError('整合已取消。', { code: 'INTEGRATION_CANCELLED', statusCode: 409 });
         };
-        recordEvent({ taskId, executionId: bossSessionId, type: 'integration_merging', payload: {} });
+        integrationPhase = 'merge';
+        const needsIntegrationWorkspace = items.some((item) => item.can_modify_repo && item.worktree_path);
+        const integration = needsIntegrationWorkspace ? await ensureIntegrationWorkspace(task) : null;
+        const targetPath = integration?.worktreePath ?? task.project_path;
+        recordEvent({ taskId, executionId: bossSessionId, type: 'integration_merging', payload: { target: integration ? 'integration' : 'main', worktreePath: targetPath, branch: integration?.branch ?? null } });
         for (const item of items) {
           assertStillActive();
           if (item.can_modify_repo && item.worktree_path) await this.mergeWorkItem(item.work_item_id);
         }
         assertStillActive();
-        recordEvent({ taskId, executionId: bossSessionId, type: 'integration_verifying', payload: {} });
-        const validation = await dependencies.dispatchTurn({ sessionId: bossSessionId, userId: input.userId ?? null, content: `===== 整合验证 =====\n交付已整合到 ${task.project_path}。请在主工作区运行项目必要的构建、测试和验收检查，实际运行后返回 JSON：{"status":"passed 或 failed","tests":[{"command":"实际命令","result":"passed 或 failed"}],"summary":"结论"}。禁止未经验证就声称通过；失败时不得标记完成。`, options: { permissionMode: readTaskPermissionMode(task.permission_mode) ?? DEFAULT_TASK_PERMISSION_MODE }, resumable: false }, { runtime: dependencies.runtime });
+        integrationPhase = 'validation';
+        recordEvent({ taskId, executionId: bossSessionId, type: 'integration_verifying', payload: { worktreePath: targetPath, isolated: Boolean(integration) } });
+        const validation = await dependencies.dispatchTurn({ sessionId: bossSessionId, userId: input.userId ?? null, content: `===== 整合验证 =====\n交付已整合到 ${targetPath}${integration ? '（这是本任务的独立整合工作区，主工作区未被修改）' : ''}。请在该目录运行项目必要的构建、测试和验收检查，实际运行后返回 JSON：{"status":"passed 或 failed","tests":[{"command":"实际命令","result":"passed 或 failed"}],"summary":"结论"}。禁止未经验证就声称通过；失败时不得标记完成。`, options: { permissionMode: readTaskPermissionMode(task.permission_mode) ?? DEFAULT_TASK_PERMISSION_MODE }, resumable: false }, { runtime: dependencies.runtime });
         assertStillActive();
         if (validation.error || !validation.started) throw new Error(validation.error ?? '验证未启动');
         const validatedHistory = await dependencies.fetchHistory(bossSessionId, { limit: null });
         assertStillActive();
         const report = JSON.parse((lastAssistantText(validatedHistory.messages) ?? '').replace(/^\s*```(?:json)?\s*/i, '').replace(/\s*```\s*$/, '')) as { status?: string; tests?: Array<{ command: string; result: string }> };
         if (report.status !== 'passed' || !Array.isArray(report.tests) || !report.tests.length || report.tests.some((check) => !check.command || check.result !== 'passed')) throw new Error('整合后的验证未通过');
+        if (integration && task.project_path) {
+          integrationPhase = 'promote';
+          recordEvent({ taskId, executionId: bossSessionId, type: 'integration_promoting', payload: { worktreePath: integration.worktreePath, branch: integration.branch } });
+          try {
+            const promoted = await dependencies.worktrees.merge({
+              projectPath: task.project_path,
+              targetWorktreePath: task.project_path,
+              worktreePath: integration.worktreePath,
+              squash: false,
+              message: `integration: ${task.title?.trim() || taskId}`,
+              removeAfterMerge: true,
+            });
+            recordEvent({ taskId, executionId: bossSessionId, type: 'integration_promoted', payload: { result: promoted, branch: integration.branch } });
+          } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            throw new AppError(`整合验证已通过，但主工作区仍有未提交改动或无法快进；交付分支 ${integration.branch} 已保留：${message}`, { code: 'INTEGRATION_PROMOTE_BLOCKED', statusCode: 409, details: error instanceof AppError ? error.details : null });
+          }
+        }
         tasksDb.setTaskStatus(taskId, 'completed');
         recordEvent({ taskId, executionId: bossSessionId, type: 'integration_completed', payload: report });
       };
