@@ -8,6 +8,8 @@ export const CHAT_EVENT_TYPES = new Set([
   'task_created', 'auto_task_created',
   'auto_planning_started', 'auto_planning_completed', 'auto_configuration_started', 'auto_configuration_completed', 'auto_configuration_failed', 'auto_configuration_waiting', 'auto_execution_started', 'auto_execution_failed',
   'work_item_created', 'work_item_started', 'work_item_delivered', 'work_item_accepted', 'work_item_failed', 'work_item_retried', 'work_item_merged', 'work_item_fallback',
+  'work_planning_started', 'work_plan_created', 'work_plan_failed', 'scheduler_paused', 'work_item_changes_requested',
+  'integration_reviewing', 'integration_merging', 'integration_verifying', 'integration_cancelled',
   'integration_started', 'integration_completed', 'integration_failed', 'integration_rework_required',
   'work_record_saved',
 ]);
@@ -17,6 +19,8 @@ const EVENT_LABELS: Record<string, string> = {
   auto_planning_started: '开始分析需求', auto_planning_completed: '完成分工规划', auto_configuration_started: '开始分析需求', auto_configuration_completed: '完成分工规划', auto_configuration_failed: '分工规划失败', auto_configuration_waiting: '等待角色配置', auto_execution_started: '开始执行任务', auto_execution_failed: '任务执行失败',
   work_item_created: '安排工作', work_item_started: '员工开工', work_item_delivered: '提交交付', work_item_accepted: '通过验收', work_item_failed: '执行失败', work_item_retried: '继续工作', work_item_merged: '已整合员工改动', work_item_fallback: '切换到备用 Agent',
   integration_started: '开始交付审查', integration_completed: '整合与验证完成', integration_failed: '整合失败', integration_rework_required: '交付需要返工',
+  work_planning_started: '开始分配工作', work_plan_created: '分配工作完成', work_plan_failed: '分配工作失败', scheduler_paused: '调度已暂停', work_item_changes_requested: '要求返工',
+  integration_reviewing: '负责人审查中', integration_merging: '整合交付中', integration_verifying: '验证结果中', integration_cancelled: '已停止整合',
   work_record_saved: '工作志已记录',
 };
 
@@ -68,7 +72,7 @@ export function OfficeEventCard({ event, task, credentials = [], disabled, onAct
       </header>
       {item?.goal && (event.type === 'work_item_created' || event.type === 'work_item_started') && <p className="office-event-goal">{item.goal}</p>}
       {recordPayload && (recordPayload.title || recordTags.length > 0) && <div className="office-event-record">
-        {recordPayload.title && <p>{recordPayload.employeeName ?? '员工'} 交付已沉淀为工作志{recordPayload.vaultPath ? '，已写入 Obsidian' : ''}。</p>}
+        {recordPayload.title && <p>{recordPayload.employeeName ?? '员工'} 交付已沉淀为工作志{recordPayload.vaultPath ? '，已保存到本机' : ''}。</p>}
         {recordTags.length > 0 && <div className="office-event-tags">{recordTags.map((tag) => <span key={tag}>#{tag}</span>)}</div>}
         {onAction.onOpenRecords && <button type="button" onClick={onAction.onOpenRecords}>查看工作志</button>}
       </div>}
@@ -86,8 +90,9 @@ export function OfficeEventCard({ event, task, credentials = [], disabled, onAct
             {(item.delivery.risks || item.delivery.blockers) && <div className="office-delivery-section"><span className="office-delivery-section-title">⚠️ 风险与阻塞</span><pre>{[item.delivery.risks, item.delivery.blockers].filter(Boolean).join('\n')}</pre></div>}
           </div>
         </details>
+        <p className="office-muted">负责人会自动审查、验收并整合交付；需要返工时会暂停并记录原因。手动验收会提前确认此工作单，后续仍需整合验证。</p>
         <div className="office-actions">
-          {event.type === 'work_item_delivered' && onAction.onAccept && <button type="button" className="office-btn-primary" disabled={disabled || item.status !== 'delivered'} onClick={() => onAction.onAccept!(item.workItemId)}>验收</button>}
+          {event.type === 'work_item_delivered' && onAction.onAccept && <button type="button" className="office-btn-primary" disabled={disabled || item.status !== 'delivered'} onClick={() => onAction.onAccept!(item.workItemId)}>手动验收</button>}
           {item.status === 'accepted' && item.canModifyRepo && onAction.onMerge && <button type="button" disabled={disabled} onClick={() => onAction.onMerge!(item.workItemId)}>整合改动</button>}
           {item.status === 'failed' && onAction.onRetry && <button type="button" disabled={disabled} onClick={() => onAction.onRetry!(item.workItemId)}>重试</button>}
           <button type="button" className="office-btn-subtle" onClick={() => onAction.onSelect(item.workItemId)}>查看详情</button>

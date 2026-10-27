@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { Check, LoaderCircle, Square, TriangleAlert } from 'lucide-react';
 
 import { Markdown } from '@/modules/chat';
+import { formatEventTime } from '@/modules/agent-office/OfficeEventCard';
 import { OfficeExecutionActivity } from '@/modules/agent-office/OfficeExecutionActivity';
 import { OfficeMessageAttachments } from '@/modules/agent-office/OfficeMessageAttachments';
 import { agentKindFor } from '@/modules/agent-office/modals/AgentIcon';
@@ -132,7 +133,7 @@ export function OfficeChatMessage({ entry, task, credentials, fallbackName, onSe
     {isUser && <span className="office-human-avatar" aria-hidden="true">你</span>}
     {!isUser && <button type="button" className="office-chat-avatar" aria-label={`查看员工：${roleDisplayName({ name: entry.authorName, note }, fallbackName)}`} onClick={() => onSelect(worker?.workItemId ?? 'boss')}><AnimalAvatar role={author} animalId={entry.authorAnimalId ?? author?.animalId ?? animal} size={28} agent={brand} /></button>}
     <div className="office-chat-body">
-      <header className="office-chat-author"><strong>{isUser ? '我' : roleDisplayName({ name: entry.authorName, note }, fallbackName)}</strong>{!isUser && <span className={`office-role-kind-pill ${roleKind}`} title={roleKindLabel}>{roleKindLabel}</span>}{!isUser && <><span>{getAgentDisplayName(brand)}</span><span className="office-chat-config" title="执行时配置">{formatAgentTuning(model, effort, fastMode)}</span></>}<time dateTime={String(entry.timestamp)}>{new Date(entry.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</time></header>
+      <header className="office-chat-author"><strong>{isUser ? '我' : roleDisplayName({ name: entry.authorName, note }, fallbackName)}</strong>{!isUser && <span className={`office-role-kind-pill ${roleKind}`} title={roleKindLabel}>{roleKindLabel}</span>}{!isUser && <><span>{getAgentDisplayName(brand)}</span><span className="office-chat-config" title="执行时配置">{formatAgentTuning(model, effort, fastMode)}</span></>}<time dateTime={String(entry.timestamp)}>{formatEventTime(entry.timestamp)}</time></header>
       <div className={`office-message office-chat-bubble ${isActuallyExecuting ? 'is-executing' : ''}`} tabIndex={onReply ? 0 : undefined} title={onReply ? '长按回复' : undefined} onKeyDown={(event) => { if (onReply && event.target === event.currentTarget && (event.key === 'ContextMenu' || event.key === 'F10' && event.shiftKey)) { event.preventDefault(); onReply(entry); } }} onPointerDown={(event) => {
         cancelPress(); press.current.triggered = false;
         if (!onReply || event.button > 0 || (event.target as Element).closest('a, button, input, textarea, select, summary')) return;
@@ -183,7 +184,7 @@ export function OfficeChatMessage({ entry, task, credentials, fallbackName, onSe
         <div className="office-inline-progress-strip" aria-label="执行中的 Agent" role="status">
           <div className="office-inline-progress-left">
             <LoaderCircle size={14} className="office-composer-spin" />
-            <span className="office-inline-progress-status">{liveProgress.status}</span>
+            <span className="office-inline-progress-status">{roleDisplayName({ name: entry.authorName, note }, fallbackName)} · {liveProgress.status}</span>
           </div>
           <div className="office-inline-progress-right">
             <button
@@ -200,7 +201,7 @@ export function OfficeChatMessage({ entry, task, credentials, fallbackName, onSe
       )}
       {queued && <div className="office-message-delivery" data-state="queued"><span role="status">{queueNotice ?? '已排队，等待当前工作结束'}</span>{onSteer && <button type="button" className="office-message-steer" onClick={onSteer}>引导</button>}</div>}
       {!queued && deliveryStatus && <span className="office-message-delivery" data-state={deliveryStatus} role="status">{deliveryStatus === 'sending' ? <LoaderCircle size={12} className="office-composer-spin" /> : deliveryStatus === 'failed' ? <TriangleAlert size={12} /> : <Check size={12} />}{deliveryStatus === 'sending' ? '发送中…' : deliveryStatus === 'failed' ? '发送失败，草稿已保留' : '已发送'}</span>}
-      <OfficeExecutionActivity messages={activity} />
+      {!isUser && <OfficeExecutionActivity messages={activity} />}
     </div>
   </article>{liveActivity}</>;
 }

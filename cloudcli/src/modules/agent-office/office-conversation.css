@@ -131,3 +131,15 @@
 .office-root .office-team-workspace .office-add-role { display: block; }
 .office-root .office-team-workspace .office-team-config { display: inline-flex; }
 .office-root .office-team-workspace .office-add-role > summary, .office-root .office-team-workspace .office-team-config { background: var(--office-paper); min-height: 34px; }
+/* Compact context bar; team details open in the content region. */
+.office-root .office-discussion-workspace { padding-right: 0; }
+.office-root .office-conversation-controls { min-height: 36px; padding-inline: 14px; }
+.office-root .office-controls-toolbar, .office-root .office-team-bar { min-height: 36px; flex-wrap: nowrap; }
+.office-root .office-workspace-tabs { gap: 16px; }
+.office-root .office-workspace-tabs > button { min-height: 36px; height: 36px; padding-block: 0; }
+.office-root .office-workspace-tabs .office-team-tab { display: inline-flex; }
+.office-root .office-team-workspace { display: none; position: static; width: auto; border: 0; border-radius: 0; padding: 14px; }
+.office-root .office-discussion-workspace[data-panel=team] > .office-team-workspace { display: flex; flex: 1; }
+.office-root .office-discussion-workspace[data-panel=team] > .office-chat-room { display: none; }
+.office-root .office-team-section-heading { margin-top: 0; }
+.office-root .office-conversation-notices:empty { display: none; }

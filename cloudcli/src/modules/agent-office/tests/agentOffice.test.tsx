@@ -563,7 +563,7 @@ test('the task page is a single conversation with all tools in More', async () =
   await screen.findByText('新 Agent 继续同一任务');
   // An employee is running, so the composer offers stop/queued controls instead of plain sending.
   expect(screen.getByRole('button', { name: '停止当前角色' })).toBeTruthy();
-  expect(within(screen.getByLabelText('任务聊天室')).getAllByRole('article')).toHaveLength(2);
+  expect(within(screen.getByLabelText('任务聊天室')).getAllByRole('article')).toHaveLength(3);
   expect(screen.queryByRole('navigation', { name: '任务视图' })).toBeNull();
   expect(screen.queryByRole('navigation', { name: '主导航' })).toBeNull();
   expect(document.querySelector('.office-topbar')).toBeNull();
@@ -655,7 +655,7 @@ test.each([['office'], ['changes'], ['conversation']])('legacy view links still 
   expect(screen.getByRole('button', { name: '停止当前角色' })).toBeTruthy();
 });
 
-test('running boss keeps status at the top and stops only the lead without dropping the draft', async () => {
+test('parallel roles keep status in their own messages and stopping the lead preserves the draft', async () => {
   let current = { ...task, bossStatus: 'running' as TaskView['bossStatus'], selectedRoles: [{ ...bossRole, note: '负责协调' }] };
   vi.mocked(api.tasks.detail).mockImplementation(() => ok(current));
   vi.mocked(api.tasks.history).mockImplementation(() => ok({ messages: [...history, { ...history[1], id: 'live-tool', kind: 'tool_use', toolName: 'shell', timestamp: '2026-10-10T00:02:00Z' }], errors: [] }));
@@ -663,9 +663,11 @@ test('running boss keeps status at the top and stops only the lead without dropp
   const stopTeam = vi.spyOn(api.tasks, 'stop').mockImplementation(() => ok({}));
   const message = vi.spyOn(api.tasks, 'message').mockImplementation(() => ok({}));
   open();
-  // Running state lives in the team row and the live-executions block, not as a top paragraph.
-  const live = await screen.findByLabelText('执行中的 Agent');
-  expect(live.textContent).toContain('执行工具：shell');
+  // Each running role owns its inline status; tool payload text may repeat a reply.
+  await screen.findAllByText('新 Agent 继续同一任务');
+  const live = screen.getAllByLabelText('执行中的 Agent').find((element) => element.textContent?.includes('执行工具：shell'))!;
+  expect(live.closest('.office-chat-body')).not.toBeNull();
+  expect(screen.getAllByLabelText('执行中的 Agent')).toHaveLength(2);
   const runningRow = screen.getByRole('button', { name: '查看角色：负责协调' });
   expect(runningRow.closest('.office-team-workspace')).not.toBeNull();
   expect(runningRow.querySelector('.office-team-row-name')?.textContent).toContain('执行中');
@@ -849,8 +851,9 @@ test('slow initial history shows its loading state after the task snapshot is re
   expect(screen.getByText('正在加载对话…')).toBeTruthy();
   expect(screen.queryByText(/暂无对话/)).toBeNull();
   finish(new Response(JSON.stringify({ success: true, data: { messages: [], errors: [] } })));
-  await screen.findByText('暂无对话。发一条普通消息，团队就会开始工作。');
-  expect(screen.queryByText('正在加载对话…')).toBeNull();
+  await waitFor(() => expect(screen.queryByText('正在加载对话…')).toBeNull());
+  expect(screen.getByText('正在执行工作')).toBeTruthy();
+  expect(screen.queryByText(/暂无对话/)).toBeNull();
 });
 
 test('join records remain in the transcript while the employee row shows remaining quota above it', async () => {
@@ -898,7 +901,7 @@ test('replying to an unassigned employee still sends to the work item and clears
   await waitFor(() => expect(readDraftText('office:task-a')).toBe(''));
 });
 
-test('parallel employee work records keep chronological order beneath the preceding request', async () => {
+test('parallel employee work records belong to separate role messages in execution order', async () => {
   const row = { ...history[1], executionId: 'boss-a', role: 'user' as const, content: '同时检查接口和界面' };
   vi.mocked(api.tasks.history).mockImplementation(() => ok({ messages: [
     { ...row, id: 'request', timestamp: '2026-10-10T00:00:00Z' },
@@ -910,7 +913,12 @@ test('parallel employee work records keep chronological order beneath the preced
   open();
   const original = (await screen.findByText('同时检查接口和界面')).closest('article')!;
   const titles = [...original.querySelectorAll('.office-work-record > summary > span')].map((entry) => entry.textContent);
-  expect(titles).toEqual(['A1 · 调用', 'B2 · 调用', 'A3 · 调用']);
+  expect(titles).toEqual([]);
+  const a = screen.getByText('A1 · 调用').closest('article')!;
+  const b = screen.getByText('B2 · 调用').closest('article')!;
+  expect(a).not.toBe(b);
+  expect(within(a).getByText('A3 · 调用')).toBeTruthy();
+  expect([...a.querySelectorAll('.office-work-record-title strong')].map((entry) => entry.textContent)).toEqual(['A1 · 调用', 'A3 · 调用']);
   expect(screen.getByText('下一轮检查').closest('article')?.querySelector('.office-message-activity')).toBeNull();
 });
 
@@ -998,7 +1006,7 @@ test('delivered work shows its summary and checks on the chat delivery card, and
   expect(card.textContent).toContain('接口测试 8 项通过');
   expect(card.textContent).toContain('需接入线上认证');
   expect(card.textContent).not.toContain('临时');
-  expect(within(card).getByRole('button', { name: '验收' })).toBeTruthy();
+  expect(within(card).getByRole('button', { name: '手动验收' })).toBeTruthy();
 });
 
 test('task list offers project selection bar and multi-project path collaboration filter', async () => {
@@ -1178,4 +1186,45 @@ test('persisted project queue reasons remain visible after loading history', asy
   open();
   expect(await screen.findByText('已排队，等待项目中的其他会话结束：外部桌面工作')).toBeTruthy();
   expect(screen.queryByRole('button', { name: '引导' })).toBeNull();
+});
+
+test.each([1280, 390])('role status and orphan work records remain independent of user messages at width %s', async (width) => {
+  vi.stubGlobal('innerWidth', width);
+  vi.mocked(api.tasks.detail).mockImplementation(() => ok({ ...task, bossStatus: 'running', workItems: [], autoConfiguration: { status: 'planning' } }));
+  vi.mocked(api.tasks.history).mockImplementation(() => ok({ messages: [
+    { ...history[1], id: 'request', role: 'user', content: '开始处理', timestamp: '2026-10-10T00:01:00Z' },
+    { ...history[1], id: 'planning', kind: 'status', authorName: '负责人', content: '正在评估目标并分配人员', timestamp: '2026-10-10T00:01:01Z' },
+    { ...history[1], id: 'tool', executionId: 'separate-worker', roleInTask: 'worker', authorName: '执行成员', kind: 'tool_use', toolName: 'shell', toolInput: { command: 'npm test' }, timestamp: '2026-10-10T00:01:02Z' },
+  ], errors: [] }));
+  try {
+    const { container } = open();
+    const status = await screen.findByText('正在评估目标并分配人员');
+    const row = status.closest('.office-chat-row') as HTMLElement;
+    expect(within(row).getByText('负责人')).toBeTruthy();
+    expect(row.querySelector('time')).not.toBeNull();
+    expect(within(row).getByRole('button', { name: '停止' })).toBeTruthy();
+    expect(within(row).getByLabelText('执行中的 Agent').textContent).toContain('正在分析需求并安排角色');
+    const records = screen.getByLabelText('展开工作记录');
+    expect(records.closest('.office-chat-row')?.textContent).toContain('执行成员');
+    expect(container.querySelector('.office-chat-row.user .office-message-activity')).toBeNull();
+    expect(container.querySelector('.office-team-workspace')?.textContent).not.toContain('当前目标');
+    fireEvent.click(screen.getByRole('button', { name: /^动态/ }));
+    expect(screen.queryByText('开始处理')).toBeNull();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+test('concurrent work items sharing a role retain separate inline stop actions', async () => {
+  vi.mocked(api.tasks.detail).mockImplementation(() => ok({ ...task, workItems: [
+    { ...worker, roleId: 'shared-role' },
+    { ...worker, workItemId: 'work-b', assigneeSessionId: 'worker-b', roleId: 'shared-role' },
+  ] }));
+  vi.mocked(api.tasks.history).mockImplementation(() => ok({ messages: [], errors: [] }));
+  const stop = vi.spyOn(api.tasks, 'stopWorkItem').mockImplementation(() => ok({}));
+  open();
+  await waitFor(() => expect(screen.getAllByLabelText('执行中的 Agent')).toHaveLength(2));
+  const second = screen.getAllByLabelText('执行中的 Agent')[1];
+  fireEvent.click(within(second).getByRole('button', { name: '停止' }));
+  await waitFor(() => expect(stop).toHaveBeenCalledWith('work-b'));
 });
