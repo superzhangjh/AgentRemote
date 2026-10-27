@@ -32,6 +32,14 @@ const PROVIDER_WATCH_PATHS: Array<{ provider: LLMProvider; rootPath: string }> =
     rootPath: path.join(os.homedir(), '.codex', 'sessions'),
   },
   {
+    provider: 'gemini',
+    rootPath: path.join(os.homedir(), '.gemini', 'tmp'),
+  },
+  {
+    provider: 'antigravity',
+    rootPath: path.join(os.homedir(), '.gemini', 'antigravity'),
+  },
+  {
     provider: 'opencode',
     rootPath: path.join(os.homedir(), '.local', 'share', 'opencode'),
   },
@@ -44,6 +52,12 @@ const WATCHER_IGNORED_PATTERNS = [
   '**/build/**',
   '**/subagents/**',
   '**/tool-results/**',
+  '**/brain/**',
+  '**/conversations/**',
+  '**/annotations/**',
+  '**/presence/**',
+  '**/crashes/**',
+  '**/builtin/**',
   '**/*.tmp',
   '**/*.swp',
   '**/.DS_Store',
@@ -86,6 +100,9 @@ async function syncCodexActivity(sessionId: string, notifyCompletion: boolean): 
     detail: running ? '外部运行中' : '已完成',
     steps: 0,
     state: running ? 'running' : 'finished',
+    // An external Codex turn is mirrored but cannot be answered from the phone,
+    // so it is never reported as waiting on the user.
+    waiting: false,
   });
   if (wasRunning && !running && notifyCompletion) {
     (notifyRunStopped as unknown as (input: {
@@ -101,6 +118,10 @@ async function syncCodexActivity(sessionId: string, notifyCompletion: boolean): 
  * Filters watcher events to provider-specific session artifact file types.
  */
 function isWatcherTargetFile(provider: LLMProvider, filePath: string): boolean {
+  if (provider === 'antigravity') {
+    return ['conversation_summaries.db', 'conversation_summaries.db-wal'].includes(path.basename(filePath));
+  }
+
   if (provider === 'opencode') {
     return ['opencode.db', 'opencode.db-wal'].includes(path.basename(filePath));
   }
@@ -175,10 +196,23 @@ async function flushPendingWatcherUpdate(): Promise<void> {
   watcherRefreshInFlight = true;
 
   try {
-    // Per-session deltas instead of full project snapshots: an upsert of one
-    // session can never clobber unrelated client state, so the frontend needs
-    // no "suppress updates while a run is active" protection logic.
-    await broadcastSessionUpsertedBatch(queuedUpdate.updatedSessionIds);
+    // A provider file change during a CloudCLI-owned run is already visible in
+    // its websocket stream. Other transcript changes have no live stream and
+    // must refresh the open chat, even when an external process is busy.
+    const locallyRunningSessionIds: string[] = [];
+    const externallyUpdatedSessionIds: string[] = [];
+    for (const sessionId of queuedUpdate.updatedSessionIds) {
+      (chatRunRegistry.isProcessing(sessionId)
+        ? locallyRunningSessionIds
+        : externallyUpdatedSessionIds
+      ).push(sessionId);
+    }
+    if (locallyRunningSessionIds.length > 0) {
+      await broadcastSessionUpsertedBatch(locallyRunningSessionIds);
+    }
+    if (externallyUpdatedSessionIds.length > 0) {
+      await broadcastSessionUpsertedBatch(externallyUpdatedSessionIds, 'external');
+    }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     console.error('Session watcher refresh failed while broadcasting session_upserted', { error: message });

@@ -33,10 +33,12 @@ const FALLBACK_DEFAULT_MODEL: Record<LLMProvider, string> = {
   claude: 'default',
   cursor: 'gpt-5.3-codex',
   codex: 'gpt-6-sol',
+  gemini: 'auto',
+  antigravity: 'flash',
   opencode: 'anthropic/claude-sonnet-4-5',
 };
 
-const PROVIDERS: LLMProvider[] = ['claude', 'cursor', 'codex', 'opencode'];
+const PROVIDERS: LLMProvider[] = ['claude', 'cursor', 'codex', 'gemini', 'antigravity', 'opencode'];
 
 /** localStorage key holding the user's default model for one provider. */
 const providerModelStorageKey = (provider: LLMProvider): string => `${provider}-model`;
@@ -51,6 +53,8 @@ const FALLBACK_PERMISSION_MODES: Record<LLMProvider, PermissionMode[]> = {
   claude: ['default', 'auto', 'acceptEdits', 'bypassPermissions', 'plan'],
   cursor: ['default', 'acceptEdits', 'bypassPermissions', 'plan'],
   codex: ['default', 'acceptEdits', 'bypassPermissions'],
+  gemini: ['acceptEdits', 'bypassPermissions', 'plan'],
+  antigravity: ['default'],
   opencode: ['default', 'acceptEdits', 'bypassPermissions', 'plan'],
 };
 
@@ -59,7 +63,11 @@ type ProviderCapabilities = {
   permissionModes: string[];
   defaultPermissionMode: string;
   supportsImages: boolean;
+  /** Native image content parts, or local paths appended to the CLI prompt. */
+  imageDelivery?: 'native' | 'path';
   supportsFiles: boolean;
+  /** Native file content, or local paths appended to the CLI prompt. */
+  fileDelivery?: 'native' | 'path';
   supportsAbort: boolean;
   supportsPermissionRequests: boolean;
   supportsTokenUsage: boolean;

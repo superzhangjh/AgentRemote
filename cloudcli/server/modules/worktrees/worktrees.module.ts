@@ -73,8 +73,12 @@ const open: WorktreeServices['open'] = (input) => openWorktreeAsProject(input, {
  *
  * This is the module's composition root: it is the only location that combines
  * concrete adapters with the independently testable workflow functions.
+ *
+ * Exported so other modules (the Tasks work-item scheduler) can create and merge
+ * the isolated checkouts delegated workers run in, without importing Worktrees
+ * internals.
  */
-const worktreeServices: WorktreeServices = {
+export const worktreeServices: WorktreeServices = {
   resolveProjectPath(projectId) {
     const projectPath = worktreeProjects.getProjectPathById(projectId);
     if (!projectPath) {

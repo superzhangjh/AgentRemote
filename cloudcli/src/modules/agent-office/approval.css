@@ -1,0 +1,69 @@
+/* Phone approval: fixed identity, one request scroller, always-visible decision buttons. */
+.office-person-identity { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1; }
+.office-person-identity > div { display: grid; min-width: 0; gap: 3px; }
+.office-person-identity h2 { overflow-wrap: anywhere; }
+.office-person-identity small { color: var(--office-muted); font-size: 12px; overflow-wrap: anywhere; }
+.office-person-panel > header > button { flex: none; border: 0; background: transparent; }
+.office-person-tabs { display: flex; flex: none; gap: 4px; padding: 5px 12px; border-bottom: 1px solid var(--office-line); background: var(--office-paper); }
+.office-root .office-person-tabs button { flex: 1; min-height: 36px; border: 0; border-radius: var(--office-control-radius); background: transparent; color: var(--office-muted); }
+.office-root .office-person-tabs button[aria-pressed=true] { color: var(--office-accent); box-shadow: inset 0 0 0 1px #c7dcf5; background: var(--office-soft); font-weight: 700; }
+.office-approval-view { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden; background: var(--office-paper); }
+.office-approval-heading { display: flex; flex-direction: column; flex: none; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--office-line); font-size: 13px; overflow-wrap: anywhere; }
+.office-approval-pages { display: flex; gap: 6px; overflow-x: auto; }
+.office-root .office-approval-pages button { flex: none; min-width: 36px; }
+.office-root .office-approval-pages button[aria-pressed=true] { background: var(--office-soft); border-color: var(--office-accent); color: var(--office-accent); }
+.office-approval-body { flex: 1; min-height: 0; padding: 12px; overflow-y: auto; overscroll-behavior: contain; font-size: 13px; background: var(--office-surface); }
+.office-approval-body fieldset { margin-bottom: 12px; padding: 10px; }
+.office-approval-body label { margin: 8px 0; }
+.office-root .office-approval-option { display: flex; flex-direction: row; align-items: center; gap: 10px; min-height: 40px; padding: 8px; border: 1px solid var(--office-line); border-radius: var(--office-control-radius, 10px); background: var(--office-paper); cursor: pointer; }
+.office-approval-option span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.office-approval-option small { display: block; margin-top: 3px; color: var(--office-muted); font-size: 12px; font-weight: 400; }
+.office-approval-option:has(input:checked) { border-color: var(--office-accent); background: var(--office-soft); }
+.office-approval-body pre { margin: 0; }
+.office-approval-footer { display: grid; grid-template-columns: 1fr 1fr; flex: none; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--office-line); background: var(--office-paper); }
+.office-approval-footer > p { grid-column: 1/-1; margin: 0; font-size: 12px; }
+.office-root .office-approval-footer button { width: 100%; min-height: 40px; }
+.office-person-panel > footer > button { flex: 1; min-height: 40px; }
+
+.office-approval-resources { margin-bottom: 12px; }
+.office-approval-resources h3 { margin-bottom: 5px; }
+
+.office-role-workbench { display: grid; gap: 7px; margin-bottom: 12px; padding: 14px; border: 1px solid var(--office-line); border-radius: var(--office-card-radius); background: var(--office-paper); box-shadow: var(--office-card-shadow); }
+.office-root .office-role-workbench p { margin: 0; color: var(--office-ink); white-space: pre-wrap; }
+.office-workbench-state { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-bottom: 6px; color: var(--office-accent); }
+.office-root .office-workbench-state button { min-height: 32px; }
+.office-workbench-advanced { margin-top: 12px; padding: 10px; border: 1px solid var(--office-line); border-radius: var(--office-control-radius, 10px); color: var(--office-muted); }
+.office-workbench-advanced > summary { font-size: 12px; }
+.office-workbench-advanced[open] > summary { margin-bottom: 10px; }
+.office-inline-approvals { flex: none; max-width: min(100%, 640px); border: 1px solid #eadbc3; border-radius: var(--office-card-radius); overflow: hidden; box-shadow: var(--office-card-shadow); }
+.office-inline-approvals .office-approval-view { width: 100%; background: #fffdf8; }
+.office-inline-approvals .office-approval-heading { background: #fff6e9; }
+.office-inline-approvals .office-approval-body { flex: auto; max-height: min(45dvh, 380px); }
+.office-inline-approvals .office-approval-pages { align-items: center; }
+.office-inline-approvals .office-approval-pages > span { flex: none; min-width: 40px; color: var(--office-muted); text-align: center; }
+.office-inline-approvals .office-approval-pages > .office-approval-order-hint { min-width: 0; margin-right: auto; font-size: 11px; white-space: nowrap; }
+@media (prefers-reduced-motion: reduce) { .office-loading-dot { animation: none; } }
+
+/* Keep tool details available without crowding the decision and answer fields. */
+.office-approval-heading { padding: 14px 16px; background: linear-gradient(115deg, #fff8ed, #fffdf8 80%); }
+.office-approval-heading > strong { color: #604b2a; font-size: 14px; }
+.office-approval-body { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; }
+.office-approval-body fieldset { display: grid; gap: 8px; padding: 12px; background: #fff; }
+.office-approval-body fieldset > label:not(.office-approval-option) { margin: 0; }
+.office-approval-body .office-approval-debug { padding: 0 10px; border: 1px solid var(--office-line); border-radius: var(--office-control-radius, 10px); background: #fff; }
+.office-approval-body .office-approval-debug > summary { min-height: 40px; font-size: 12px; font-weight: 600; }
+.office-approval-body .office-approval-debug pre { margin: 0 0 10px; }
+.office-approval-footer { padding: 10px 16px max(10px, env(safe-area-inset-bottom)); }
+.office-inline-approvals { border-color: #eadbc3; box-shadow: 0 2px 8px #604b2a0a; }
+.office-inline-approvals .office-approval-heading { gap: 9px; }
+.office-person-panel > header { min-height: 66px; padding: 10px 16px; }
+.office-person-tabs { padding: 6px 12px; background: #fff; }
+.office-root .office-person-tabs button { min-height: 40px; }
+.office-person-panel > footer { padding: 10px 14px max(10px, env(safe-area-inset-bottom)); }
+.office-person-panel > footer > button:last-child:not(:disabled) { border-color: var(--office-accent); background: var(--office-accent); color: #fff; }
+@media (max-width: 767px) {
+  .office-approval-heading { padding: 12px; }
+  .office-approval-body { padding: 12px; }
+  .office-approval-footer { padding-right: 12px; padding-left: 12px; }
+  .office-person-panel > header { min-height: 62px; padding-right: 12px; padding-left: 12px; }
+}

@@ -1,15 +1,30 @@
-import { sessionsDb } from '@/modules/database/index.js';
+import { chatRunsDb, sessionsDb } from '@/modules/database/index.js';
 import { sendDesktopTaskProgress } from '@/modules/notifications/index.js';
 import { ChatSessionWriter } from '@/modules/websocket/services/chat-session-writer.service.js';
-import { broadcastSessionActivity } from '@/modules/websocket/services/external-session-activity.service.js';
+import { broadcastSessionActivity, setExternalSessionActivity } from '@/modules/websocket/services/external-session-activity.service.js';
 import { broadcastSessionUpserted } from '@/modules/websocket/services/session-upsert-broadcast.service.js';
+import { WS_OPEN_STATE } from '@/modules/websocket/services/websocket-state.service.js';
 import type {
+  AnyRecord,
   LLMProvider,
   NormalizedMessage,
   RealtimeClientConnection,
+  SessionRunOutcome,
 } from '@/shared/types.js';
 
 type ChatRunStatus = 'running' | 'completed';
+
+/**
+ * The original send a run can be rebuilt from after a restart.
+ *
+ * Only turns that are safe to re-dispatch carry this: an ordinary send or a
+ * scheduled/queued turn. A message edit is excluded because it rewinds the
+ * conversation first, and replaying that rewind is not idempotent.
+ */
+type ChatRunResume = {
+  content: string;
+  options: AnyRecord;
+};
 
 /**
  * One live (or recently finished) provider run for a single app session.
@@ -39,6 +54,17 @@ type ChatRun = {
   notificationDetail: string;
   notificationSteps: number;
   notifiedToolIds: Set<string>;
+  /**
+   * Whether this run wrote a `chat_runs` row. Only resumable runs persist, and
+   * only they delete the row when they settle.
+   */
+  persisted: boolean;
+  /**
+   * True for an internal worker run (delegated to a work item). Such a run must
+   * not drive the sidebar activity dot or desktop push notifications, because
+   * its execution session is intentionally not a sidebar conversation.
+   */
+  internal: boolean;
 };
 
 /**
@@ -65,6 +91,22 @@ const MAX_BUFFERED_EVENTS_PER_RUN = 5000;
  */
 const runs = new Map<string, ChatRun>();
 
+/**
+ * Chat sockets currently watching each app session, recorded from
+ * `chat.subscribe`.
+ *
+ * A run started with no originating socket — a scheduled message, or a queued
+ * message the dispatcher claims for a session nobody is actively sending from —
+ * would otherwise stream to nobody. An already-open client would not see that
+ * run's live output or approval prompts until it happened to re-subscribe
+ * (a reconnect, or returning to the foreground). Recording watchers here lets
+ * `startRun` attach them to the new run before its first event is emitted.
+ *
+ * Entries are pruned when the socket closes (`unsubscribeConnection`) and when
+ * the writer sweeps a dead socket on send, so this cannot grow without bound.
+ */
+const sessionSubscribers = new Map<string, Set<RealtimeClientConnection>>();
+
 function evictRunLater(appSessionId: string): void {
   const timer = setTimeout(() => {
     const run = runs.get(appSessionId);
@@ -75,6 +117,25 @@ function evictRunLater(appSessionId: string): void {
 
   // Never keep the process alive just to evict a buffered run.
   timer.unref?.();
+}
+
+/**
+ * Persists a run's terminal outcome on the session row, or clears it.
+ *
+ * Best-effort: the live `complete` event has already reached clients, so a
+ * failed write only costs the reload path its resend affordance, not the run.
+ */
+function persistRunOutcome(appSessionId: string, outcome: SessionRunOutcome | null): void {
+  try {
+    sessionsDb.setLastRunOutcome(appSessionId, outcome);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.error('[ChatRunRegistry] Failed to persist the run outcome', {
+      appSessionId,
+      outcome,
+      error: message,
+    });
+  }
 }
 
 /**
@@ -110,19 +171,47 @@ function decorateAndRecordEvent(run: ChatRun, message: NormalizedMessage): Norma
     outbound.actualSessionId = run.appSessionId;
     run.status = 'completed';
     run.completedAt = Date.now();
+    // The bridge can still hold the busy frame emitted for this managed turn.
+    // Its terminal event settles both views before task planning checks the project.
+    setExternalSessionActivity(run.appSessionId, run.provider, false);
+    // Persist the outcome so a reloaded/cold client can still offer a resend
+    // for the turn that produced it. A successful run clears any earlier one.
+    persistRunOutcome(
+      run.appSessionId,
+      message.aborted ? 'interrupted' : message.success === false ? 'error' : null,
+    );
+    // The turn is over: it must not be re-dispatched by a later restart.
+    if (run.persisted) {
+      run.persisted = false;
+      try {
+        chatRunsDb.delete(run.appSessionId);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        console.error('[ChatRunRegistry] Failed to clear the persisted turn', {
+          appSessionId: run.appSessionId,
+          error: message,
+        });
+      }
+    }
     evictRunLater(run.appSessionId);
-    broadcastSessionActivity(run.appSessionId, false);
-    sendDesktopTaskProgress(run.writer.userId, {
-      sessionId: run.appSessionId,
-      provider: run.provider,
-      title: run.notificationTitle,
-      detail: run.notificationDetail,
-      steps: run.notificationSteps,
-      state: 'finished',
-    });
+    if (!run.internal) {
+      broadcastSessionActivity(run.appSessionId, false);
+      sendDesktopTaskProgress(run.writer.userId, {
+        sessionId: run.appSessionId,
+        provider: run.provider,
+        title: run.notificationTitle,
+        detail: run.notificationDetail,
+        steps: run.notificationSteps,
+        state: 'finished',
+        waiting: false,
+      });
+    }
   } else if (run.status === 'running') {
     let detail: string | null = null;
     let newStep = false;
+    // A permission prompt parks the run on the user, which the phone must not
+    // present as ordinary work.
+    let waiting = false;
     if (message.kind === 'tool_use') {
       const toolId = message.toolId || message.id;
       if (!run.notifiedToolIds.has(toolId)) {
@@ -135,6 +224,7 @@ function decorateAndRecordEvent(run: ChatRun, message: NormalizedMessage): Norma
       detail = '工具已完成，继续处理中';
     } else if (message.kind === 'permission_request') {
       detail = message.toolName === 'AskUserQuestion' ? '等待回答' : '等待审批';
+      waiting = true;
     } else if (message.kind === 'permission_resolved' || message.kind === 'permission_cancelled') {
       detail = '正在处理任务';
     } else if (message.kind === 'stream_delta' ||
@@ -143,15 +233,18 @@ function decorateAndRecordEvent(run: ChatRun, message: NormalizedMessage): Norma
     }
     if (detail && (detail !== run.notificationDetail || newStep)) {
       run.notificationDetail = detail;
-      broadcastSessionActivity(run.appSessionId, true, detail);
-      sendDesktopTaskProgress(run.writer.userId, {
-        sessionId: run.appSessionId,
-        provider: run.provider,
-        title: run.notificationTitle,
-        detail,
-        steps: run.notificationSteps,
-        state: 'running',
-      });
+      if (!run.internal) {
+        broadcastSessionActivity(run.appSessionId, true, detail);
+        sendDesktopTaskProgress(run.writer.userId, {
+          sessionId: run.appSessionId,
+          provider: run.provider,
+          title: run.notificationTitle,
+          detail,
+          steps: run.notificationSteps,
+          state: 'running',
+          waiting,
+        });
+      }
     }
   }
 
@@ -224,6 +317,11 @@ export const chatRunRegistry = {
      */
     connection: RealtimeClientConnection | null;
     userId: string | number | null;
+    /**
+     * Present only for turns that may be re-dispatched after a restart. When
+     * set, the run is persisted for the startup recovery to find.
+     */
+    resume?: ChatRunResume;
   }): ChatRun | null {
     const existing = runs.get(input.appSessionId);
     if (existing && existing.status === 'running') {
@@ -244,7 +342,31 @@ export const chatRunRegistry = {
       notificationDetail: '正在处理任务',
       notificationSteps: 0,
       notifiedToolIds: new Set(),
+      persisted: false,
+      // Worker execution sessions are internal to a task; their runs must not
+      // surface as sidebar activity or desktop push notifications.
+      internal: sessionsDb.getSessionById(input.appSessionId)?.role === 'worker',
     };
+
+    if (input.resume) {
+      try {
+        const numericUserId = Number(input.userId);
+        chatRunsDb.upsertRunning({
+          sessionId: input.appSessionId,
+          userId: Number.isInteger(numericUserId) ? numericUserId : null,
+          provider: input.provider,
+          content: input.resume.content,
+          options: input.resume.options,
+        });
+        run.persisted = true;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        console.error('[ChatRunRegistry] Failed to persist the running turn for restart recovery', {
+          appSessionId: input.appSessionId,
+          error: message,
+        });
+      }
+    }
 
     run.writer = new ChatSessionWriter({
       connection: input.connection,
@@ -257,16 +379,38 @@ export const chatRunRegistry = {
       decorateOutboundEvent: (message) => decorateAndRecordEvent(run, message),
     });
 
+    // Attach every socket already watching this session before the runtime emits
+    // anything, so a run with no originating connection (a scheduled or queued
+    // turn) still streams live to an open client instead of only reaching it on
+    // the next reconnect.
+    const subscribers = sessionSubscribers.get(input.appSessionId);
+    if (subscribers) {
+      for (const connection of subscribers) {
+        if (connection.readyState === WS_OPEN_STATE) {
+          run.writer.updateWebSocket(connection);
+        } else {
+          // Belt-and-suspenders: a socket that closed without a 'close' event
+          // (a crashed client) must not accumulate here.
+          subscribers.delete(connection);
+        }
+      }
+    }
+
     runs.set(input.appSessionId, run);
-    broadcastSessionActivity(run.appSessionId, true);
-    sendDesktopTaskProgress(input.userId, {
-      sessionId: run.appSessionId,
-      provider: run.provider,
-      title: run.notificationTitle,
-      detail: run.notificationDetail,
-      steps: 0,
-      state: 'running',
-    });
+    // A fresh attempt supersedes any previous failed outcome for the session.
+    persistRunOutcome(input.appSessionId, null);
+    if (!run.internal) {
+      broadcastSessionActivity(run.appSessionId, true);
+      sendDesktopTaskProgress(input.userId, {
+        sessionId: run.appSessionId,
+        provider: run.provider,
+        title: run.notificationTitle,
+        detail: run.notificationDetail,
+        steps: 0,
+        state: 'running',
+        waiting: false,
+      });
+    }
     return run;
   },
 
@@ -323,6 +467,30 @@ export const chatRunRegistry = {
   },
 
   /**
+   * Records that a socket is watching a session, so a later run with no
+   * originating connection (a scheduled or queued turn) can attach it before
+   * its first event. Safe to call repeatedly: the set de-duplicates a socket
+   * that re-subscribes on reconnect.
+   */
+  subscribeSession(appSessionId: string, connection: RealtimeClientConnection): void {
+    let subscribers = sessionSubscribers.get(appSessionId);
+    if (!subscribers) {
+      subscribers = new Set();
+      sessionSubscribers.set(appSessionId, subscribers);
+    }
+    subscribers.add(connection);
+  },
+
+  /** Drops a closed socket from every session it was watching. */
+  unsubscribeConnection(connection: RealtimeClientConnection): void {
+    for (const [appSessionId, subscribers] of sessionSubscribers) {
+      if (subscribers.delete(connection) && subscribers.size === 0) {
+        sessionSubscribers.delete(appSessionId);
+      }
+    }
+  },
+
+  /**
    * Returns buffered events with `seq` greater than `afterSeq` for replay.
    *
    * An empty array with `run.lastSeq > afterSeq` not covered by the buffer
@@ -368,9 +536,10 @@ export const chatRunRegistry = {
   },
 
   /**
-   * Test-only escape hatch: clears every tracked run.
+   * Test-only escape hatch: clears every tracked run and session watcher.
    */
   clearAll(): void {
     runs.clear();
+    sessionSubscribers.clear();
   },
 };

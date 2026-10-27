@@ -13,7 +13,7 @@ export default function SettingsCard({ children, className, divided }: SettingsC
   return (
     <div
       className={cn(
-        'rounded-xl border border-border bg-card/50',
+        'rounded-2xl border border-border bg-card shadow-[0_2px_4px_hsl(var(--foreground)/0.02),0_8px_24px_hsl(var(--foreground)/0.04)]',
         divided && 'divide-y divide-border',
         className,
       )}

@@ -1,0 +1,228 @@
+/* Agent settings own their theme because Dialog portals render outside .office-root. */
+:is(.office-role-dialog, .office-agent-fields, .office-agent-settings-chain, .office-agent-info) {
+  --agent-config-ink: #1b2b43;
+  --agent-config-muted: #63748b;
+  --agent-config-line: #dfe7f1;
+  --agent-config-paper: #fff;
+  --agent-config-surface: #f5f8fc;
+  --agent-config-soft: #eaf3ff;
+  --agent-config-accent: #1764d9;
+  --agent-config-error: #ad4545;
+  color: var(--agent-config-ink);
+  color-scheme: light;
+}
+.dark :is(.office-role-dialog, .office-agent-fields, .office-agent-settings-chain, .office-agent-info) {
+  /* Match index.css dark foreground, popover, muted, border and primary tokens. */
+  --agent-config-ink: hsl(214 35% 94%);
+  --agent-config-muted: hsl(215 22% 68%);
+  --agent-config-line: hsl(218 22% 28%);
+  --agent-config-paper: hsl(219 24% 18%);
+  --agent-config-surface: hsl(218 23% 23%);
+  --agent-config-soft: hsl(216 35% 23%);
+  --agent-config-accent: hsl(211 96% 66%);
+  --agent-config-error: #ffb1b1;
+  color-scheme: dark;
+}
+.office-role-dialog {
+  --office-ink: var(--agent-config-ink);
+  --office-muted: var(--agent-config-muted);
+  --office-line: var(--agent-config-line);
+  --office-paper: var(--agent-config-paper);
+  --office-surface: var(--agent-config-surface);
+  --office-soft: var(--agent-config-soft);
+  --office-accent: var(--agent-config-accent);
+  display: flex;
+  flex-direction: column;
+  width: min(900px, calc(100vw - 40px));
+  max-width: 900px;
+  max-height: calc(100dvh - 48px);
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--agent-config-line);
+  border-radius: 20px;
+  background: var(--agent-config-paper);
+  font: 13px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans SC", sans-serif;
+  box-shadow: 0 24px 80px #14243c38;
+}
+.office-role-dialog *, .office-role-dialog *::before, .office-role-dialog *::after { box-sizing: border-box; }
+.office-role-dialog p { margin: 0; }
+.office-role-dialog .office-muted { color: var(--agent-config-muted); }
+/* The older global dialog uses DialogTitle as its header; undo the primitive's sr-only utility. */
+.office-role-dialog > .office-dialog-header,
+.office-role-dialog .office-agent-config-title {
+  position: static;
+  width: auto;
+  height: auto;
+  margin: 0;
+  overflow: visible;
+  clip: auto;
+  clip-path: none;
+  white-space: normal;
+}
+.office-role-dialog > .office-dialog-header { flex: none; padding: 22px 24px; border-bottom: 1px solid var(--agent-config-line); }
+.office-dialog-title-group { display: flex; align-items: flex-start; gap: 12px; }
+.office-dialog-title-group > div:last-child { min-width: 0; }
+.office-role-dialog .office-dialog-title-group h3 { margin: 0 0 5px; font-size: 18px; font-weight: 700; line-height: 1.4; }
+.office-role-dialog .office-dialog-title-group p { font-size: 12px; font-weight: 400; line-height: 1.6; }
+.office-dialog-icon { display: grid; flex: none; place-items: center; width: 40px; height: 40px; border-radius: 12px; background: var(--agent-config-soft); color: var(--agent-config-accent); }
+.office-agent-config-header { display: flex; align-items: center; gap: 13px; flex: none; padding: 22px 24px; border-bottom: 1px solid var(--agent-config-line); }
+.office-agent-config-header > div { flex: 1; min-width: 0; }
+.office-agent-config-eyebrow { display: block; margin-bottom: 2px; color: var(--agent-config-muted); font-size: 12px; overflow-wrap: anywhere; }
+.office-role-dialog .office-agent-config-title { padding: 0; font-size: 21px; font-weight: 700; line-height: 1.4; letter-spacing: -.025em; }
+.office-role-dialog .office-role-dialog-body { flex: 1; min-height: 0; padding: 22px 24px; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
+.office-role-dialog .office-agent-config-description { margin: 0 0 20px; color: var(--agent-config-muted); font-size: 13px; }
+.office-role-dialog .office-agent-config-inherit { display: flex; flex-direction: row; align-items: center; gap: 12px; min-height: 72px; margin: 0 0 12px; padding: 14px; border: 1px solid var(--agent-config-line); border-radius: 12px; background: var(--agent-config-surface); cursor: pointer; }
+.office-agent-config-inherit > span:first-of-type { flex: 1; min-width: 0; }
+.office-agent-config-inherit strong { display: block; font-size: 13px; font-weight: 650; }
+.office-agent-config-inherit small { display: block; margin-top: 3px; color: var(--agent-config-muted); font-size: 12px; font-weight: 400; }
+.office-agent-config-mode { flex: none; color: var(--agent-config-accent); font-size: 11px; font-weight: 600; }
+.office-role-dialog .office-agent-config-follow-note { display: flex; align-items: center; gap: 7px; margin: 0 0 18px; color: var(--agent-config-muted); font-size: 12px; }
+.office-agent-config-follow-note > svg { flex: none; }
+.office-role-dialog .office-dialog-footer { display: flex; justify-content: flex-end; flex: none; gap: 10px; margin: 0; padding: 14px 24px max(14px, env(safe-area-inset-bottom)); border-top: 1px solid var(--agent-config-line); background: var(--agent-config-paper); }
+:is(.office-role-dialog, .office-agent-fields, .office-agent-settings-chain) button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-width: 36px; min-height: 38px; margin: 0; padding: 8px 12px;
+  border: 1px solid var(--agent-config-line); border-radius: 9px;
+  background: var(--agent-config-paper); color: var(--agent-config-ink);
+  font: inherit; font-size: 12px; font-weight: 550; line-height: 1.4;
+  cursor: pointer; touch-action: manipulation;
+}
+.office-role-dialog .office-dialog-footer > button { min-height: 42px; padding-inline: 18px; font-size: 13px; }
+.office-role-dialog button.primary { border-color: #1764d9; background: #1764d9; color: #fff; font-weight: 650; }
+.office-role-dialog button.office-agent-config-close { flex: none; align-self: flex-start; min-width: 36px; min-height: 36px; padding: 7px; border-color: transparent; background: transparent; color: var(--agent-config-muted); }
+:is(.office-role-dialog, .office-agent-fields, .office-agent-settings-chain) button:disabled { opacity: .45; cursor: default; }
+:is(.office-role-dialog, .office-agent-fields, .office-agent-settings-chain) :is(button, summary, input):focus-visible { outline: 2px solid var(--agent-config-accent); outline-offset: 3px; }
+:is(.office-role-dialog, .office-agent-fields, .office-agent-settings-chain) input[type=checkbox] { width: 18px; height: 18px; min-height: 18px; flex: none; margin: 0; padding: 0; accent-color: #1764d9; }
+:is(.office-role-dialog, .office-agent-fields, .office-agent-settings-chain) .office-error { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 0; color: var(--agent-config-error); font-size: 12px; overflow-wrap: anywhere; }
+:is(.office-agent-fields, .office-agent-settings-chain) .office-muted { color: var(--agent-config-muted); }
+.office-agent-settings-chain.office-agent-chain { display: grid; gap: 16px; padding: 0; border: 0; }
+.office-agent-policy { display: flex; align-items: center; gap: 18px; padding: 14px 16px; border-radius: 12px; background: var(--agent-config-surface); }
+.office-agent-primary-summary { display: flex; flex: 0 1 auto; min-width: 0; align-items: center; gap: 10px; color: var(--agent-config-accent); }
+.office-agent-primary-summary > span { display: grid; min-width: 0; gap: 2px; }
+.office-agent-primary-summary small { color: var(--agent-config-muted); font-size: 10px; }
+.office-agent-primary-summary strong { color: var(--agent-config-ink); font-size: 13px; overflow-wrap: anywhere; }
+.office-agent-policy-arrow { flex: none; color: var(--agent-config-muted); }
+.office-agent-backup-summary { display: grid; flex: 1; min-width: 0; gap: 5px; }
+.office-agent-backup-summary > span { color: var(--agent-config-muted); font-size: 10px; }
+.office-agent-backup-summary > div { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; min-width: 0; }
+.office-agent-settings-chain .office-agent-backup-summary button { min-height: 28px; min-width: 0; padding: 4px 8px; border: 0; background: var(--agent-config-paper); font-size: 11px; }
+.office-agent-backup-summary button > small { color: var(--agent-config-muted); font-size: 10px; }
+.office-agent-backup-summary > div > small { color: var(--agent-config-muted); font-size: 11px; }
+.office-agent-settings-chain .office-agent-chain-description { margin: -5px 0 0; color: var(--agent-config-muted); font-size: 12px; line-height: 1.6; }
+.office-agent-workbench { display: grid; grid-template-columns: 208px minmax(0, 1fr); height: clamp(240px, 48dvh, 440px); min-height: 0; overflow: hidden; border-top: 1px solid var(--agent-config-line); }
+.office-agent-directory { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 18px 12px 0 0; border-right: 1px solid var(--agent-config-line); }
+.office-agent-directory-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
+.office-agent-directory-heading strong { font-size: 12px; font-weight: 650; }
+.office-agent-directory-heading small { color: var(--agent-config-muted); font-size: 10px; }
+.office-agent-directory-items { display: grid; align-content: start; gap: 5px; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
+.office-agent-settings-chain .office-agent-directory-items > button { justify-content: flex-start; gap: 8px; min-width: 0; min-height: 54px; padding: 9px 7px; border-color: transparent; background: transparent; text-align: left; }
+.office-agent-directory-items button > .office-agent-icon { flex: none; }
+.office-agent-directory-items button > .office-agent-directory-name { display: grid; flex: 1; min-width: 0; gap: 3px; }
+.office-agent-directory-items button > .office-agent-priority { display: grid; flex: none; place-items: center; width: 18px; color: var(--agent-config-muted); font-size: 10px; font-variant-numeric: tabular-nums; }
+.office-agent-directory-items button > .office-agent-priority[data-primary=true] { color: var(--agent-config-accent); font-weight: 700; }
+.office-agent-directory-items button strong { overflow-wrap: anywhere; font-size: 12px; font-weight: 600; }
+.office-agent-directory-items button small { color: var(--agent-config-muted); font-size: 10px; font-weight: 400; }
+.office-agent-settings-chain .office-agent-directory-items > button[aria-pressed=true] { border-color: var(--agent-config-line); background: var(--agent-config-soft); color: var(--agent-config-ink); }
+.office-agent-editor { min-width: 0; min-height: 0; padding: 22px 2px 16px 24px; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
+.office-agent-editor[hidden] { display: none; }
+.office-agent-editor-heading { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.office-agent-editor-heading > .office-agent-icon { flex: none; }
+.office-agent-editor-heading > span:not(.office-agent-icon):not(.office-agent-editor-status) { flex: 1; min-width: 0; }
+.office-agent-editor-heading h3 { margin: 0; font-size: 20px; font-weight: 700; overflow-wrap: anywhere; }
+.office-agent-editor-heading p { margin-top: 3px; color: var(--agent-config-muted); font-size: 11px; }
+.office-agent-editor-status { display: inline-flex; align-items: center; flex: none; gap: 4px; padding: 4px 7px; border-radius: 6px; background: var(--agent-config-surface); color: var(--agent-config-muted); font-size: 10px; }
+.office-agent-editor-status[data-primary=true] { background: var(--agent-config-soft); color: var(--agent-config-accent); }
+.office-agent-editor-actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 17px 0; }
+.office-agent-settings-chain .office-agent-editor-actions > button { min-height: 32px; padding: 6px 9px; font-size: 11px; }
+.office-agent-editor-actions > button:last-child { margin-left: auto; color: var(--agent-config-muted); }
+.office-agent-backup-order { display: flex; align-items: center; gap: 6px; margin-bottom: 18px; color: var(--agent-config-muted); font-size: 11px; }
+.office-agent-backup-order > span { flex: 1; }
+.office-agent-backup-order strong { color: var(--agent-config-ink); }
+.office-agent-settings-chain .office-agent-backup-order > button { min-height: 30px; min-width: 30px; padding: 5px; }
+.office-agent-settings-chain .office-agent-chain-tuning { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; padding: 17px 0 0; border-top: 1px solid var(--agent-config-line); }
+.office-agent-editor-empty { display: grid; justify-items: start; gap: 10px; margin-top: 32px; padding-top: 24px; border-top: 1px solid var(--agent-config-line); }
+.office-agent-editor-empty > strong { font-size: 14px; }
+.office-agent-editor-empty > :is(p, small) { color: var(--agent-config-muted); font-size: 12px; line-height: 1.7; }
+.office-agent-editor-empty > button { margin-top: 5px; }
+.office-agent-fields.office-fields-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 14px; }
+.office-agent-fields > :is(p, small, .office-error, .office-fast-toggle, .office-field-wide) { grid-column: 1 / -1; min-width: 0; overflow-wrap: anywhere; }
+:is(.office-agent-fields, .office-agent-settings-chain) .office-web-choice { position: relative; min-width: 0; }
+:is(.office-agent-fields, .office-agent-settings-chain) .office-web-choice-label { display: block; margin: 0 0 6px; color: var(--agent-config-muted); font-size: 12px; font-weight: 550; }
+:is(.office-agent-fields, .office-agent-settings-chain) .office-web-choice summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; padding: 10px 12px; border: 1px solid var(--agent-config-line); border-radius: 9px; background: var(--agent-config-surface); color: var(--agent-config-ink); font-size: 13px; list-style: none; cursor: pointer; }
+:is(.office-agent-fields, .office-agent-settings-chain) .office-web-choice summary::-webkit-details-marker { display: none; }
+:is(.office-agent-fields, .office-agent-settings-chain) .office-web-choice summary[aria-disabled=true] { opacity: .6; cursor: default; }
+:is(.office-agent-fields, .office-agent-settings-chain) .office-choice-identity { display: flex; align-items: center; gap: 7px; min-width: 0; }
+:is(.office-agent-fields, .office-agent-settings-chain) .office-choice-identity > span { min-width: 0; overflow-wrap: anywhere; }
+:is(.office-agent-fields, .office-agent-settings-chain) .office-choice-identity strong { font-weight: 550; }
+:is(.office-agent-fields, .office-agent-settings-chain) .office-choice-selected-description { display: block; margin-top: 3px; color: var(--agent-config-muted); font-size: 11px; font-weight: 400; line-height: 1.45; }
+:is(.office-agent-fields, .office-agent-settings-chain) .office-choice-arrow { color: var(--agent-config-muted); }
+:is(.office-agent-fields, .office-agent-settings-chain) .office-web-choice-options { display: flex; flex-direction: column; gap: 3px; max-height: 240px; margin-top: 5px; padding: 5px; overflow-y: auto; border: 1px solid var(--agent-config-line); border-radius: 9px; background: var(--agent-config-paper); box-shadow: 0 6px 20px #14243c12; }
+:is(.office-agent-fields, .office-agent-settings-chain) details:not([open]) > .office-web-choice-options { display: none; }
+:is(.office-agent-fields, .office-agent-settings-chain) .office-web-choice-options button { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; min-height: 42px; padding: 9px; border: 0; background: var(--agent-config-paper); color: var(--agent-config-ink); text-align: left; }
+:is(.office-agent-fields, .office-agent-settings-chain) .office-web-choice-options button[aria-pressed=true] { background: var(--agent-config-soft); color: var(--agent-config-accent); }
+:is(.office-agent-fields, .office-agent-settings-chain) .office-web-choice-options button > small { color: var(--agent-config-muted); font-size: 11px; font-weight: 400; }
+:is(.office-agent-fields, .office-agent-settings-chain) .office-agent-fast-toggle { display: flex; flex-direction: row; align-items: center; flex-wrap: nowrap; gap: 10px; padding: 10px 0; border-top: 1px solid var(--agent-config-line); }
+.office-agent-fast-toggle > span { flex: 1; min-width: 0; }
+.office-agent-fast-toggle strong { display: block; color: var(--agent-config-ink); font-size: 12px; font-weight: 550; }
+.office-agent-fast-toggle small { display: block; margin-top: 2px; padding-left: 0; color: var(--agent-config-muted); font-size: 11px; font-weight: 400; }
+.office-agent-field-hint, .office-agent-field-status { color: var(--agent-config-muted); font-size: 11px; line-height: 1.6; }
+.office-agent-info.office-role-agent-info { display: grid; min-width: 0; gap: 5px; color: var(--agent-config-muted); font-size: 12px; overflow-wrap: anywhere; }
+.office-agent-info .office-agent-info-model { font-size: 12px; line-height: 1.5; }
+.office-agent-info .office-agent-info-tuning { display: flex; flex-wrap: wrap; gap: 3px 12px; }
+.office-agent-info .office-agent-info-tuning > span { padding: 0; border-radius: 0; background: transparent; color: var(--agent-config-muted); font-size: 10px; }
+.office-agent-info .office-agent-info-tuning > span[data-active=true] { color: var(--agent-config-accent); }
+.office-role-dialog .office-loading-state { padding: 30px 0; color: var(--agent-config-muted); text-align: center; }
+@media (hover: hover) and (pointer: fine) {
+  .office-role-dialog button:not(:disabled):hover,
+  .office-agent-settings-chain.office-agent-chain button:not(:disabled):hover,
+  .office-agent-fields .office-web-choice-options button:not(:disabled):hover { border-color: var(--agent-config-accent); background: var(--agent-config-soft); color: var(--agent-config-accent); }
+  .office-role-dialog button.primary:not(:disabled):hover { border-color: #1356ba; background: #1356ba; color: #fff; }
+}
+@media (max-width: 600px) {
+  .office-role-dialog { width: calc(100vw - 20px); max-height: calc(100dvh - 20px); border-radius: 16px; }
+  .office-agent-config-header, .office-role-dialog > .office-dialog-header { padding: 17px 16px; }
+  .office-role-dialog .office-role-dialog-body { padding: 18px 16px; }
+  .office-role-dialog .office-dialog-footer { padding-inline: 16px; }
+  .office-role-dialog .office-dialog-footer > button { flex: 1; }
+  .office-agent-config-mode { display: none; }
+  .office-agent-policy { gap: 10px; padding: 12px; }
+  .office-agent-policy-arrow { width: 14px; }
+  .office-agent-workbench { grid-template-columns: 128px minmax(0, 1fr); }
+  .office-agent-directory { padding: 14px 7px 0 0; }
+  .office-agent-directory-heading { flex-wrap: wrap; gap: 2px; margin-bottom: 9px; }
+  .office-agent-directory-items { gap: 4px; scrollbar-gutter: auto; }
+  .office-agent-settings-chain .office-agent-directory-items > button { gap: 5px; min-height: 58px; padding: 8px 4px; }
+  .office-agent-directory-items button > .office-agent-priority { width: 15px; font-size: 9px; }
+  .office-agent-directory-items button > .office-agent-icon { width: 18px; height: 18px; }
+  .office-agent-directory-items button strong { font-size: 11px; }
+  .office-agent-directory-items button small { font-size: 9px; }
+  .office-agent-editor { padding: 16px 0 12px 12px; scrollbar-gutter: auto; }
+  .office-agent-editor-heading { flex-wrap: wrap; gap: 7px; }
+  .office-agent-editor-heading > .office-agent-icon { width: 26px; height: 26px; }
+  .office-agent-editor-heading h3 { font-size: 16px; }
+  .office-agent-editor-status { margin-left: 33px; }
+  .office-agent-editor-empty { margin-top: 20px; padding-top: 18px; }
+  .office-agent-fields.office-fields-row { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-height: 560px) {
+  .office-agent-settings-chain .office-agent-policy, .office-role-dialog .office-agent-config-description, .office-agent-settings-chain .office-agent-chain-description { display: none; }
+  .office-agent-workbench { height: clamp(160px, calc(100dvh - 190px), 320px); }
+  .office-role-dialog { max-height: calc(100dvh - 16px); }
+  .office-agent-config-header, .office-role-dialog > .office-dialog-header { padding-block: 12px; }
+  .office-role-dialog .office-dialog-footer { padding-block: 10px; }
+}
+
+
+/* The shared Dialog max-w-lg utility must not collapse this two-pane workspace. */
+.office-role-dialog.office-modal { width: min(900px, calc(100vw - 24px)); max-width: 900px; }
+
+@media (max-width: 600px) {
+  .office-agent-settings-chain .office-agent-chain-description { display: none; }
+  .office-agent-editor-actions { margin: 10px 0; }
+  .office-agent-settings-chain .office-agent-chain-tuning { padding-top: 12px; }
+}
+@media (max-width: 600px) {
+  .office-agent-editor-heading { display: grid; grid-template-columns: 26px minmax(0, 1fr); align-items: center; }
+  .office-agent-editor-status { grid-column: 1 / -1; justify-self: start; margin-left: 0; }
+}

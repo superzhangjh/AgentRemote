@@ -104,6 +104,7 @@ function isInternalProbeSessionDirectory(directory: string): boolean {
  * a separate `opencode serve` process. Sessions the index has not seen yet are
  * imported unconditionally, so a scan that missed one - an unreachable server,
  * a restart between scans - self-heals on the next run.
+ * Used by the providers registry to refresh OpenCode metadata for the app.
  */
 export class OpenCodeSessionSynchronizer implements IProviderSessionSynchronizer {
   private readonly provider = 'opencode' as const;
@@ -145,7 +146,8 @@ export class OpenCodeSessionSynchronizer implements IProviderSessionSynchronizer
    * "no sessions" from "could not scan".
    */
   private async listSessions(limitPerServer?: number): Promise<DiscoveredSession[] | null> {
-    const servers = createOpenCodeServerClients();
+    // Private runtimes already have application-owned task/session rows; never import their sessions into shared history.
+    const servers = createOpenCodeServerClients().filter((server) => !server.config.credentialId);
     const byId = new Map<string, DiscoveredSession>();
     let reached = 0;
 
@@ -246,7 +248,13 @@ export class OpenCodeSessionSynchronizer implements IProviderSessionSynchronizer
         ? sessionsDb.getSessionByProviderSessionId(sessionId, this.provider)
           ?? sessionsDb.getSessionById(sessionId, this.provider)
         : null;
-      if (sinceMillis !== null && indexedSession && (updated ?? created ?? 0) < sinceMillis) {
+      const providerTitle = readOptionalString(session.title);
+      const titleChanged = indexedSession && !indexedSession.is_name_customized
+        && providerTitle && !isPlaceholderSessionTitle(providerTitle)
+        && normalizeSessionName(providerTitle, OPENCODE_FALLBACK_TITLE) !== indexedSession.custom_name;
+      // Title changes also repair stale cached names after an upgrade, even
+      // when OpenCode's activity timestamp predates the scan cursor.
+      if (sinceMillis !== null && indexedSession && !titleChanged && (updated ?? created ?? 0) < sinceMillis) {
         continue;
       }
 
@@ -295,12 +303,12 @@ export class OpenCodeSessionSynchronizer implements IProviderSessionSynchronizer
     const providerTitle = readOptionalString(session.title);
 
     let nextName: string | undefined;
-    if (existingName && !isPlaceholderSessionTitle(existingName)) {
-      // A real CloudCLI/user title already exists; never overwrite it.
-      nextName = existingName;
+    if (existingSession?.is_name_customized) {
+      // Only an explicit app rename outranks a live OpenCode title.
+      nextName = existingName ?? undefined;
     } else if (providerTitle && !isPlaceholderSessionTitle(providerTitle)) {
-      // The placeholder indexed at creation time is now superseded by the
-      // title OpenCode generated once the first turn completed.
+      // Follow generated titles and later desktop renames for both imported
+      // sessions and sessions mapped to an app-allocated id.
       nextName = providerTitle;
     } else {
       nextName = existingName ?? providerTitle ?? await this.readFirstUserText(server, sessionId);

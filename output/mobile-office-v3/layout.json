@@ -1,0 +1,3126 @@
+[
+  {
+    "name": "projects",
+    "file": "projects-360x740.png",
+    "viewport": {
+      "w": 360,
+      "h": 740
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 360,
+      "height": 740,
+      "bottom": 740
+    },
+    "body": {
+      "x": 0,
+      "y": 52,
+      "width": 360,
+      "height": 633,
+      "bottom": 685
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 685,
+        "width": 360,
+        "height": 55,
+        "bottom": 740
+      }
+    ],
+    "dialogs": 0,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "project-create",
+    "file": "project-create-360x740.png",
+    "viewport": {
+      "w": 360,
+      "h": 740
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 360,
+      "height": 740,
+      "bottom": 740
+    },
+    "body": {
+      "x": 0,
+      "y": 53,
+      "width": 360,
+      "height": 630,
+      "bottom": 683
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 683,
+        "width": 360,
+        "height": 57,
+        "bottom": 740
+      }
+    ],
+    "dialogs": 1,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "roles",
+    "file": "roles-360x740.png",
+    "viewport": {
+      "w": 360,
+      "h": 740
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 360,
+      "height": 740,
+      "bottom": 740
+    },
+    "body": {
+      "x": 0,
+      "y": 93,
+      "width": 360,
+      "height": 535,
+      "bottom": 628
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 628,
+        "width": 360,
+        "height": 57,
+        "bottom": 685
+      },
+      {
+        "x": 0,
+        "y": 685,
+        "width": 360,
+        "height": 55,
+        "bottom": 740
+      }
+    ],
+    "dialogs": 0,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "role-detail",
+    "file": "role-detail-360x740.png",
+    "viewport": {
+      "w": 360,
+      "h": 740
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 360,
+      "height": 740,
+      "bottom": 740
+    },
+    "body": {
+      "x": 0,
+      "y": 53,
+      "width": 360,
+      "height": 575,
+      "bottom": 628
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 628,
+        "width": 360,
+        "height": 57,
+        "bottom": 685
+      },
+      {
+        "x": 0,
+        "y": 685,
+        "width": 360,
+        "height": 55,
+        "bottom": 740
+      }
+    ],
+    "dialogs": 0,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "role-edit",
+    "file": "role-edit-360x740.png",
+    "viewport": {
+      "w": 360,
+      "h": 740
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 360,
+      "height": 740,
+      "bottom": 740
+    },
+    "body": {
+      "x": 0,
+      "y": 53,
+      "width": 360,
+      "height": 575,
+      "bottom": 628
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 628,
+        "width": 360,
+        "height": 57,
+        "bottom": 685
+      },
+      {
+        "x": 0,
+        "y": 685,
+        "width": 360,
+        "height": 55,
+        "bottom": 740
+      }
+    ],
+    "dialogs": 0,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "default-agent",
+    "file": "default-agent-360x740.png",
+    "viewport": {
+      "w": 360,
+      "h": 740
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 360,
+      "height": 740,
+      "bottom": 740
+    },
+    "body": {
+      "x": 0,
+      "y": 53,
+      "width": 360,
+      "height": 575,
+      "bottom": 628
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 628,
+        "width": 360,
+        "height": 57,
+        "bottom": 685
+      },
+      {
+        "x": 0,
+        "y": 685,
+        "width": 360,
+        "height": 55,
+        "bottom": 740
+      }
+    ],
+    "dialogs": 0,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "credentials",
+    "file": "credentials-360x740.png",
+    "viewport": {
+      "w": 360,
+      "h": 740
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 360,
+      "height": 740,
+      "bottom": 740
+    },
+    "body": {
+      "x": 0,
+      "y": 93,
+      "width": 360,
+      "height": 535,
+      "bottom": 628
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 628,
+        "width": 360,
+        "height": 57,
+        "bottom": 685
+      },
+      {
+        "x": 0,
+        "y": 685,
+        "width": 360,
+        "height": 55,
+        "bottom": 740
+      }
+    ],
+    "dialogs": 0,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "credential-edit",
+    "file": "credential-edit-360x740.png",
+    "viewport": {
+      "w": 360,
+      "h": 740
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 360,
+      "height": 740,
+      "bottom": 740
+    },
+    "body": {
+      "x": 0,
+      "y": 53,
+      "width": 360,
+      "height": 575,
+      "bottom": 628
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 628,
+        "width": 360,
+        "height": 57,
+        "bottom": 685
+      },
+      {
+        "x": 0,
+        "y": 685,
+        "width": 360,
+        "height": 55,
+        "bottom": 740
+      }
+    ],
+    "dialogs": 0,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "settings",
+    "file": "settings-360x740.png",
+    "viewport": {
+      "w": 360,
+      "h": 740
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 360,
+      "height": 740,
+      "bottom": 740
+    },
+    "body": {
+      "x": 0,
+      "y": 52,
+      "width": 360,
+      "height": 633,
+      "bottom": 685
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 685,
+        "width": 360,
+        "height": 55,
+        "bottom": 740
+      }
+    ],
+    "dialogs": 0,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "project-tasks",
+    "file": "project-tasks-360x740.png",
+    "viewport": {
+      "w": 360,
+      "h": 740
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 360,
+      "height": 740,
+      "bottom": 740
+    },
+    "body": {
+      "x": 0,
+      "y": 52,
+      "width": 360,
+      "height": 633,
+      "bottom": 685
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 685,
+        "width": 360,
+        "height": 55,
+        "bottom": 740
+      }
+    ],
+    "dialogs": 0,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "project-empty-search",
+    "file": "project-empty-search-360x740.png",
+    "viewport": {
+      "w": 360,
+      "h": 740
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 360,
+      "height": 740,
+      "bottom": 740
+    },
+    "body": {
+      "x": 0,
+      "y": 52,
+      "width": 360,
+      "height": 633,
+      "bottom": 685
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 685,
+        "width": 360,
+        "height": 55,
+        "bottom": 740
+      }
+    ],
+    "dialogs": 0,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "project-start",
+    "file": "project-start-360x740.png",
+    "viewport": {
+      "w": 360,
+      "h": 740
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 360,
+      "height": 740,
+      "bottom": 740
+    },
+    "body": {
+      "x": 0,
+      "y": 52,
+      "width": 360,
+      "height": 633,
+      "bottom": 685
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 524,
+        "width": 360,
+        "height": 161,
+        "bottom": 685
+      },
+      {
+        "x": 0,
+        "y": 685,
+        "width": 360,
+        "height": 55,
+        "bottom": 740
+      }
+    ],
+    "dialogs": 0,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "conversation",
+    "file": "conversation-360x740.png",
+    "viewport": {
+      "w": 360,
+      "h": 740
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 360,
+      "height": 740,
+      "bottom": 740
+    },
+    "body": {
+      "x": 0,
+      "y": 252,
+      "width": 360,
+      "height": 321,
+      "bottom": 573
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 573,
+        "width": 360,
+        "height": 167,
+        "bottom": 740
+      }
+    ],
+    "dialogs": 0,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "progress",
+    "file": "progress-360x740.png",
+    "viewport": {
+      "w": 360,
+      "h": 740
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 360,
+      "height": 740,
+      "bottom": 740
+    },
+    "body": {
+      "x": 0,
+      "y": 149,
+      "width": 360,
+      "height": 535,
+      "bottom": 684
+    },
+    "bodyOverflow": false,
+    "footers": [],
+    "dialogs": 0,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "deliveries",
+    "file": "deliveries-360x740.png",
+    "viewport": {
+      "w": 360,
+      "h": 740
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 360,
+      "height": 740,
+      "bottom": 740
+    },
+    "body": {
+      "x": 0,
+      "y": 149,
+      "width": 360,
+      "height": 535,
+      "bottom": 684
+    },
+    "bodyOverflow": false,
+    "footers": [],
+    "dialogs": 0,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "task-menu",
+    "file": "task-menu-360x740.png",
+    "viewport": {
+      "w": 360,
+      "h": 740
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 360,
+      "height": 740,
+      "bottom": 740
+    },
+    "body": {
+      "x": 0,
+      "y": 149,
+      "width": 360,
+      "height": 535,
+      "bottom": 684
+    },
+    "bodyOverflow": false,
+    "footers": [],
+    "dialogs": 0,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "task-edit",
+    "file": "task-edit-360x740.png",
+    "viewport": {
+      "w": 360,
+      "h": 740
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 360,
+      "height": 740,
+      "bottom": 740
+    },
+    "body": {
+      "x": 0,
+      "y": 53,
+      "width": 360,
+      "height": 630,
+      "bottom": 683
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 683,
+        "width": 360,
+        "height": 57,
+        "bottom": 740
+      }
+    ],
+    "dialogs": 1,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "skill",
+    "file": "skill-360x740.png",
+    "viewport": {
+      "w": 360,
+      "h": 740
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 360,
+      "height": 740,
+      "bottom": 740
+    },
+    "body": {
+      "x": 0,
+      "y": 53,
+      "width": 360,
+      "height": 582,
+      "bottom": 635
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 635,
+        "width": 360,
+        "height": 105,
+        "bottom": 740
+      }
+    ],
+    "dialogs": 1,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "new-task",
+    "file": "new-task-360x740.png",
+    "viewport": {
+      "w": 360,
+      "h": 740
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 360,
+      "height": 740,
+      "bottom": 740
+    },
+    "body": {
+      "x": 0,
+      "y": 53,
+      "width": 360,
+      "height": 630,
+      "bottom": 683
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 683,
+        "width": 360,
+        "height": 57,
+        "bottom": 740
+      }
+    ],
+    "dialogs": 1,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "approval-question",
+    "file": "approval-question-360x740.png",
+    "viewport": {
+      "w": 360,
+      "h": 740
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 360,
+      "height": 740,
+      "bottom": 740
+    },
+    "body": {
+      "x": 0,
+      "y": 185,
+      "width": 360,
+      "height": 498,
+      "bottom": 683
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 683,
+        "width": 360,
+        "height": 57,
+        "bottom": 740
+      }
+    ],
+    "dialogs": 1,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "approval-tool",
+    "file": "approval-tool-360x740.png",
+    "viewport": {
+      "w": 360,
+      "h": 740
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 360,
+      "height": 740,
+      "bottom": 740
+    },
+    "body": {
+      "x": 0,
+      "y": 185,
+      "width": 360,
+      "height": 498,
+      "bottom": 683
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 683,
+        "width": 360,
+        "height": 57,
+        "bottom": 740
+      }
+    ],
+    "dialogs": 1,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "projects",
+    "file": "projects-390x844.png",
+    "viewport": {
+      "w": 390,
+      "h": 844
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 844,
+      "bottom": 844
+    },
+    "body": {
+      "x": 0,
+      "y": 52,
+      "width": 390,
+      "height": 737,
+      "bottom": 789
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 789,
+        "width": 390,
+        "height": 55,
+        "bottom": 844
+      }
+    ],
+    "dialogs": 0,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "project-create",
+    "file": "project-create-390x844.png",
+    "viewport": {
+      "w": 390,
+      "h": 844
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 844,
+      "bottom": 844
+    },
+    "body": {
+      "x": 0,
+      "y": 53,
+      "width": 390,
+      "height": 734,
+      "bottom": 787
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 787,
+        "width": 390,
+        "height": 57,
+        "bottom": 844
+      }
+    ],
+    "dialogs": 1,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "roles",
+    "file": "roles-390x844.png",
+    "viewport": {
+      "w": 390,
+      "h": 844
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 844,
+      "bottom": 844
+    },
+    "body": {
+      "x": 0,
+      "y": 93,
+      "width": 390,
+      "height": 639,
+      "bottom": 732
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 732,
+        "width": 390,
+        "height": 57,
+        "bottom": 789
+      },
+      {
+        "x": 0,
+        "y": 789,
+        "width": 390,
+        "height": 55,
+        "bottom": 844
+      }
+    ],
+    "dialogs": 0,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "role-detail",
+    "file": "role-detail-390x844.png",
+    "viewport": {
+      "w": 390,
+      "h": 844
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 844,
+      "bottom": 844
+    },
+    "body": {
+      "x": 0,
+      "y": 53,
+      "width": 390,
+      "height": 679,
+      "bottom": 732
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 732,
+        "width": 390,
+        "height": 57,
+        "bottom": 789
+      },
+      {
+        "x": 0,
+        "y": 789,
+        "width": 390,
+        "height": 55,
+        "bottom": 844
+      }
+    ],
+    "dialogs": 0,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "role-edit",
+    "file": "role-edit-390x844.png",
+    "viewport": {
+      "w": 390,
+      "h": 844
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 844,
+      "bottom": 844
+    },
+    "body": {
+      "x": 0,
+      "y": 53,
+      "width": 390,
+      "height": 679,
+      "bottom": 732
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 732,
+        "width": 390,
+        "height": 57,
+        "bottom": 789
+      },
+      {
+        "x": 0,
+        "y": 789,
+        "width": 390,
+        "height": 55,
+        "bottom": 844
+      }
+    ],
+    "dialogs": 0,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "default-agent",
+    "file": "default-agent-390x844.png",
+    "viewport": {
+      "w": 390,
+      "h": 844
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 844,
+      "bottom": 844
+    },
+    "body": {
+      "x": 0,
+      "y": 53,
+      "width": 390,
+      "height": 679,
+      "bottom": 732
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 732,
+        "width": 390,
+        "height": 57,
+        "bottom": 789
+      },
+      {
+        "x": 0,
+        "y": 789,
+        "width": 390,
+        "height": 55,
+        "bottom": 844
+      }
+    ],
+    "dialogs": 0,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "credentials",
+    "file": "credentials-390x844.png",
+    "viewport": {
+      "w": 390,
+      "h": 844
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 844,
+      "bottom": 844
+    },
+    "body": {
+      "x": 0,
+      "y": 93,
+      "width": 390,
+      "height": 639,
+      "bottom": 732
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 732,
+        "width": 390,
+        "height": 57,
+        "bottom": 789
+      },
+      {
+        "x": 0,
+        "y": 789,
+        "width": 390,
+        "height": 55,
+        "bottom": 844
+      }
+    ],
+    "dialogs": 0,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "credential-edit",
+    "file": "credential-edit-390x844.png",
+    "viewport": {
+      "w": 390,
+      "h": 844
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 844,
+      "bottom": 844
+    },
+    "body": {
+      "x": 0,
+      "y": 53,
+      "width": 390,
+      "height": 679,
+      "bottom": 732
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 732,
+        "width": 390,
+        "height": 57,
+        "bottom": 789
+      },
+      {
+        "x": 0,
+        "y": 789,
+        "width": 390,
+        "height": 55,
+        "bottom": 844
+      }
+    ],
+    "dialogs": 0,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "settings",
+    "file": "settings-390x844.png",
+    "viewport": {
+      "w": 390,
+      "h": 844
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 844,
+      "bottom": 844
+    },
+    "body": {
+      "x": 0,
+      "y": 52,
+      "width": 390,
+      "height": 737,
+      "bottom": 789
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 789,
+        "width": 390,
+        "height": 55,
+        "bottom": 844
+      }
+    ],
+    "dialogs": 0,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "project-tasks",
+    "file": "project-tasks-390x844.png",
+    "viewport": {
+      "w": 390,
+      "h": 844
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 844,
+      "bottom": 844
+    },
+    "body": {
+      "x": 0,
+      "y": 52,
+      "width": 390,
+      "height": 737,
+      "bottom": 789
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 789,
+        "width": 390,
+        "height": 55,
+        "bottom": 844
+      }
+    ],
+    "dialogs": 0,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "project-empty-search",
+    "file": "project-empty-search-390x844.png",
+    "viewport": {
+      "w": 390,
+      "h": 844
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 844,
+      "bottom": 844
+    },
+    "body": {
+      "x": 0,
+      "y": 52,
+      "width": 390,
+      "height": 737,
+      "bottom": 789
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 789,
+        "width": 390,
+        "height": 55,
+        "bottom": 844
+      }
+    ],
+    "dialogs": 0,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "project-start",
+    "file": "project-start-390x844.png",
+    "viewport": {
+      "w": 390,
+      "h": 844
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 844,
+      "bottom": 844
+    },
+    "body": {
+      "x": 0,
+      "y": 52,
+      "width": 390,
+      "height": 737,
+      "bottom": 789
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 628,
+        "width": 390,
+        "height": 161,
+        "bottom": 789
+      },
+      {
+        "x": 0,
+        "y": 789,
+        "width": 390,
+        "height": 55,
+        "bottom": 844
+      }
+    ],
+    "dialogs": 0,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "conversation",
+    "file": "conversation-390x844.png",
+    "viewport": {
+      "w": 390,
+      "h": 844
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 844,
+      "bottom": 844
+    },
+    "body": {
+      "x": 0,
+      "y": 252,
+      "width": 390,
+      "height": 425,
+      "bottom": 677
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 677,
+        "width": 390,
+        "height": 167,
+        "bottom": 844
+      }
+    ],
+    "dialogs": 0,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "progress",
+    "file": "progress-390x844.png",
+    "viewport": {
+      "w": 390,
+      "h": 844
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 844,
+      "bottom": 844
+    },
+    "body": {
+      "x": 0,
+      "y": 149,
+      "width": 390,
+      "height": 639,
+      "bottom": 788
+    },
+    "bodyOverflow": false,
+    "footers": [],
+    "dialogs": 0,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "deliveries",
+    "file": "deliveries-390x844.png",
+    "viewport": {
+      "w": 390,
+      "h": 844
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 844,
+      "bottom": 844
+    },
+    "body": {
+      "x": 0,
+      "y": 149,
+      "width": 390,
+      "height": 639,
+      "bottom": 788
+    },
+    "bodyOverflow": false,
+    "footers": [],
+    "dialogs": 0,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "task-menu",
+    "file": "task-menu-390x844.png",
+    "viewport": {
+      "w": 390,
+      "h": 844
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 844,
+      "bottom": 844
+    },
+    "body": {
+      "x": 0,
+      "y": 149,
+      "width": 390,
+      "height": 639,
+      "bottom": 788
+    },
+    "bodyOverflow": false,
+    "footers": [],
+    "dialogs": 0,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "task-edit",
+    "file": "task-edit-390x844.png",
+    "viewport": {
+      "w": 390,
+      "h": 844
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 844,
+      "bottom": 844
+    },
+    "body": {
+      "x": 0,
+      "y": 53,
+      "width": 390,
+      "height": 734,
+      "bottom": 787
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 787,
+        "width": 390,
+        "height": 57,
+        "bottom": 844
+      }
+    ],
+    "dialogs": 1,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "skill",
+    "file": "skill-390x844.png",
+    "viewport": {
+      "w": 390,
+      "h": 844
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 844,
+      "bottom": 844
+    },
+    "body": {
+      "x": 0,
+      "y": 53,
+      "width": 390,
+      "height": 686,
+      "bottom": 739
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 739,
+        "width": 390,
+        "height": 105,
+        "bottom": 844
+      }
+    ],
+    "dialogs": 1,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "new-task",
+    "file": "new-task-390x844.png",
+    "viewport": {
+      "w": 390,
+      "h": 844
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 844,
+      "bottom": 844
+    },
+    "body": {
+      "x": 0,
+      "y": 53,
+      "width": 390,
+      "height": 734,
+      "bottom": 787
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 787,
+        "width": 390,
+        "height": 57,
+        "bottom": 844
+      }
+    ],
+    "dialogs": 1,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "approval-question",
+    "file": "approval-question-390x844.png",
+    "viewport": {
+      "w": 390,
+      "h": 844
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 844,
+      "bottom": 844
+    },
+    "body": {
+      "x": 0,
+      "y": 185,
+      "width": 390,
+      "height": 602,
+      "bottom": 787
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 787,
+        "width": 390,
+        "height": 57,
+        "bottom": 844
+      }
+    ],
+    "dialogs": 1,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "approval-tool",
+    "file": "approval-tool-390x844.png",
+    "viewport": {
+      "w": 390,
+      "h": 844
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 844,
+      "bottom": 844
+    },
+    "body": {
+      "x": 0,
+      "y": 185,
+      "width": 390,
+      "height": 602,
+      "bottom": 787
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 787,
+        "width": 390,
+        "height": 57,
+        "bottom": 844
+      }
+    ],
+    "dialogs": 1,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "projects",
+    "file": "projects-430x932.png",
+    "viewport": {
+      "w": 430,
+      "h": 932
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 430,
+      "height": 932,
+      "bottom": 932
+    },
+    "body": {
+      "x": 0,
+      "y": 52,
+      "width": 430,
+      "height": 825,
+      "bottom": 877
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 877,
+        "width": 430,
+        "height": 55,
+        "bottom": 932
+      }
+    ],
+    "dialogs": 0,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "project-create",
+    "file": "project-create-430x932.png",
+    "viewport": {
+      "w": 430,
+      "h": 932
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 430,
+      "height": 932,
+      "bottom": 932
+    },
+    "body": {
+      "x": 0,
+      "y": 53,
+      "width": 430,
+      "height": 822,
+      "bottom": 875
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 875,
+        "width": 430,
+        "height": 57,
+        "bottom": 932
+      }
+    ],
+    "dialogs": 1,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "roles",
+    "file": "roles-430x932.png",
+    "viewport": {
+      "w": 430,
+      "h": 932
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 430,
+      "height": 932,
+      "bottom": 932
+    },
+    "body": {
+      "x": 0,
+      "y": 93,
+      "width": 430,
+      "height": 727,
+      "bottom": 820
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 820,
+        "width": 430,
+        "height": 57,
+        "bottom": 877
+      },
+      {
+        "x": 0,
+        "y": 877,
+        "width": 430,
+        "height": 55,
+        "bottom": 932
+      }
+    ],
+    "dialogs": 0,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "role-detail",
+    "file": "role-detail-430x932.png",
+    "viewport": {
+      "w": 430,
+      "h": 932
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 430,
+      "height": 932,
+      "bottom": 932
+    },
+    "body": {
+      "x": 0,
+      "y": 53,
+      "width": 430,
+      "height": 767,
+      "bottom": 820
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 820,
+        "width": 430,
+        "height": 57,
+        "bottom": 877
+      },
+      {
+        "x": 0,
+        "y": 877,
+        "width": 430,
+        "height": 55,
+        "bottom": 932
+      }
+    ],
+    "dialogs": 0,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "role-edit",
+    "file": "role-edit-430x932.png",
+    "viewport": {
+      "w": 430,
+      "h": 932
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 430,
+      "height": 932,
+      "bottom": 932
+    },
+    "body": {
+      "x": 0,
+      "y": 53,
+      "width": 430,
+      "height": 767,
+      "bottom": 820
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 820,
+        "width": 430,
+        "height": 57,
+        "bottom": 877
+      },
+      {
+        "x": 0,
+        "y": 877,
+        "width": 430,
+        "height": 55,
+        "bottom": 932
+      }
+    ],
+    "dialogs": 0,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "default-agent",
+    "file": "default-agent-430x932.png",
+    "viewport": {
+      "w": 430,
+      "h": 932
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 430,
+      "height": 932,
+      "bottom": 932
+    },
+    "body": {
+      "x": 0,
+      "y": 53,
+      "width": 430,
+      "height": 767,
+      "bottom": 820
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 820,
+        "width": 430,
+        "height": 57,
+        "bottom": 877
+      },
+      {
+        "x": 0,
+        "y": 877,
+        "width": 430,
+        "height": 55,
+        "bottom": 932
+      }
+    ],
+    "dialogs": 0,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "credentials",
+    "file": "credentials-430x932.png",
+    "viewport": {
+      "w": 430,
+      "h": 932
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 430,
+      "height": 932,
+      "bottom": 932
+    },
+    "body": {
+      "x": 0,
+      "y": 93,
+      "width": 430,
+      "height": 727,
+      "bottom": 820
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 820,
+        "width": 430,
+        "height": 57,
+        "bottom": 877
+      },
+      {
+        "x": 0,
+        "y": 877,
+        "width": 430,
+        "height": 55,
+        "bottom": 932
+      }
+    ],
+    "dialogs": 0,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "credential-edit",
+    "file": "credential-edit-430x932.png",
+    "viewport": {
+      "w": 430,
+      "h": 932
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 430,
+      "height": 932,
+      "bottom": 932
+    },
+    "body": {
+      "x": 0,
+      "y": 53,
+      "width": 430,
+      "height": 767,
+      "bottom": 820
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 820,
+        "width": 430,
+        "height": 57,
+        "bottom": 877
+      },
+      {
+        "x": 0,
+        "y": 877,
+        "width": 430,
+        "height": 55,
+        "bottom": 932
+      }
+    ],
+    "dialogs": 0,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "settings",
+    "file": "settings-430x932.png",
+    "viewport": {
+      "w": 430,
+      "h": 932
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 430,
+      "height": 932,
+      "bottom": 932
+    },
+    "body": {
+      "x": 0,
+      "y": 52,
+      "width": 430,
+      "height": 825,
+      "bottom": 877
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 877,
+        "width": 430,
+        "height": 55,
+        "bottom": 932
+      }
+    ],
+    "dialogs": 0,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "project-tasks",
+    "file": "project-tasks-430x932.png",
+    "viewport": {
+      "w": 430,
+      "h": 932
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 430,
+      "height": 932,
+      "bottom": 932
+    },
+    "body": {
+      "x": 0,
+      "y": 52,
+      "width": 430,
+      "height": 825,
+      "bottom": 877
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 877,
+        "width": 430,
+        "height": 55,
+        "bottom": 932
+      }
+    ],
+    "dialogs": 0,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "project-empty-search",
+    "file": "project-empty-search-430x932.png",
+    "viewport": {
+      "w": 430,
+      "h": 932
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 430,
+      "height": 932,
+      "bottom": 932
+    },
+    "body": {
+      "x": 0,
+      "y": 52,
+      "width": 430,
+      "height": 825,
+      "bottom": 877
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 877,
+        "width": 430,
+        "height": 55,
+        "bottom": 932
+      }
+    ],
+    "dialogs": 0,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "project-start",
+    "file": "project-start-430x932.png",
+    "viewport": {
+      "w": 430,
+      "h": 932
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 430,
+      "height": 932,
+      "bottom": 932
+    },
+    "body": {
+      "x": 0,
+      "y": 52,
+      "width": 430,
+      "height": 825,
+      "bottom": 877
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 716,
+        "width": 430,
+        "height": 161,
+        "bottom": 877
+      },
+      {
+        "x": 0,
+        "y": 877,
+        "width": 430,
+        "height": 55,
+        "bottom": 932
+      }
+    ],
+    "dialogs": 0,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "conversation",
+    "file": "conversation-430x932.png",
+    "viewport": {
+      "w": 430,
+      "h": 932
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 430,
+      "height": 932,
+      "bottom": 932
+    },
+    "body": {
+      "x": 0,
+      "y": 252,
+      "width": 430,
+      "height": 513,
+      "bottom": 765
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 765,
+        "width": 430,
+        "height": 167,
+        "bottom": 932
+      }
+    ],
+    "dialogs": 0,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "progress",
+    "file": "progress-430x932.png",
+    "viewport": {
+      "w": 430,
+      "h": 932
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 430,
+      "height": 932,
+      "bottom": 932
+    },
+    "body": {
+      "x": 0,
+      "y": 149,
+      "width": 430,
+      "height": 727,
+      "bottom": 876
+    },
+    "bodyOverflow": false,
+    "footers": [],
+    "dialogs": 0,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "deliveries",
+    "file": "deliveries-430x932.png",
+    "viewport": {
+      "w": 430,
+      "h": 932
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 430,
+      "height": 932,
+      "bottom": 932
+    },
+    "body": {
+      "x": 0,
+      "y": 149,
+      "width": 430,
+      "height": 727,
+      "bottom": 876
+    },
+    "bodyOverflow": false,
+    "footers": [],
+    "dialogs": 0,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "task-menu",
+    "file": "task-menu-430x932.png",
+    "viewport": {
+      "w": 430,
+      "h": 932
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 430,
+      "height": 932,
+      "bottom": 932
+    },
+    "body": {
+      "x": 0,
+      "y": 149,
+      "width": 430,
+      "height": 727,
+      "bottom": 876
+    },
+    "bodyOverflow": false,
+    "footers": [],
+    "dialogs": 0,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "task-edit",
+    "file": "task-edit-430x932.png",
+    "viewport": {
+      "w": 430,
+      "h": 932
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 430,
+      "height": 932,
+      "bottom": 932
+    },
+    "body": {
+      "x": 0,
+      "y": 53,
+      "width": 430,
+      "height": 822,
+      "bottom": 875
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 875,
+        "width": 430,
+        "height": 57,
+        "bottom": 932
+      }
+    ],
+    "dialogs": 1,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "skill",
+    "file": "skill-430x932.png",
+    "viewport": {
+      "w": 430,
+      "h": 932
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 430,
+      "height": 932,
+      "bottom": 932
+    },
+    "body": {
+      "x": 0,
+      "y": 53,
+      "width": 430,
+      "height": 774,
+      "bottom": 827
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 827,
+        "width": 430,
+        "height": 105,
+        "bottom": 932
+      }
+    ],
+    "dialogs": 1,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "new-task",
+    "file": "new-task-430x932.png",
+    "viewport": {
+      "w": 430,
+      "h": 932
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 430,
+      "height": 932,
+      "bottom": 932
+    },
+    "body": {
+      "x": 0,
+      "y": 53,
+      "width": 430,
+      "height": 822,
+      "bottom": 875
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 875,
+        "width": 430,
+        "height": 57,
+        "bottom": 932
+      }
+    ],
+    "dialogs": 1,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "approval-question",
+    "file": "approval-question-430x932.png",
+    "viewport": {
+      "w": 430,
+      "h": 932
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 430,
+      "height": 932,
+      "bottom": 932
+    },
+    "body": {
+      "x": 0,
+      "y": 185,
+      "width": 430,
+      "height": 690,
+      "bottom": 875
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 875,
+        "width": 430,
+        "height": 57,
+        "bottom": 932
+      }
+    ],
+    "dialogs": 1,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "approval-tool",
+    "file": "approval-tool-430x932.png",
+    "viewport": {
+      "w": 430,
+      "h": 932
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 430,
+      "height": 932,
+      "bottom": 932
+    },
+    "body": {
+      "x": 0,
+      "y": 185,
+      "width": 430,
+      "height": 690,
+      "bottom": 875
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 875,
+        "width": 430,
+        "height": 57,
+        "bottom": 932
+      }
+    ],
+    "dialogs": 1,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "projects",
+    "file": "projects-390x480.png",
+    "viewport": {
+      "w": 390,
+      "h": 480
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 480,
+      "bottom": 480
+    },
+    "body": {
+      "x": 0,
+      "y": 52,
+      "width": 390,
+      "height": 373,
+      "bottom": 425
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 425,
+        "width": 390,
+        "height": 55,
+        "bottom": 480
+      }
+    ],
+    "dialogs": 0,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "project-create",
+    "file": "project-create-390x480.png",
+    "viewport": {
+      "w": 390,
+      "h": 480
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 480,
+      "bottom": 480
+    },
+    "body": {
+      "x": 0,
+      "y": 53,
+      "width": 390,
+      "height": 370,
+      "bottom": 423
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 423,
+        "width": 390,
+        "height": 57,
+        "bottom": 480
+      }
+    ],
+    "dialogs": 1,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "roles",
+    "file": "roles-390x480.png",
+    "viewport": {
+      "w": 390,
+      "h": 480
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 480,
+      "bottom": 480
+    },
+    "body": {
+      "x": 0,
+      "y": 93,
+      "width": 390,
+      "height": 275,
+      "bottom": 368
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 368,
+        "width": 390,
+        "height": 57,
+        "bottom": 425
+      },
+      {
+        "x": 0,
+        "y": 425,
+        "width": 390,
+        "height": 55,
+        "bottom": 480
+      }
+    ],
+    "dialogs": 0,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "role-detail",
+    "file": "role-detail-390x480.png",
+    "viewport": {
+      "w": 390,
+      "h": 480
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 480,
+      "bottom": 480
+    },
+    "body": {
+      "x": 0,
+      "y": 53,
+      "width": 390,
+      "height": 315,
+      "bottom": 368
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 368,
+        "width": 390,
+        "height": 57,
+        "bottom": 425
+      },
+      {
+        "x": 0,
+        "y": 425,
+        "width": 390,
+        "height": 55,
+        "bottom": 480
+      }
+    ],
+    "dialogs": 0,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "role-edit",
+    "file": "role-edit-390x480.png",
+    "viewport": {
+      "w": 390,
+      "h": 480
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 480,
+      "bottom": 480
+    },
+    "body": {
+      "x": 0,
+      "y": 53,
+      "width": 390,
+      "height": 315,
+      "bottom": 368
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 368,
+        "width": 390,
+        "height": 57,
+        "bottom": 425
+      },
+      {
+        "x": 0,
+        "y": 425,
+        "width": 390,
+        "height": 55,
+        "bottom": 480
+      }
+    ],
+    "dialogs": 0,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "default-agent",
+    "file": "default-agent-390x480.png",
+    "viewport": {
+      "w": 390,
+      "h": 480
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 480,
+      "bottom": 480
+    },
+    "body": {
+      "x": 0,
+      "y": 53,
+      "width": 390,
+      "height": 315,
+      "bottom": 368
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 368,
+        "width": 390,
+        "height": 57,
+        "bottom": 425
+      },
+      {
+        "x": 0,
+        "y": 425,
+        "width": 390,
+        "height": 55,
+        "bottom": 480
+      }
+    ],
+    "dialogs": 0,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "credentials",
+    "file": "credentials-390x480.png",
+    "viewport": {
+      "w": 390,
+      "h": 480
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 480,
+      "bottom": 480
+    },
+    "body": {
+      "x": 0,
+      "y": 93,
+      "width": 390,
+      "height": 275,
+      "bottom": 368
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 368,
+        "width": 390,
+        "height": 57,
+        "bottom": 425
+      },
+      {
+        "x": 0,
+        "y": 425,
+        "width": 390,
+        "height": 55,
+        "bottom": 480
+      }
+    ],
+    "dialogs": 0,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "credential-edit",
+    "file": "credential-edit-390x480.png",
+    "viewport": {
+      "w": 390,
+      "h": 480
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 480,
+      "bottom": 480
+    },
+    "body": {
+      "x": 0,
+      "y": 53,
+      "width": 390,
+      "height": 315,
+      "bottom": 368
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 368,
+        "width": 390,
+        "height": 57,
+        "bottom": 425
+      },
+      {
+        "x": 0,
+        "y": 425,
+        "width": 390,
+        "height": 55,
+        "bottom": 480
+      }
+    ],
+    "dialogs": 0,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "settings",
+    "file": "settings-390x480.png",
+    "viewport": {
+      "w": 390,
+      "h": 480
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 480,
+      "bottom": 480
+    },
+    "body": {
+      "x": 0,
+      "y": 52,
+      "width": 390,
+      "height": 373,
+      "bottom": 425
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 425,
+        "width": 390,
+        "height": 55,
+        "bottom": 480
+      }
+    ],
+    "dialogs": 0,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "project-tasks",
+    "file": "project-tasks-390x480.png",
+    "viewport": {
+      "w": 390,
+      "h": 480
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 480,
+      "bottom": 480
+    },
+    "body": {
+      "x": 0,
+      "y": 52,
+      "width": 390,
+      "height": 373,
+      "bottom": 425
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 425,
+        "width": 390,
+        "height": 55,
+        "bottom": 480
+      }
+    ],
+    "dialogs": 0,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "project-empty-search",
+    "file": "project-empty-search-390x480.png",
+    "viewport": {
+      "w": 390,
+      "h": 480
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 480,
+      "bottom": 480
+    },
+    "body": {
+      "x": 0,
+      "y": 52,
+      "width": 390,
+      "height": 373,
+      "bottom": 425
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 425,
+        "width": 390,
+        "height": 55,
+        "bottom": 480
+      }
+    ],
+    "dialogs": 0,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "project-start",
+    "file": "project-start-390x480.png",
+    "viewport": {
+      "w": 390,
+      "h": 480
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 480,
+      "bottom": 480
+    },
+    "body": {
+      "x": 0,
+      "y": 52,
+      "width": 390,
+      "height": 373,
+      "bottom": 425
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 276,
+        "width": 390,
+        "height": 149,
+        "bottom": 425
+      },
+      {
+        "x": 0,
+        "y": 425,
+        "width": 390,
+        "height": 55,
+        "bottom": 480
+      }
+    ],
+    "dialogs": 0,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "conversation",
+    "file": "conversation-390x480.png",
+    "viewport": {
+      "w": 390,
+      "h": 480
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 480,
+      "bottom": 480
+    },
+    "body": {
+      "x": 0,
+      "y": 252,
+      "width": 390,
+      "height": 73,
+      "bottom": 325
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 325,
+        "width": 390,
+        "height": 155,
+        "bottom": 480
+      }
+    ],
+    "dialogs": 0,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "progress",
+    "file": "progress-390x480.png",
+    "viewport": {
+      "w": 390,
+      "h": 480
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 480,
+      "bottom": 480
+    },
+    "body": {
+      "x": 0,
+      "y": 149,
+      "width": 390,
+      "height": 275,
+      "bottom": 424
+    },
+    "bodyOverflow": false,
+    "footers": [],
+    "dialogs": 0,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "deliveries",
+    "file": "deliveries-390x480.png",
+    "viewport": {
+      "w": 390,
+      "h": 480
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 480,
+      "bottom": 480
+    },
+    "body": {
+      "x": 0,
+      "y": 149,
+      "width": 390,
+      "height": 275,
+      "bottom": 424
+    },
+    "bodyOverflow": false,
+    "footers": [],
+    "dialogs": 0,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "task-menu",
+    "file": "task-menu-390x480.png",
+    "viewport": {
+      "w": 390,
+      "h": 480
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 480,
+      "bottom": 480
+    },
+    "body": {
+      "x": 0,
+      "y": 149,
+      "width": 390,
+      "height": 275,
+      "bottom": 424
+    },
+    "bodyOverflow": false,
+    "footers": [],
+    "dialogs": 0,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "task-edit",
+    "file": "task-edit-390x480.png",
+    "viewport": {
+      "w": 390,
+      "h": 480
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 480,
+      "bottom": 480
+    },
+    "body": {
+      "x": 0,
+      "y": 53,
+      "width": 390,
+      "height": 370,
+      "bottom": 423
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 423,
+        "width": 390,
+        "height": 57,
+        "bottom": 480
+      }
+    ],
+    "dialogs": 1,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "skill",
+    "file": "skill-390x480.png",
+    "viewport": {
+      "w": 390,
+      "h": 480
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 480,
+      "bottom": 480
+    },
+    "body": {
+      "x": 0,
+      "y": 53,
+      "width": 390,
+      "height": 322,
+      "bottom": 375
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 375,
+        "width": 390,
+        "height": 105,
+        "bottom": 480
+      }
+    ],
+    "dialogs": 1,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "new-task",
+    "file": "new-task-390x480.png",
+    "viewport": {
+      "w": 390,
+      "h": 480
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 480,
+      "bottom": 480
+    },
+    "body": {
+      "x": 0,
+      "y": 53,
+      "width": 390,
+      "height": 370,
+      "bottom": 423
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 423,
+        "width": 390,
+        "height": 57,
+        "bottom": 480
+      }
+    ],
+    "dialogs": 1,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "approval-question",
+    "file": "approval-question-390x480.png",
+    "viewport": {
+      "w": 390,
+      "h": 480
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 480,
+      "bottom": 480
+    },
+    "body": {
+      "x": 0,
+      "y": 185,
+      "width": 390,
+      "height": 238,
+      "bottom": 423
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 423,
+        "width": 390,
+        "height": 57,
+        "bottom": 480
+      }
+    ],
+    "dialogs": 1,
+    "errors": [],
+    "failures": []
+  },
+  {
+    "name": "approval-tool",
+    "file": "approval-tool-390x480.png",
+    "viewport": {
+      "w": 390,
+      "h": 480
+    },
+    "pageOverflow": false,
+    "root": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 480,
+      "bottom": 480
+    },
+    "body": {
+      "x": 0,
+      "y": 185,
+      "width": 390,
+      "height": 238,
+      "bottom": 423
+    },
+    "bodyOverflow": false,
+    "footers": [
+      {
+        "x": 0,
+        "y": 423,
+        "width": 390,
+        "height": 57,
+        "bottom": 480
+      }
+    ],
+    "dialogs": 1,
+    "errors": [],
+    "failures": []
+  }
+]

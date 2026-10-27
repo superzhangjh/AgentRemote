@@ -1,11 +1,18 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
+import path from 'node:path';
 import test from 'node:test';
+
+import { getGlobalImageAssetsDir } from '@/shared/image-attachments.js';
 
 import {
   isOpenCodeQuestionAllowed,
   opencodeRuntime,
+  resolveOpenCodeDesktopPermissionRuleset,
+  resolveOpenCodeImageDelivery,
   resolveOpenCodePermissionRuleset,
 } from './opencode-runtime.provider.js';
 import { OpenCodeSessionsProvider } from './opencode-sessions.provider.js';
@@ -37,10 +44,11 @@ function createWriter(messages: unknown[] = []) {
 
 type ServerStub = {
   url: string;
-  requests: Array<{ method: string | undefined; path: string }>;
+  requests: Array<{ method: string | undefined; path: string; body?: Record<string, unknown> }>;
   pushEvent(event: unknown): void;
   /** Resolves once a client has attached to `/event`, so events are not lost. */
   waitForEventStream(): Promise<void>;
+  waitForPrompt(): Promise<void>;
   close(): Promise<void>;
 };
 
@@ -51,11 +59,14 @@ type ServerStub = {
 async function startServerStub(options: {
   createdSessionId?: string;
   existingSession?: Record<string, unknown> | null;
+  imageCapability?: boolean;
 } = {}): Promise<ServerStub> {
   const createdSessionId = options.createdSessionId ?? 'ses_live';
   const requests: ServerStub['requests'] = [];
   const eventStreams = new Set<http.ServerResponse>();
   const connections = new Set<import('node:net').Socket>();
+  let markPrompt: () => void = () => {};
+  const promptReceived = new Promise<void>((resolve) => { markPrompt = resolve; });
   let markEventStreamConnected: (() => void) | null = null;
   const eventStreamConnected = new Promise<void>((resolve) => {
     markEventStreamConnected = resolve;
@@ -67,7 +78,8 @@ async function startServerStub(options: {
 
   const server = http.createServer((request, response) => {
     const url = new URL(request.url ?? '/', 'http://127.0.0.1');
-    requests.push({ method: request.method, path: url.pathname });
+    const captured: ServerStub['requests'][number] = { method: request.method, path: url.pathname };
+    requests.push(captured);
 
     if (request.method === 'GET' && url.pathname === '/event') {
       response.writeHead(200, {
@@ -86,10 +98,16 @@ async function startServerStub(options: {
     request.on('data', (chunk) => { rawBody += chunk; });
     request.on('end', () => {
       const body = rawBody ? JSON.parse(rawBody) as Record<string, unknown> : {};
+      captured.body = body;
       const sendJson = (status: number, payload: unknown) => {
         response.writeHead(status, { 'content-type': 'application/json' });
         response.end(JSON.stringify(payload));
       };
+
+      if (request.method === 'GET' && url.pathname === '/config/providers') {
+        sendJson(200, { providers: [{ id: 'test', models: { vision: { name: 'Vision', capabilities: { input: { image: options.imageCapability === true } } } } }], default: { test: 'vision' } });
+        return;
+      }
 
       if (request.method === 'POST' && url.pathname === '/session') {
         sendJson(200, { id: createdSessionId, directory: body.directory ?? '/tmp' });
@@ -108,6 +126,7 @@ async function startServerStub(options: {
         return;
       }
       if (request.method === 'POST' && /\/session\/[^/]+\/prompt_async$/.test(url.pathname)) {
+        markPrompt();
         response.writeHead(204);
         response.end();
         return;
@@ -138,6 +157,7 @@ async function startServerStub(options: {
       }
     },
     waitForEventStream: () => eventStreamConnected,
+    waitForPrompt: () => promptReceived,
     close: () => new Promise<void>((resolve) => {
       for (const socket of connections) {
         socket.destroy();
@@ -222,6 +242,7 @@ test('opencode runtime streams a new session through the server SDK', async () =
       assert.ok(streamEnd);
       assert.deepEqual(tokenStatus?.tokenBudget, {
         used: 17,
+        contextUsed: 17,
         inputTokens: 12,
         outputTokens: 5,
         breakdown: { input: 12, output: 5 },
@@ -236,6 +257,60 @@ test('opencode runtime streams a new session through the server SDK', async () =
   } finally {
     await stub.close();
   }
+});
+
+test('standard OpenCode reads actual context capacity and forwards selected effort variants', async () => {
+  for (const effort of [undefined, 'low']) {
+    const stub = await startServerStub();
+    let catalogReads = 0;
+    try {
+      await withServerEnv(stub.url, async () => {
+        const run = opencodeRuntime.run('Hi', { cwd: '/tmp', model: 'test/model', effort }, createWriter(), {
+          ...runtimeContext,
+          getProviderModels: async () => {
+            catalogReads++;
+            return { OPTIONS: [{ value: 'test/model', label: 'Test', effort: { values: [{ value: 'low' }] } }], DEFAULT: 'test/model' };
+          },
+        });
+        await stub.waitForPrompt();
+        assert.equal(catalogReads, 1);
+        const prompt = stub.requests.find((request) => request.path.endsWith('/prompt_async'));
+        assert.equal(prompt?.body?.variant, effort);
+        emitSuccessfulTurn(stub);
+        await run;
+      });
+    } finally { await stub.close(); }
+  }
+});
+
+test('OpenCode pushes context while running without replacing cumulative cost or counting duplicate snapshots', async () => {
+  const session: Record<string, unknown> = { id: 'ses_live', tokens: { input: 10_000, output: 0 } };
+  const stub = await startServerStub({ existingSession: session });
+  const messages: Array<Record<string, unknown>> = [];
+  try {
+    await withServerEnv(stub.url, async () => {
+      const run = opencodeRuntime.run('Hi', { cwd: '/tmp', sessionId: 'ses_live', model: 'test/model' }, createWriter(messages), {
+        ...runtimeContext,
+        getProviderModels: async () => ({ OPTIONS: [{ value: 'test/model', label: 'Test', contextWindow: 1_000 }], DEFAULT: 'test/model' }),
+      });
+      await stub.waitForPrompt();
+      const update = { type: 'message.updated', properties: { sessionID: 'ses_live', info: { id: 'msg-1', role: 'assistant', tokens: { input: 10, output: 5, cache: { read: 2 } } } } };
+      stub.pushEvent(update);
+      stub.pushEvent(update);
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      const live = messages.filter((message) => message.text === 'token_budget');
+      assert.equal(live.length, 1);
+      assert.deepEqual(live[0].tokenBudget, { used: 10_017, contextUsed: 17, total: 1_000, inputTokens: 12, outputTokens: 5, breakdown: { input: 12, output: 5 } });
+      assert.equal(messages.some((message) => message.kind === 'complete'), false, 'budget arrives before completion');
+      session.tokens = { input: 10_010, output: 5, cache: { read: 2 } };
+      emitSuccessfulTurn(stub);
+      await run;
+      const final = messages.filter((message) => message.text === 'token_budget').at(-1)?.tokenBudget as Record<string, unknown>;
+      assert.equal(final.used, 10_017);
+      assert.equal(final.contextUsed, 17);
+      assert.equal(final.total, 1_000);
+    });
+  } finally { await stub.close(); }
 });
 
 test('opencode runtime skips the prompt part OpenCode echoes back', async () => {
@@ -463,8 +538,8 @@ test('opencode runtime explains a certificate error instead of displaying JSON',
   }
 });
 
-test('opencode runtime abort reports false for an unknown session', () => {
-  assert.equal(opencodeRuntime.abort('missing-session'), false);
+test('opencode runtime abort reports false for an unknown session', async () => {
+  assert.equal(await opencodeRuntime.abort('missing-session'), false);
 });
 
 test('resolveOpenCodePermissionRuleset maps UI permission modes onto session rulesets', () => {
@@ -479,6 +554,21 @@ test('resolveOpenCodePermissionRuleset maps UI permission modes onto session rul
   assert.equal(resolveOpenCodePermissionRuleset('plan'), undefined);
   assert.equal(resolveOpenCodePermissionRuleset('default'), undefined);
   assert.equal(resolveOpenCodePermissionRuleset(undefined), undefined);
+});
+
+test('resolveOpenCodeDesktopPermissionRuleset maps UI permission modes onto v2 rulesets', () => {
+  const bypass = resolveOpenCodeDesktopPermissionRuleset('bypassPermissions');
+  assert.ok(bypass?.some((rule) => rule.action === '*' && rule.resource === '*' && rule.effect === 'allow'));
+  // The desktop defaults ask for these, so a bypass ruleset must allow them explicitly.
+  assert.ok(bypass?.some((rule) => rule.action === 'external_directory' && rule.effect === 'allow'));
+  assert.ok(bypass?.some((rule) => rule.action === 'read' && rule.resource === '*.env' && rule.effect === 'allow'));
+
+  assert.deepEqual(resolveOpenCodeDesktopPermissionRuleset('acceptEdits'), [
+    { action: 'edit', resource: '*', effect: 'allow' },
+  ]);
+  assert.equal(resolveOpenCodeDesktopPermissionRuleset('plan'), undefined);
+  assert.equal(resolveOpenCodeDesktopPermissionRuleset('default'), undefined);
+  assert.equal(resolveOpenCodeDesktopPermissionRuleset(undefined), undefined);
 });
 
 test('isOpenCodeQuestionAllowed reads the last matching question rule', () => {
@@ -503,4 +593,64 @@ test('isOpenCodeQuestionAllowed reads the last matching question rule', () => {
     ]),
     false,
   );
+});
+
+test('OpenCode SDK sends validated image bytes as native file parts and retains history references', async () => {
+  const root = getGlobalImageAssetsDir();
+  await mkdir(root, { recursive: true });
+  const asset = path.join(root, `opencode-vision-${randomUUID()}.png`);
+  await writeFile(asset, 'image-bytes');
+  const stub = await startServerStub({ imageCapability: true });
+  try {
+    await withServerEnv(stub.url, async () => {
+      const run = opencodeRuntime.run('查看截图', { cwd: '/tmp', model: 'test/vision', images: [{ path: asset, name: '截图.png', mimeType: 'image/png' }] }, createWriter(), runtimeContext);
+      await stub.waitForPrompt();
+      const prompt = stub.requests.find((request) => request.path.endsWith('/prompt_async'))?.body;
+      const parts = prompt?.parts as Array<Record<string, unknown>>;
+      assert.deepEqual(parts.find((part) => part.type === 'file'), { type: 'file', mime: 'image/png', filename: '截图.png', url: `data:image/png;base64,${Buffer.from('image-bytes').toString('base64')}` });
+      assert.match(String(parts.find((part) => part.type === 'text')?.text), /<images_input>/);
+      emitSuccessfulTurn(stub);
+      await run;
+    });
+  } finally { await stub.close(); await rm(asset, { force: true }); }
+});
+
+test('OpenCode falls back to prompt-local image paths for non-vision models', async () => {
+  const root = getGlobalImageAssetsDir();
+  await mkdir(root, { recursive: true });
+  const asset = path.join(root, `opencode-no-vision-${randomUUID()}.png`);
+  await writeFile(asset, 'image-bytes');
+  const stub = await startServerStub({ imageCapability: false });
+  try {
+    await withServerEnv(stub.url, async () => {
+      const run = opencodeRuntime.run('看图', {
+        cwd: '/tmp',
+        model: 'test/vision',
+        images: [{ path: asset, name: '截图.png', mimeType: 'image/png' }],
+      }, createWriter(), runtimeContext);
+      await stub.waitForPrompt();
+      const prompt = stub.requests.find((request) => request.path.endsWith('/prompt_async'))?.body;
+      const parts = prompt?.parts as Array<Record<string, unknown>>;
+      assert.equal(parts.some((part) => part.type === 'file'), false);
+      const promptText = String(parts.find((part) => part.type === 'text')?.text);
+      assert.match(promptText, /<images_input>/);
+      assert.ok(promptText.includes(asset));
+      emitSuccessfulTurn(stub);
+      await run;
+
+      await assert.rejects(
+        opencodeRuntime.run('拒绝读取', { cwd: '/tmp', model: 'test/vision', images: [{ path: '/etc/passwd', mimeType: 'image/png' }] }, createWriter(), runtimeContext),
+        /不在允许/,
+      );
+    });
+  } finally { await stub.close(); await rm(asset, { force: true }); }
+});
+
+test('OpenCode image delivery uses prompts for desktop services and native bytes otherwise', () => {
+  const desktop = { id: 'service:test', url: 'http://127.0.0.1:1', headers: {} };
+  const cli = { id: 'configured', url: 'http://127.0.0.1:1', headers: {} };
+  assert.equal(resolveOpenCodeImageDelivery(desktop, true), 'path');
+  assert.equal(resolveOpenCodeImageDelivery(cli, false), 'path');
+  assert.equal(resolveOpenCodeImageDelivery(cli, true), 'native');
+  assert.equal(resolveOpenCodeImageDelivery(cli, true, 'path'), 'path');
 });

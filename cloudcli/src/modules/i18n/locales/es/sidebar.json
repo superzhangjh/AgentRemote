@@ -117,7 +117,6 @@
     "forkSessionError": "No se pudo bifurcar esta sesión. Inténtalo de nuevo."
   },
   "version": {
-    "updateAvailable": "Actualización disponible",
     "restartRequired": "Actualización instalada — reinicia el servidor para aplicarla"
   },
   "search": {

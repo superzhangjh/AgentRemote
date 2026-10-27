@@ -86,6 +86,8 @@ export default function StepConfiguration({
           <option value="">{t('projectWizard.step2.selectAgent')}</option>
           <option value="claude">Claude</option>
           <option value="cursor">Cursor</option>
+          <option value="gemini">Gemini</option>
+          <option value="antigravity">Antigravity</option>
           <option value="codex">Codex</option>
           <option value="opencode">OpenCode</option>
         </select>

@@ -1,8 +1,10 @@
 package dev.agentremote.agent_remote
 
 import android.Manifest
+import android.app.Activity
 import android.app.DownloadManager
 import android.app.NotificationManager
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -28,6 +30,7 @@ import kotlin.math.sqrt
 class MainActivity : FlutterActivity() {
     private var permissionResult: MethodChannel.Result? = null
     private var microphonePermissionResult: MethodChannel.Result? = null
+    private var filePickerResult: MethodChannel.Result? = null
     private var shakeChannel: MethodChannel? = null
     private var shakeListener: SensorEventListener? = null
     private var speechChannel: MethodChannel? = null
@@ -52,6 +55,7 @@ class MainActivity : FlutterActivity() {
         private const val SHAKE_PEAK_MIN_GAP_MS = 80L
         private const val SHAKE_WINDOW_MS = 1500L
         private const val SHAKE_COOLDOWN_MS = 2000L
+        private const val FILE_PICKER_REQUEST_CODE = 44
     }
 
     override fun onResume() {
@@ -145,6 +149,40 @@ class MainActivity : FlutterActivity() {
                     result.notImplemented()
                 }
             }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "agent_remote/file_picker")
+            .setMethodCallHandler { call, result ->
+                if (call.method != "pickFiles") {
+                    result.notImplemented()
+                    return@setMethodCallHandler
+                }
+                if (filePickerResult != null) {
+                    result.error("picker_busy", "A file picker is already open.", null)
+                    return@setMethodCallHandler
+                }
+
+                val acceptTypes = call.argument<List<String>>("acceptTypes")
+                    .orEmpty()
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() && it != "*/*" }
+                    .distinct()
+                val allowMultiple = call.argument<Boolean>("allowMultiple") ?: false
+                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = acceptTypes.singleOrNull() ?: "*/*"
+                    if (acceptTypes.size > 1) {
+                        putExtra(Intent.EXTRA_MIME_TYPES, acceptTypes.toTypedArray())
+                    }
+                    putExtra(Intent.EXTRA_ALLOW_MULTIPLE, allowMultiple)
+                }
+
+                try {
+                    filePickerResult = result
+                    startActivityForResult(intent, FILE_PICKER_REQUEST_CODE)
+                } catch (error: ActivityNotFoundException) {
+                    filePickerResult = null
+                    result.error("picker_unavailable", error.message, null)
+                }
+            }
         notificationChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "agent_remote/notifications")
         notificationChannel?.setMethodCallHandler { call, result ->
                 try {
@@ -202,7 +240,7 @@ class MainActivity : FlutterActivity() {
                             val mimeType = call.argument<String>("mimeType")?.takeIf { it.isNotBlank() }
                             val request = DownloadManager.Request(downloadUri)
                                 .setTitle(fileName)
-                                .setDescription("Agent 遥控台后台下载")
+                                .setDescription("Agent Cli 后台下载")
                                 .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
                                 .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
                                 .addRequestHeader("Authorization", "Bearer $token")
@@ -298,20 +336,31 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    /**
-     * Starts on-device speech recognition when the device supports it, otherwise
-     * the system recognizer with an offline preference. Recognition runs entirely
-     * inside the app process; no audio is uploaded by this shell.
-     */
+    @Suppress("DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != FILE_PICKER_REQUEST_CODE) return
+
+        val pendingResult = filePickerResult ?: return
+        filePickerResult = null
+        if (resultCode != Activity.RESULT_OK || data == null) {
+            pendingResult.success(emptyList<String>())
+            return
+        }
+
+        val uris = buildList {
+            data.clipData?.let { clip ->
+                for (index in 0 until clip.itemCount) add(clip.getItemAt(index).uri)
+            }
+            data.data?.let(::add)
+        }.distinct()
+        pendingResult.success(uris.map(Uri::toString))
+    }
+
+    /** Uses the Android-selected recognition service, which can handle languages the OEM offline model lacks. */
     private fun startSpeechRecognition(language: String?) {
         stopSpeechRecognition()
-        val recognizer = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-            SpeechRecognizer.isOnDeviceRecognitionAvailable(this)
-        ) {
-            SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
-        } else {
-            SpeechRecognizer.createSpeechRecognizer(this)
-        }
+        val recognizer = SpeechRecognizer.createSpeechRecognizer(this)
         speechRecognizer = recognizer
         speechLastPartial = ""
         recognizer.setRecognitionListener(object : RecognitionListener {
@@ -411,6 +460,9 @@ class MainActivity : FlutterActivity() {
         SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "识别器忙"
         SpeechRecognizer.ERROR_SERVER -> "服务错误"
         SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "未检测到语音"
+        SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED -> "识别服务不支持此语言"
+        SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> "请先在系统语音服务中下载此语言"
+        SpeechRecognizer.ERROR_CANNOT_CHECK_SUPPORT -> "无法检查语音语言支持"
         else -> "语音识别失败"
     }
 

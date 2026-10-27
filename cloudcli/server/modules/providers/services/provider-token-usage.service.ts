@@ -5,8 +5,12 @@ import path from 'node:path';
 
 import { sessionsDb } from '@/modules/database/index.js';
 import { readOpenCodeSessionInfo } from '@/modules/providers/list/opencode/opencode-server.js';
+import { OpenCodeSessionsProvider } from '@/modules/providers/list/opencode/opencode-sessions.provider.js';
+import { OpenCodeProviderModels } from '@/modules/providers/list/opencode/opencode-models.provider.js';
+import { loadGeminiConversation, findGeminiSessionFile } from '@/modules/providers/list/gemini/gemini-session-files.js';
+import { AntigravitySessionsProvider } from '@/modules/providers/list/antigravity/antigravity-sessions.provider.js';
 import type { AnyRecord } from '@/shared/types.js';
-import { AppError, readObjectRecord } from '@/shared/utils.js';
+import { AppError, readObjectRecord, readOpenCodeModelValue } from '@/shared/utils.js';
 
 type SessionRow = NonNullable<ReturnType<typeof sessionsDb.getSessionById>>;
 
@@ -31,6 +35,8 @@ type ProviderTokenUsageServiceDependencies = {
 
 type TokenUsageResult = {
   used: number;
+  /** Recent OpenCode request's context occupancy; used remains cumulative for cost consumers. */
+  contextUsed?: number;
   total?: number;
   inputTokens: number;
   outputTokens: number;
@@ -44,6 +50,56 @@ type TokenUsageResult = {
   unsupported?: boolean;
   message?: string;
 };
+
+/**
+ * Live per-session token snapshots captured from run events.
+ *
+ * Both the OpenCode and Codex runtimes already stream a `token_budget` status
+ * during a turn, so the newest usage is known the moment it changes. Caching it
+ * here lets the task cost and role detail read usage cheaply instead of calling
+ * the provider (OpenCode HTTP / Codex transcript read) on every poll.
+ */
+type LiveTokenUsage = { used: number; contextUsed?: number; total: number | null; inputTokens: number; outputTokens: number; at: number };
+
+const liveTokenUsage = new Map<string, LiveTokenUsage>();
+const LIVE_TOKEN_USAGE_TTL_MS = 15 * 60 * 1000;
+const LIVE_TOKEN_USAGE_MAX_ENTRIES = 2_000;
+
+/** Records the newest live usage a run streamed for one app session. */
+export function recordLiveTokenUsage(sessionId: string, usage: { used: number; contextUsed?: number; total?: number | null; inputTokens?: number; outputTokens?: number }): void {
+  if (!sessionId || !Number.isFinite(usage.used)) {
+    return;
+  }
+
+  liveTokenUsage.set(sessionId, {
+    used: usage.used,
+    ...(typeof usage.contextUsed === 'number' && Number.isFinite(usage.contextUsed) ? { contextUsed: usage.contextUsed } : {}),
+    total: typeof usage.total === 'number' && Number.isFinite(usage.total) ? usage.total : null,
+    inputTokens: Number.isFinite(usage.inputTokens) ? Number(usage.inputTokens) : 0,
+    outputTokens: Number.isFinite(usage.outputTokens) ? Number(usage.outputTokens) : 0,
+    at: Date.now(),
+  });
+  if (liveTokenUsage.size > LIVE_TOKEN_USAGE_MAX_ENTRIES) {
+    // Evict the oldest snapshots so a long-lived server stays bounded.
+    const oldest = [...liveTokenUsage.entries()].sort((a, b) => a[1].at - b[1].at);
+    for (const [key] of oldest.slice(0, liveTokenUsage.size - LIVE_TOKEN_USAGE_MAX_ENTRIES)) {
+      liveTokenUsage.delete(key);
+    }
+  }
+}
+
+/** Newest live usage for a session, or null when it is missing or stale. */
+export function readLiveTokenUsage(sessionId: string): LiveTokenUsage | null {
+  const entry = liveTokenUsage.get(sessionId);
+  if (!entry) {
+    return null;
+  }
+  if (Date.now() - entry.at > LIVE_TOKEN_USAGE_TTL_MS) {
+    liveTokenUsage.delete(sessionId);
+    return null;
+  }
+  return entry;
+}
 
 /**
  * Both JSONL usage readers below only need the newest usage row, which sits at
@@ -161,6 +217,54 @@ function findCodexTokenUsage(fileContent: string): TokenUsageResult | null {
   }
 
   return null;
+}
+
+/**
+ * Latest context-window usage from a Gemini session log.
+ *
+ * Gemini stores one usage block per model call, so the newest assistant row is
+ * the current prompt size. Summing rows would count the same cached prefix once
+ * per turn, exactly like Claude's transcript.
+ */
+export function summarizeGeminiTokenUsage(
+  conversation: { messages: Array<Record<string, unknown>> } | null,
+  contextWindow = 1_000_000,
+): TokenUsageResult {
+  const empty = {
+    used: 0,
+    total: contextWindow,
+    inputTokens: 0,
+    outputTokens: 0,
+    breakdown: { input: 0, output: 0 },
+  };
+  if (!conversation) {
+    return empty;
+  }
+
+  for (let index = conversation.messages.length - 1; index >= 0; index -= 1) {
+    const message = conversation.messages[index];
+    if (message?.type !== 'gemini' || !message.tokens || typeof message.tokens !== 'object') {
+      continue;
+    }
+    const tokens = message.tokens as Record<string, unknown>;
+    const inputTokens = readUsageNumber(tokens.input);
+    const outputTokens = readUsageNumber(tokens.output);
+    const cachedTokens = readUsageNumber(tokens.cached);
+    if (inputTokens === 0 && outputTokens === 0) {
+      continue;
+    }
+    return {
+      used: inputTokens + outputTokens,
+      total: contextWindow,
+      inputTokens,
+      outputTokens,
+      cacheReadTokens: cachedTokens,
+      cacheTokens: cachedTokens,
+      breakdown: { input: inputTokens, output: outputTokens },
+    };
+  }
+
+  return empty;
 }
 
 function emptyCodexTokenUsage(): TokenUsageResult {
@@ -296,8 +400,18 @@ async function readOpenCodeTokenUsage(
     + readUsageNumber(readObjectRecord(tokens?.cache)?.read)
     + readUsageNumber(readObjectRecord(tokens?.cache)?.write);
 
+  const history = await new OpenCodeSessionsProvider().fetchHistory(providerSessionId, { providerSessionId, projectPath: directory });
+  const historyUsage = readObjectRecord(history.tokenUsage);
+  const contextUsed = Number(historyUsage?.contextUsed ?? 0);
+  const stored = sessionsDb.getSessionByProviderSessionId(providerSessionId, 'opencode');
+  const model = typeof historyUsage?.model === 'string' ? historyUsage.model : readOpenCodeModelValue(session.model);
+  const catalog = await new OpenCodeProviderModels().getSupportedModels(stored?.open_code_server_id ?? undefined).catch(() => null);
+  const total = catalog?.OPTIONS.find((option) => option.value === model)?.contextWindow;
+
   return {
     used,
+    contextUsed,
+    ...(total ? { total } : {}),
     inputTokens,
     outputTokens,
     breakdown: { input: inputTokens, output: outputTokens },
@@ -328,6 +442,20 @@ export function createProviderTokenUsageService(
         });
       }
 
+      // A run that streamed its token budget already produced the newest numbers;
+      // returning them avoids the provider HTTP/file read on every call.
+      const live = readLiveTokenUsage(sessionId);
+      if (live) {
+        return {
+          used: live.used,
+          ...(live.contextUsed !== undefined ? { contextUsed: live.contextUsed } : {}),
+          total: live.total ?? undefined,
+          inputTokens: live.inputTokens,
+          outputTokens: live.outputTokens,
+          breakdown: { input: live.inputTokens, output: live.outputTokens },
+        };
+      }
+
       // The fallback covers rows whose provider id was never recorded, and for
       // a session discovered from disk the app id *is* its provider id. That
       // stops being true the moment an edit rewinds the conversation off a
@@ -347,6 +475,41 @@ export function createProviderTokenUsageService(
       }
 
       const providerSessionId = session.provider_session_id || sessionId;
+
+      if (session.provider === 'antigravity') {
+        const usage = await new AntigravitySessionsProvider().readTokenUsage(providerSessionId);
+        if (!usage) {
+          throw new AppError('Antigravity is not running, so session usage cannot be read.', {
+            code: 'ANTIGRAVITY_NOT_RUNNING',
+            statusCode: 409,
+          });
+        }
+        return {
+          used: usage.inputTokens + usage.outputTokens,
+          total: 1_000_000,
+          inputTokens: usage.inputTokens,
+          outputTokens: usage.outputTokens,
+          cacheReadTokens: usage.cachedTokens,
+          cacheTokens: usage.cachedTokens,
+          breakdown: { input: usage.inputTokens, output: usage.outputTokens },
+        };
+      }
+
+      if (session.provider === 'gemini') {
+        const indexedFilePath = session.jsonl_path && dependencies.fileExists(session.jsonl_path)
+          ? session.jsonl_path
+          : null;
+        const located = indexedFilePath
+          ? { filePath: indexedFilePath }
+          : await findGeminiSessionFile(providerSessionId, session.project_path ?? undefined);
+        if (!located) {
+          throw new AppError(`Gemini session file for "${sessionId}" was not found.`, {
+            code: 'GEMINI_SESSION_FILE_NOT_FOUND',
+            statusCode: 404,
+          });
+        }
+        return summarizeGeminiTokenUsage(await loadGeminiConversation(located.filePath));
+      }
 
       if (session.provider === 'cursor') {
         return {
@@ -433,6 +596,16 @@ export function createProviderTokenUsageService(
         entries = parseClaudeUsageEntries(await dependencies.readTextFile(sessionFilePath));
       }
       return summarizeClaudeTokenUsage(entries, dependencies.getClaudeContextWindow());
+    },
+
+    /** Records live usage streamed during a run so later reads avoid provider I/O. */
+    recordLiveUsage(sessionId: string, usage: { used: number; contextUsed?: number; total?: number | null; inputTokens?: number; outputTokens?: number }): void {
+      recordLiveTokenUsage(sessionId, usage);
+    },
+
+    /** Returns cached live usage for a session, or null when none is fresh. */
+    getLiveUsage(sessionId: string): { used: number; total: number | null } | null {
+      return readLiveTokenUsage(sessionId);
     },
   };
 }

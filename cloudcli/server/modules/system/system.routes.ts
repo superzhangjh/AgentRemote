@@ -1,16 +1,16 @@
 import express from 'express';
 
-import type { createSystemUpdateService } from './system.service.js';
+import type { createSystemService } from './system.service.js';
 
-/** Creates thin system routes that delegate update execution to the service. */
+/** Creates thin system routes that delegate rebuild execution to the service. */
 export function createSystemRouter(
-  systemUpdateService: ReturnType<typeof createSystemUpdateService>,
+  systemService: ReturnType<typeof createSystemService>,
 ): express.Router {
   const router = express.Router();
 
-  router.post('/update', async (_request, response, next) => {
+  router.post('/rebuild', async (_request, response, next) => {
     try {
-      const result = await systemUpdateService.updateSystem();
+      const result = await systemService.rebuildSystem();
       response.status(result.success ? 200 : 500).json(result);
     } catch (error) {
       next(error);

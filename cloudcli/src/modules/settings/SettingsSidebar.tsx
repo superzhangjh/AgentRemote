@@ -1,4 +1,4 @@
-import { Bell, Bot, GitBranch, Info, Key, ListChecks, Mic, MonitorPlay, Palette, Puzzle } from 'lucide-react';
+import { Bell, Bot, Gauge, GitBranch, Info, Key, ListChecks, Mic, MonitorPlay, Palette, Puzzle } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import { cn } from '@/shared/utils';
@@ -17,6 +17,7 @@ type NavItem = {
 };
 
 const NAV_ITEMS: NavItem[] = [
+  { id: 'quota', labelKey: 'mainTabs.quota', icon: Gauge },
   { id: 'agents', labelKey: 'mainTabs.agents', icon: Bot },
   { id: 'appearance', labelKey: 'mainTabs.appearance', icon: Palette },
   { id: 'git', labelKey: 'mainTabs.git', icon: GitBranch },
@@ -49,7 +50,7 @@ export default function SettingsSidebar({ activeTab, onChange }: SettingsSidebar
                 className={cn(
                   'flex items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm font-medium transition-colors duration-150',
                   isActive
-                    ? 'bg-accent text-accent-foreground'
+                    ? 'bg-primary/10 text-primary ring-1 ring-inset ring-primary/15'
                     : 'text-muted-foreground hover:bg-accent/50 hover:text-foreground active:bg-accent/50',
                 )}
               >

@@ -1,7 +1,9 @@
 import fsSync, { promises as fs } from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 
 import mime from 'mime-types';
+import { projectsDb, tasksDb, workItemsDb } from '@/modules/database/index.js';
 
 import { getGlobalImageAssetsDir, toPosixPath } from '@/shared/image-attachments.js';
 
@@ -124,4 +126,32 @@ export async function openStoredAttachmentAsset(filename: string) {
     contentType: mime.lookup(resolved) || 'application/octet-stream',
     stream: fsSync.createReadStream(resolved),
   };
+}
+
+/** Used by assets routes to preview generated and workspace images for remote clients. */
+export async function openLocalChatImage(filePath: string, roots?: string[], userId?: number) {
+  if (!path.isAbsolute(filePath) || filePath.includes('\0')) return { status: 'invalid' as const };
+  const tasks = roots ? [] : tasksDb.listTasks({ userId, status: 'all' });
+  const allowedRoots = roots ?? [
+    path.join(process.env.CODEX_HOME || path.join(os.homedir(), '.codex'), 'generated_images'),
+    getGlobalImageAssetsDir(),
+    ...projectsDb.getProjectPaths().map((project) => project.project_path),
+    ...tasks.flatMap((task) => [...(task.project_path ? [task.project_path] : []), ...workItemsDb.listWorkItems(task.task_id).flatMap((item) => item.worktree_path ? [item.worktree_path] : [])]),
+  ];
+  try {
+    const resolved = await fs.realpath(filePath);
+    const contained = await Promise.all(allowedRoots.map(async (root) => {
+      try {
+        const relative = path.relative(await fs.realpath(root), resolved);
+        return relative !== '' && relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+      } catch { return false; }
+    }));
+    const contentType = mime.lookup(resolved);
+    if (!contained.some(Boolean) || !contentType || !ALLOWED_IMAGE_MIME_TYPES.has(contentType)) {
+      return { status: 'invalid' as const };
+    }
+    const stat = await fs.stat(resolved);
+    if (!stat.isFile() || stat.size > 30 * 1024 * 1024) return { status: 'invalid' as const };
+    return { status: 'found' as const, contentType, stream: fsSync.createReadStream(resolved) };
+  } catch { return { status: 'missing' as const }; }
 }

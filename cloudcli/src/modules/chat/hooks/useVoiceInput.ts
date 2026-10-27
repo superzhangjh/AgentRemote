@@ -32,7 +32,7 @@ function pickMime(): string {
 
 
 /**
- * Push-to-talk dictation. Inside the Android shell it drives the native on-device
+ * Used by chat and agent-office composers for push-to-talk dictation. Inside the Android shell it drives the native on-device
  * recognizer through the bridge in `shared/nativeVoice`; in a browser it records the
  * mic and uploads to /api/voice/transcribe (an OpenAI-compatible speech-to-text
  * backend via the Express proxy). Either way the transcript returns through onTranscript.
@@ -42,11 +42,15 @@ export function useVoiceInput(
   onError?: (msg: string) => void,
 ) {
   const [state, setState] = useState<VoiceInputState>('idle');
+  const [level, setLevel] = useState(0);
+  const [partialTranscript, setPartialTranscript] = useState('');
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const streamRef = useRef<MediaStream | null>(null);
   const cancelledRef = useRef(false);
   const startingRef = useRef(false);
+  // A cancelled browser transcription must not write into a later recording's draft.
+  const generationRef = useRef(0);
   // Whether the in-progress stop should auto-send the transcript (vs just fill the box).
   const sendRef = useRef(false);
   // Native recognition is decided once per mount; the shell does not appear mid-session.
@@ -57,6 +61,8 @@ export function useVoiceInput(
   const nativeErrorRef = useRef(onError);
   const nativeSendRef = useRef(false);
   const nativeActiveRef = useRef(false);
+  // Keeps ownership while native final recognition is pending after stop().
+  const nativePendingRef = useRef(false);
 
   useEffect(() => {
     nativeTranscriptRef.current = onTranscript;
@@ -72,12 +78,16 @@ export function useVoiceInput(
   useEffect(() => {
     if (!nativeRef.current) return;
     return subscribeNativeVoice((event) => {
+      if (!nativePendingRef.current) return;
       switch (event.type) {
         case 'final': {
           const shouldSend = nativeSendRef.current;
           nativeSendRef.current = false;
           nativeActiveRef.current = false;
+          nativePendingRef.current = false;
           setState('idle');
+          setLevel(0);
+          setPartialTranscript('');
           if (event.text) nativeTranscriptRef.current(event.text, shouldSend);
           else nativeErrorRef.current?.('No speech detected');
           break;
@@ -85,19 +95,35 @@ export function useVoiceInput(
         case 'empty':
           nativeSendRef.current = false;
           nativeActiveRef.current = false;
+          nativePendingRef.current = false;
           setState('idle');
+          setLevel(0);
+          setPartialTranscript('');
           nativeErrorRef.current?.('No speech detected');
           break;
         case 'error':
           nativeSendRef.current = false;
           nativeActiveRef.current = false;
+          nativePendingRef.current = false;
           setState('idle');
+          setLevel(0);
+          setPartialTranscript('');
           nativeErrorRef.current?.(event.message || 'Transcription failed');
           break;
         case 'ready':
+          setLevel(0);
+          setPartialTranscript('');
+          break;
         case 'processing':
+          break;
         case 'partial':
-          // Partial transcripts are intentionally ignored; only the final result is used.
+          setPartialTranscript(event.text);
+          break;
+        case 'level':
+          setLevel(Math.max(0, Math.min(1, event.level)));
+          break;
+        case 'recognizerError':
+          nativeErrorRef.current?.(event.message);
           break;
       }
     });
@@ -113,8 +139,9 @@ export function useVoiceInput(
       streamRef.current?.getTracks().forEach((t) => t.stop());
       streamRef.current = null;
       recorderRef.current = null;
-      if (usesNativeVoice && nativeActiveRef.current) cancelNativeVoice();
+      if (usesNativeVoice && nativePendingRef.current) cancelNativeVoice();
       nativeActiveRef.current = false;
+      nativePendingRef.current = false;
     };
   }, []);
 
@@ -122,18 +149,23 @@ export function useVoiceInput(
     if (nativeRef.current) {
       if (nativeActiveRef.current) return;
       nativeActiveRef.current = true;
+      nativePendingRef.current = true;
       nativeSendRef.current = false;
+      setLevel(0);
+      setPartialTranscript('');
       setState('recording');
       startNativeVoice(typeof navigator !== 'undefined' ? navigator.language : undefined);
       return;
     }
     if (startingRef.current || (recorderRef.current && recorderRef.current.state !== 'inactive')) return;
     startingRef.current = true;
+    cancelledRef.current = false;
+    const generation = ++generationRef.current;
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true },
       });
-      if (cancelledRef.current) {
+      if (cancelledRef.current || generation !== generationRef.current) {
         stream.getTracks().forEach((t) => t.stop());
         return;
       }
@@ -144,12 +176,12 @@ export function useVoiceInput(
       chunksRef.current = [];
 
       rec.ondataavailable = (e) => {
-        if (e.data.size > 0) chunksRef.current.push(e.data);
+        if (generation === generationRef.current && e.data.size > 0) chunksRef.current.push(e.data);
       };
 
       rec.onstop = async () => {
+        if (cancelledRef.current || generation !== generationRef.current) return;
         stopTracks();
-        if (cancelledRef.current) return;
         // Capture and clear the send intent for this stop before any async work.
         const shouldSend = sendRef.current;
         sendRef.current = false;
@@ -166,25 +198,25 @@ export function useVoiceInput(
           const res = await transcribeVoice(blob, `recording.${ext}`);
           if (!res.ok) throw new Error(`transcribe ${res.status}`);
           const data = await res.json();
-          if (cancelledRef.current) return;
+          if (cancelledRef.current || generation !== generationRef.current) return;
           const text = String(data?.text || '').trim();
           if (text) onTranscript(text, shouldSend);
           else onError?.('No speech detected');
         } catch (e) {
-          if (!cancelledRef.current) {
+          if (!cancelledRef.current && generation === generationRef.current) {
             onError?.(`Transcription failed: ${e instanceof Error ? e.message : String(e)}`);
           }
         } finally {
-          if (!cancelledRef.current) setState('idle');
+          if (!cancelledRef.current && generation === generationRef.current) setState('idle');
         }
       };
 
       rec.start();
       setState('recording');
     } catch (e) {
+      if (cancelledRef.current || generation !== generationRef.current) return;
       recorderRef.current = null;
       stopTracks();
-      if (cancelledRef.current) return;
       const err = e as { name?: string; message?: string };
       let msg = `Mic error: ${err?.message || e}`;
       if (err?.name === 'NotAllowedError') msg = 'Microphone access denied.';
@@ -192,7 +224,7 @@ export function useVoiceInput(
       onError?.(msg);
       setState('idle');
     } finally {
-      startingRef.current = false;
+      if (generation === generationRef.current) startingRef.current = false;
     }
   }, [onTranscript, onError]);
 
@@ -220,5 +252,32 @@ export function useVoiceInput(
     else if (state === 'idle') start();
   }, [state, start, stop]);
 
-  return { state, toggle, stop };
+  // Office hides retained composers between tabs: discard the mic and any
+  // in-flight transcription without clearing text or uploaded attachments.
+  const cancel = useCallback(() => {
+    cancelledRef.current = true;
+    generationRef.current += 1;
+    startingRef.current = false;
+    sendRef.current = false;
+    nativeSendRef.current = false;
+    const cancelNative = nativeRef.current && nativePendingRef.current;
+    nativeActiveRef.current = false;
+    nativePendingRef.current = false;
+    if (cancelNative) cancelNativeVoice();
+    const recorder = recorderRef.current;
+    if (recorder) {
+      recorder.onstop = null;
+      recorder.ondataavailable = null;
+      if (recorder.state !== 'inactive') recorder.stop();
+    }
+    recorderRef.current = null;
+    streamRef.current?.getTracks().forEach((track) => track.stop());
+    streamRef.current = null;
+    chunksRef.current = [];
+    setState('idle');
+    setLevel(0);
+    setPartialTranscript('');
+  }, []);
+
+  return { state, toggle, stop, cancel, level, partialTranscript };
 }

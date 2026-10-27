@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { MouseEvent as ReactMouseEvent } from 'react';
 
 import type { Project,CodeEditorDiffInfo,CodeEditorFile } from '@/shared/types';
+import { registerNativeBackHandler } from '@/shared/utils';
 
 type UseEditorSidebarOptions = {
   selectedProject: Project | null;
@@ -9,6 +10,7 @@ type UseEditorSidebarOptions = {
   initialWidth?: number;
 };
 
+/** Used by project-workspace to open and close the editor alongside its active tab. */
 export const useEditorSidebar = ({
   selectedProject,
   isMobile,
@@ -44,6 +46,14 @@ export const useEditorSidebar = ({
     setEditingFile(null);
     setEditorExpanded(false);
   }, []);
+
+  useEffect(() => {
+    if (!isMobile || !editingFile) return;
+    return registerNativeBackHandler(() => {
+      handleCloseEditor();
+      return true;
+    }, 1);
+  }, [editingFile, handleCloseEditor, isMobile]);
 
   const handleToggleEditorExpand = useCallback(() => {
     setEditorExpanded((previous) => !previous);

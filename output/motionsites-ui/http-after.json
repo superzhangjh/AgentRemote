@@ -1,0 +1,37 @@
+{
+  "3001": {
+    "/health": {
+      "status": 200,
+      "bytes": 93,
+      "sha256": "66065cc9670c8aa873f2149ca22ef1977819c3f1f43692d46a916957dca7151e"
+    },
+    "/office": {
+      "status": 200,
+      "bytes": 2512,
+      "sha256": "55feb20fe8cc9ff212d24393b83c078369b758e3ac814c4241a36694e8b62eb9"
+    }
+  },
+  "3002": {
+    "/health": {
+      "status": 200,
+      "bytes": 93,
+      "sha256": "3dbd7d56f0d8a077050d93a8573867429ea9b2f940883af42b56d347275c18f4"
+    },
+    "/office": {
+      "status": 200,
+      "bytes": 2512,
+      "sha256": "7d44151bc1844f7777f3cd281eb2d2992b58b7bcd1d9ae27b3614a3fd02e682b"
+    }
+  },
+  "previewAssetVerification": {
+    "checked": 124,
+    "hashMatches": 124,
+    "tailscaleOfficeStatus": 200
+  },
+  "servicePids": {
+    "3001": "35584",
+    "3002": "20419"
+  },
+  "formalEntryUnchanged": true,
+  "servicesRestarted": false
+}

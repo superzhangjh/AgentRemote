@@ -45,7 +45,7 @@ function ProjectSidebarRegion({
         className="fixed inset-0 bg-background/60 backdrop-blur-sm transition-opacity duration-150 ease-out"
         onClick={handleBackdropClick}
         onTouchStart={handleBackdropTouch}
-        aria-label={t('versionUpdate.ariaLabels.closeSidebar')}
+        aria-label={t('ariaLabels.closeSidebar')}
       />
       <div
         className={`relative h-full w-[85vw] max-w-sm transform border-r border-border/40 bg-card transition-transform duration-150 ease-out sm:w-80 ${

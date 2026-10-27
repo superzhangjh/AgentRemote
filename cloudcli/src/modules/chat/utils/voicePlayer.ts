@@ -1,5 +1,6 @@
 import { synthesizeVoice, voiceConfigSignature } from '@/shared/api';
 import type { VoicePlayState, VoiceSnapshot } from '@/shared/types';
+import { hasNativeTts, speakNativeTts, stopNativeTts, subscribeNativeTts } from '@/shared/nativeTts';
 
 // A single app-level audio player for read-aloud. It owns one <audio> element, lives
 // outside the React tree, and caches generated audio by content. Because playback is not
@@ -32,6 +33,19 @@ class VoicePlayer {
   private activeController: AbortController | null = null; // aborts the in-flight TTS fetch
   private errorTimer: ReturnType<typeof setTimeout> | null = null;
   private listeners = new Set<() => void>();
+
+  constructor() {
+    subscribeNativeTts((event) => {
+      if (event.type === 'loading' || event.type === 'playing') {
+        this.state = event.type;
+        this.emit();
+      } else if (event.type === 'ended') {
+        this.onEnded();
+      } else if (event.type === 'error' && this.currentId) {
+        this.setError(this.currentId, event.message || 'Read-aloud failed');
+      }
+    });
+  }
 
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener);
@@ -84,12 +98,23 @@ class VoicePlayer {
       this.stop();
       return;
     }
-    void this.play(id, content);
+    if (hasNativeTts()) {
+      this.abortActive();
+      this.currentId = id;
+      this.errorId = null;
+      this.errorMsg = null;
+      this.state = 'loading';
+      this.emit();
+      speakNativeTts(content);
+    } else {
+      void this.play(id, content);
+    }
   }
 
   stop() {
     this.token++; // ignore any stale in-flight result
     this.abortActive(); // and actually cancel the network request
+    if (hasNativeTts()) stopNativeTts();
     if (this.audio) this.audio.pause();
     this.state = 'idle';
     this.currentId = null;

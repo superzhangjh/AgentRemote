@@ -116,7 +116,6 @@
     "forkSessionError": "無法分支此工作階段，請再試一次。"
   },
   "version": {
-    "updateAvailable": "有可用更新",
     "restartRequired": "已安裝更新 — 請重新啟動伺服器以套用"
   },
   "search": {

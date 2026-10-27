@@ -1,8 +1,8 @@
 import { memo, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
-import { GitBranchIcon, PencilIcon } from 'lucide-react';
+import { GitBranchIcon, PencilIcon, RotateCcwIcon } from 'lucide-react';
 
-import type { ChatMessage, ClaudePermissionSuggestion, PermissionGrantResult, LLMProvider,DiffLine,Project } from '@/shared/types';
+import type { ChatMessage, ClaudePermissionSuggestion, PermissionGrantResult, LLMProvider,DiffLine,Project,RunFailure } from '@/shared/types';
 import { formatUsageLimitText, stripProposedPlanEnvelope } from '@/modules/chat/utils/chatFormatting';
 import { ToolRenderer, ToolErrorDisplay, SubagentPanel, shouldHideToolResult } from '@/modules/chat/tools';
 import { LLMProviderLogo } from '@/shared/ui';
@@ -38,7 +38,25 @@ type MessageComponentProps = {
    * Absent when the provider cannot copy a transcript prefix.
    */
   onForkFromMessage?: (message: ChatMessage) => void;
+  /**
+   * Re-sends this user turn after its run failed or was interrupted, as a
+   * replacement when the provider can rewind and as a fresh send otherwise.
+   * Absent when the app cannot dispatch a send here.
+   */
+  onResendMessage?: (message: ChatMessage, reason: RunFailure) => void;
+  /**
+   * Why this turn is resendable, set only on the user message whose run ended
+   * in a failure or an interruption, so the resend control renders (and labels
+   * itself) only there.
+   */
+  resendFailure?: RunFailure;
   compactToolDetails?: boolean;
+  /**
+   * The async question whose actionable card is currently shown at the end of
+   * the transcript; its inline body is suppressed so the question is not
+   * painted twice.
+   */
+  suppressedAsyncQuestionId?: string;
 };
 
 const COPY_HIDDEN_TOOL_NAMES = new Set(['Bash', 'Edit', 'Write', 'ApplyPatch']);
@@ -47,7 +65,7 @@ const COPY_HIDDEN_TOOL_NAMES = new Set(['Bash', 'Edit', 'Write', 'ApplyPatch']);
  * Rendered by chat's ChatMessagesPane and ToolGroupContainer to draw one
  * transcript entry — user turn, assistant turn, or a tool call and its result.
  */
-const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, showRawParameters, showThinking, selectedProject, provider, onEditMessage, onForkFromMessage, compactToolDetails = false }: MessageComponentProps) => {
+const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, showRawParameters, showThinking, selectedProject, provider, onEditMessage, onForkFromMessage, onResendMessage, resendFailure, compactToolDetails = false, suppressedAsyncQuestionId }: MessageComponentProps) => {
   const { t } = useTranslation('chat');
   const isGrouped = prevMessage && prevMessage.type === message.type &&
     ((prevMessage.type === 'assistant') ||
@@ -91,6 +109,16 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
     return null;
   }
 
+  // While the actionable card for this async question is painted at the end of
+  // the transcript, its own row steps aside so the question is not shown twice.
+  if (
+    message.asyncQuestions?.length
+    && suppressedAsyncQuestionId !== undefined
+    && String(message.id ?? message.timestamp) === suppressedAsyncQuestionId
+  ) {
+    return null;
+  }
+
   return (
     <div
       ref={messageRef}
@@ -111,7 +139,7 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
               <ChatMessageFiles files={message.files} />
             )}
             {userCopyContent.trim().length > 0 || (!message.images?.length && !message.files?.length) ? (
-              <div className="group max-w-full rounded-2xl rounded-br-md border border-border/60 bg-muted/60 px-3 py-2 text-foreground shadow-sm dark:bg-gray-800/60 sm:px-4">
+              <div className="chat-user-bubble group max-w-full rounded-2xl rounded-br-md border border-border/60 bg-muted/60 px-3 py-2 text-foreground shadow-sm dark:bg-gray-800/60 sm:px-4">
                 <div dir="auto" className="break-words font-serif text-sm">
                   <Markdown
                     breaks
@@ -121,6 +149,17 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
                   </Markdown>
                 </div>
                 <div className="mt-1 flex items-center justify-end gap-1 text-xs text-muted-foreground">
+                  {onResendMessage && resendFailure && userCopyContent.trim().length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => onResendMessage(message, resendFailure)}
+                      title={t(resendFailure === 'interrupted' ? 'message.resendInterrupted' : 'message.resendError')}
+                      aria-label={t('message.resend')}
+                      className="rounded p-1 text-red-500 transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-red-500/50"
+                    >
+                      <RotateCcwIcon className="h-3.5 w-3.5" />
+                    </button>
+                  )}
                   {onEditMessage && message.transcriptAnchorId && (
                     <button
                       type="button"
@@ -197,9 +236,13 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
                         ? t('messageTypes.cursor')
                         : provider === 'codex'
                           ? t('messageTypes.codex')
-                          : provider === 'opencode'
-                              ? t('messageTypes.opencode', { defaultValue: 'OpenCode' })
-                              : t('messageTypes.claude'))}
+                          : provider === 'gemini'
+                            ? t('messageTypes.gemini', { defaultValue: 'Gemini' })
+                            : provider === 'antigravity'
+                              ? t('messageTypes.antigravity', { defaultValue: 'Antigravity' })
+                            : provider === 'opencode'
+                                ? t('messageTypes.opencode', { defaultValue: 'OpenCode' })
+                                : t('messageTypes.claude'))}
               </div>
             </div>
           )}

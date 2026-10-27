@@ -13,10 +13,24 @@ type ProviderCapabilities = {
   /** Permission modes the provider runtime understands, in cycle order. */
   permissionModes: string[];
   defaultPermissionMode: string;
-  /** Whether image attachments can be included in a chat.send. */
+  /** Whether image attachments can be included in a chat.send, natively or as paths. */
   supportsImages: boolean;
+  /**
+   * How image attachments reach the runtime. `native` sends image bytes as
+   * provider content parts; `path` appends validated local paths to the prompt
+   * (see appendImagesInputTag) so the CLI reads them with its own file tools.
+   * A runtime may still choose `path` for one turn when its current server or
+   * model cannot take bytes.
+   */
+  imageDelivery: 'native' | 'path';
   /** Whether general file attachments can be included in a chat.send. */
   supportsFiles: boolean;
+  /**
+   * How non-image attachments reach the runtime. `native` sends file content
+   * through a provider API; `path` appends validated local paths to the prompt
+   * (see appendFilesInputTag) so the CLI opens them with its own tools.
+   */
+  fileDelivery: 'native' | 'path';
   /** Whether an in-flight run can be cancelled via chat.abort. */
   supportsAbort: boolean;
   /** Whether interactive tool permission prompts can reach the UI. */
@@ -41,6 +55,11 @@ type ProviderCapabilities = {
  * - permission modes match the option sets accepted by each CLI/SDK.
  * - only the Claude SDK integration surfaces interactive permission requests.
  * - Cursor has no token usage endpoint support (its store.db has no usage rows).
+ * - image delivery is native where the runtime accepts bytes; Cursor uses
+ *   prompt-local paths, and OpenCode can fall back to paths per turn when its
+ *   current server or model cannot take image bytes.
+ * - general files use prompt-local paths for every current provider; a future
+ *   provider with a native file API can declare `fileDelivery: 'native'`.
  */
 const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
   claude: {
@@ -48,7 +67,9 @@ const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
     permissionModes: ['default', 'auto', 'acceptEdits', 'bypassPermissions', 'plan'],
     defaultPermissionMode: 'default',
     supportsImages: true,
+    imageDelivery: 'native',
     supportsFiles: true,
+    fileDelivery: 'path',
     supportsAbort: true,
     supportsPermissionRequests: true,
     supportsTokenUsage: true,
@@ -63,10 +84,48 @@ const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
     permissionModes: ['default', 'acceptEdits', 'bypassPermissions', 'plan'],
     defaultPermissionMode: 'default',
     supportsImages: true,
+    imageDelivery: 'path',
     supportsFiles: true,
+    fileDelivery: 'path',
     supportsAbort: true,
     supportsPermissionRequests: false,
     supportsTokenUsage: false,
+    supportsEffort: false,
+    supportsMessageEditing: false,
+    supportsSessionForking: false,
+  },
+  antigravity: {
+    provider: 'antigravity',
+    // Antigravity applies its own permission preset (Turbo by default) inside
+    // the IDE; the Agent API has no per-run approval mode to forward.
+    permissionModes: ['default'],
+    defaultPermissionMode: 'default',
+    supportsImages: true,
+    imageDelivery: 'path',
+    supportsFiles: true,
+    fileDelivery: 'path',
+    supportsAbort: true,
+    supportsPermissionRequests: false,
+    supportsTokenUsage: true,
+    supportsEffort: false,
+    supportsMessageEditing: false,
+    supportsSessionForking: false,
+  },
+  gemini: {
+    provider: 'gemini',
+    // Gemini CLI's headless stream-json mode cannot answer confirmation
+    // prompts, so "acceptEdits" (auto_edit) is the practical default; callers
+    // that want fully autonomous runs choose bypassPermissions (yolo) and
+    // read-only runs choose plan.
+    permissionModes: ['acceptEdits', 'bypassPermissions', 'plan'],
+    defaultPermissionMode: 'acceptEdits',
+    supportsImages: true,
+    imageDelivery: 'path',
+    supportsFiles: true,
+    fileDelivery: 'path',
+    supportsAbort: true,
+    supportsPermissionRequests: false,
+    supportsTokenUsage: true,
     supportsEffort: false,
     supportsMessageEditing: false,
     supportsSessionForking: false,
@@ -76,7 +135,9 @@ const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
     permissionModes: ['default', 'acceptEdits', 'bypassPermissions'],
     defaultPermissionMode: 'default',
     supportsImages: true,
+    imageDelivery: 'native',
     supportsFiles: true,
+    fileDelivery: 'path',
     supportsAbort: true,
     supportsPermissionRequests: false,
     supportsTokenUsage: true,
@@ -96,7 +157,9 @@ const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
     permissionModes: ['default', 'acceptEdits', 'bypassPermissions', 'plan'],
     defaultPermissionMode: 'default',
     supportsImages: true,
+    imageDelivery: 'native',
     supportsFiles: true,
+    fileDelivery: 'path',
     supportsAbort: true,
     // The bridge surfaces approvals raised on the shared OpenCode server and
     // posts decisions back through the SDK (see the OpenCode permission gateway).

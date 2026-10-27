@@ -26,12 +26,48 @@ import type {
   AppErrorOptions,
   NormalizedMessage,
   OpenCodeServerConfig,
+  PermissionMode,
   ProviderCurrentActiveModel,
   ProviderModelsDefinition,
   ProviderSkillSource,
   SubagentActivity,
+  TaskRoleTemplate,
   WorkspacePathValidationResult,
 } from '@/shared/types.js';
+
+//----------------- ROLE EXECUTION CONFIGURATION ------------
+/**
+ * Tasks and worker retries compare this stable key before resolving models.
+ * It contains only editable agent settings and their effective model preference,
+ * so cosmetic edits, provider-resolved defaults and task overrides do not force
+ * a new execution. Credential profiles own their runtime instance separately.
+ */
+export function roleAgentConfiguration(role: TaskRoleTemplate): string {
+  // The scalar fields describe the primary Agent; the chain adds every ordered backup.
+  const chain = (role.agents ?? []).map((agent) => [agent.provider, agent.credentialId ?? null, agent.model ?? null, agent.openCodeServerId ?? null, agent.effort ?? null, agent.fastMode === true]);
+  return JSON.stringify([role.provider, role.credentialId, role.model, role.effectiveModel ?? role.model, role.credentialId ? null : role.openCodeServerId, role.effort, role.fastMode, chain]);
+}
+
+// ---------------------------
+//----------------- TASK PERMISSION MODE ------------
+/**
+ * Permission mode a task uses when the user has not chosen one.
+ *
+ * Edits are auto-approved and read-only inspection no longer raises an approval,
+ * which is what an office task is expected to do by default. Higher-risk
+ * commands still follow the provider's own configuration.
+ */
+export const DEFAULT_TASK_PERMISSION_MODE: PermissionMode = 'acceptEdits';
+
+/** Permission modes the office accepts from clients; mirrors the provider capability matrix. */
+export const TASK_PERMISSION_MODES: readonly PermissionMode[] = ['default', 'auto', 'acceptEdits', 'bypassPermissions', 'plan'];
+
+/** Narrows an arbitrary value to a supported task permission mode, or undefined when unsupported. */
+export function readTaskPermissionMode(value: unknown): PermissionMode | undefined {
+  return typeof value === 'string' && (TASK_PERMISSION_MODES as readonly string[]).includes(value) ? value as PermissionMode : undefined;
+}
+
+// ---------------------------
 
 //----------------- ENVIRONMENT UTILITIES ------------
 /**
@@ -938,6 +974,20 @@ export function readSharedOpenCodeServerUrl(): string | null {
 /** The loopback port `opencode serve` binds when nothing else is configured. */
 const DEFAULT_OPENCODE_SERVER_URL = 'http://127.0.0.1:4096';
 
+/** Reads one environment entry from `ps eww` output, preserving spaces in paths. */
+function readProcessEnvironmentValue(line: string, name: string): string | null {
+  const marker = `${name}=`;
+  const markerIndex = line.indexOf(marker);
+  if (markerIndex < 0 || (markerIndex > 0 && !/\s/.test(line[markerIndex - 1]))) {
+    return null;
+  }
+
+  const start = markerIndex + marker.length;
+  const nextEntry = line.slice(start).search(/\s+[A-Za-z_][A-Za-z0-9_]*=/);
+  const value = line.slice(start, nextEntry < 0 ? undefined : start + nextEntry).trim();
+  return value || null;
+}
+
 /**
  * Builds the HTTP Basic auth header OpenCode uses when
  * `OPENCODE_SERVER_PASSWORD` is set. The username defaults to `opencode`,
@@ -964,12 +1014,48 @@ function buildOpenCodeAuthHeaders(
  * lets CloudCLI connect without the user copying the address or secret, which
  * is exactly how `opencode attach` behaves when given no arguments.
  */
-function discoverRunningOpenCodeServer(): { port: string | null; password: string | null } {
+/**
+ * How long one process-table snapshot may be reused.
+ *
+ * `ps eww -ax` reads every process's environment and blocks the Node event loop
+ * while it runs. The session file watchers ask for the discovered OpenCode
+ * servers on every transcript write, so spawning it per event can stall HTTP
+ * health checks for seconds on a busy machine. Discovery is only a hint: ten
+ * seconds is fresh enough to notice a desktop app that just started, while the
+ * console-managed server's address changes are handled by its own descriptor.
+ */
+const PROCESS_TABLE_CACHE_TTL_MS = 10_000;
+let processTableSnapshot: { capturedAt: number; output: string } | null = null;
+
+/** Returns a recent `ps eww -ax` snapshot, spawning it at most once per TTL. */
+function readProcessTable(): string {
+  const now = Date.now();
+  if (processTableSnapshot && now - processTableSnapshot.capturedAt < PROCESS_TABLE_CACHE_TTL_MS) {
+    return processTableSnapshot.output;
+  }
+
+  const output = execFileSync('ps', ['eww', '-ax'], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
+  processTableSnapshot = { capturedAt: now, output };
+  return output;
+}
+
+/**
+ * Shared process-table snapshot for the OpenCode instance list.
+ *
+ * Exported so the providers route does not spawn a second copy of the same
+ * expensive scan while discovery already holds a fresh one.
+ */
+export function readCachedProcessTable(): string {
+  return readProcessTable();
+}
+
+function discoverRunningOpenCodeServer(): { port: string | null; password: string | null; dataHome: string } {
   try {
-    const output = execFileSync('ps', ['eww', '-ax'], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
+    const output = readProcessTable();
     for (const line of output.split('\n')) {
       // Only an actual `opencode serve` invocation, not an unrelated process
       // that merely inherited the variable and mentions both words.
+      if (line.includes('OPENCODE_AGENTREMOTE_CREDENTIAL_RUNTIME=1')) continue;
       if (!/opencode(\.js)?\s+serve/.test(line)) {
         continue;
       }
@@ -984,17 +1070,32 @@ function discoverRunningOpenCodeServer(): { port: string | null; password: strin
       if (!port) {
         continue;
       }
-      return { port, password };
+      const home = readProcessEnvironmentValue(line, 'HOME');
+      const dataHome = readProcessEnvironmentValue(line, 'XDG_DATA_HOME')
+        ?? (home ? path.join(home, '.local', 'share') : resolveOpenCodeDataHome());
+      return { port, password, dataHome };
     }
   } catch {
     // Process discovery is best-effort; fall back to defaults when it fails.
   }
 
-  return { port: null, password: null };
+  return { port: null, password: null, dataHome: resolveOpenCodeDataHome() };
+}
+
+/**
+ * Resolves OpenCode's XDG data directory, which contains `opencode/auth.json`
+ * and the shared `opencode/opencode.db` session store.
+ *
+ * Consumed by OpenCode server discovery here and by the OpenCode history
+ * reader, which falls back to that database when no live server owns a
+ * finished session.
+ */
+export function resolveOpenCodeDataHome(home = os.homedir()): string {
+  return process.env.XDG_DATA_HOME?.trim() || path.join(home, '.local', 'share');
 }
 
 /** Reads a v2 background service's `service.json` descriptor (`url` + `password`). */
-function readOpenCodeServiceDescriptor(filePath: string): OpenCodeServerConfig | null {
+function readOpenCodeServiceDescriptor(filePath: string, dataHome?: string): OpenCodeServerConfig | null {
   if (!fs.existsSync(filePath)) {
     return null;
   }
@@ -1014,6 +1115,7 @@ function readOpenCodeServiceDescriptor(filePath: string): OpenCodeServerConfig |
       id: `service:${createHash('sha256').update(filePath).digest('hex').slice(0, 16)}`,
       label: profile ? `OpenCode · ${profile}` : 'OpenCode · Default',
       desktopStateHome: path.dirname(path.dirname(filePath)),
+      desktopDataHome: dataHome ?? resolveOpenCodeDataHome(),
     };
   } catch {
     return null;
@@ -1029,30 +1131,32 @@ function readOpenCodeServiceDescriptor(filePath: string): OpenCodeServerConfig |
  * profile-scoped locations are checked directly as a fallback.
  */
 function discoverOpenCodeServiceServers(): OpenCodeServerConfig[] {
-  const descriptors: string[] = [];
+  const descriptors = new Map<string, string | undefined>();
   const seenHomes = new Set<string>();
-  const addDescriptor = (stateHome: string) => {
+  const addDescriptor = (stateHome: string, dataHome?: string) => {
     if (!stateHome || seenHomes.has(stateHome)) {
       return;
     }
     seenHomes.add(stateHome);
-    descriptors.push(path.join(stateHome, 'opencode', 'service.json'));
+    descriptors.set(path.join(stateHome, 'opencode', 'service.json'), dataHome);
   };
 
   try {
-    const output = execFileSync('ps', ['eww', '-ax'], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
+    const output = readProcessTable();
     for (const line of output.split('\n')) {
       if (!line.includes('opencode-cli') || !line.includes('serve')) {
         continue;
       }
-      const stateHome = line.match(/XDG_STATE_HOME=(\S+)/)?.[1];
+      const stateHome = readProcessEnvironmentValue(line, 'XDG_STATE_HOME');
+      const home = readProcessEnvironmentValue(line, 'HOME');
+      const dataHome = readProcessEnvironmentValue(line, 'XDG_DATA_HOME')
+        ?? (home ? path.join(home, '.local', 'share') : undefined);
       if (stateHome) {
-        addDescriptor(stateHome);
+        addDescriptor(stateHome, dataHome);
         continue;
       }
-      const home = line.match(/(?:^|\s)HOME=(\S+)/)?.[1];
       if (home) {
-        addDescriptor(path.join(home, '.local', 'state'));
+        addDescriptor(path.join(home, '.local', 'state'), dataHome);
       }
     }
   } catch {
@@ -1060,25 +1164,59 @@ function discoverOpenCodeServiceServers(): OpenCodeServerConfig[] {
   }
 
   const home = os.homedir();
-  addDescriptor(path.join(home, '.local', 'state'));
-  addDescriptor(path.join(home, '.config'));
+  addDescriptor(path.join(home, '.local', 'state'), resolveOpenCodeDataHome());
+  addDescriptor(path.join(home, '.config'), resolveOpenCodeDataHome());
   try {
     for (const entry of fs.readdirSync(path.join(home, '.opencode-profiles'))) {
-      addDescriptor(path.join(home, '.opencode-profiles', entry, 'state'));
-      addDescriptor(path.join(home, '.opencode-profiles', entry, 'config'));
+      const profile = path.join(home, '.opencode-profiles', entry);
+      addDescriptor(path.join(profile, 'state'), path.join(profile, 'data'));
+      addDescriptor(path.join(profile, 'config'), path.join(profile, 'data'));
     }
   } catch {
     // No profile directory; nothing more to add.
   }
 
   const configs: OpenCodeServerConfig[] = [];
-  for (const descriptor of descriptors) {
-    const config = readOpenCodeServiceDescriptor(descriptor);
+  for (const [descriptor, dataHome] of descriptors) {
+    const config = readOpenCodeServiceDescriptor(descriptor, dataHome);
     if (config) {
       configs.push(config);
     }
   }
   return configs;
+}
+
+/**
+ * Lists every OpenCode data directory whose `opencode/opencode.db` store may
+ * hold conversation history.
+ *
+ * Unlike server discovery this never scans the process table, so it stays cheap
+ * enough to call while rendering the sidebar. It covers the default data home,
+ * each profile-scoped install under `~/.opencode-profiles/*`, and every private
+ * runtime a credential profile has started. Consumed by the OpenCode history
+ * reader, which reads a finished transcript straight from these databases, and
+ * by the transcript-availability check that flags a session with no reachable
+ * history.
+ */
+export function listOpenCodeDataHomes(): string[] {
+  const homes = new Set<string>([resolveOpenCodeDataHome()]);
+
+  try {
+    const profilesRoot = path.join(os.homedir(), '.opencode-profiles');
+    for (const entry of fs.readdirSync(profilesRoot)) {
+      homes.add(path.join(profilesRoot, entry, 'data'));
+    }
+  } catch {
+    // No profile-scoped installs; the default home still applies.
+  }
+
+  for (const config of credentialRuntimeServers.values()) {
+    if (config.desktopDataHome) {
+      homes.add(config.desktopDataHome);
+    }
+  }
+
+  return [...homes];
 }
 
 /**
@@ -1100,7 +1238,7 @@ export function resolveOpenCodeServerConfigs(): OpenCodeServerConfig[] {
       headers: buildOpenCodeAuthHeaders(process.env.OPENCODE_SERVER_USERNAME, configuredPassword),
       id: 'configured',
       label: 'OpenCode · Configured',
-    }];
+    }, ...credentialRuntimeServers.values()];
   }
 
   const configs: OpenCodeServerConfig[] = [];
@@ -1117,6 +1255,7 @@ export function resolveOpenCodeServerConfigs(): OpenCodeServerConfig[] {
       headers: buildOpenCodeAuthHeaders(process.env.OPENCODE_SERVER_USERNAME, discovered.password),
       id: `serve:${discovered.port ?? '4096'}`,
       label: `OpenCode · Port ${discovered.port ?? '4096'}`,
+      desktopDataHome: discovered.dataHome,
     });
   }
 
@@ -1131,7 +1270,29 @@ export function resolveOpenCodeServerConfigs(): OpenCodeServerConfig[] {
       url: DEFAULT_OPENCODE_SERVER_URL, headers: {}, id: 'default', label: 'OpenCode · Default',
     });
   }
-  return [...unique.values()];
+  return [...unique.values(), ...credentialRuntimeServers.values()];
+}
+
+const credentialRuntimeServers = new Map<string, OpenCodeServerConfig>();
+const credentialRuntimeListeners = new Set<(configs: OpenCodeServerConfig[]) => void>();
+
+/** Providers registers private API-key runtimes so session readers and the approval bridge share their addresses. */
+export function registerCredentialRuntimeServer(config: OpenCodeServerConfig): void {
+  if (!config.id || !config.credentialId || !config.credentialOwnerId) throw new Error('Invalid credential runtime registration.');
+  credentialRuntimeServers.set(config.id, config);
+  for (const listener of credentialRuntimeListeners) listener([...credentialRuntimeServers.values()]);
+}
+
+/** Providers removes a stopped private runtime from discovery and the approval bridge. */
+export function unregisterCredentialRuntimeServer(id: string): void {
+  credentialRuntimeServers.delete(id);
+  for (const listener of credentialRuntimeListeners) listener([...credentialRuntimeServers.values()]);
+}
+
+/** The OpenCode bridge subscribes to newly started private runtimes without restarting existing client streams. */
+export function watchCredentialRuntimeServers(listener: (configs: OpenCodeServerConfig[]) => void): () => void {
+  credentialRuntimeListeners.add(listener);
+  return () => { credentialRuntimeListeners.delete(listener); };
 }
 
 /**
@@ -1350,6 +1511,34 @@ export function flattenPromptForWindowsShell(prompt: string): string {
     return prompt;
   }
   return prompt.replace(/\s*\r?\n\s*/g, ' ').trim();
+}
+
+// ---------------------------
+//----------------- OPENCODE TOKEN CONTEXT UTILITIES ------------
+/** Providers uses one assistant request's input, cache and output counters for context occupancy, never a sum of requests. Incomplete zero or invalid rows are ignored. */
+export function readOpenCodeContextUsage(tokens: unknown): number | null {
+  const record = readObjectRecord(tokens);
+  if (!record) return null;
+  const cache = readObjectRecord(record.cache);
+  const values = [record.input, record.output, record.reasoning, cache?.read, cache?.write].map((value) => Number(value ?? 0));
+  if (values.some((value) => !Number.isFinite(value) || value < 0)) return null;
+  const used = values.reduce((sum, value) => sum + value, 0);
+  return used > 0 ? used : null;
+}
+
+/** Providers' model and context readers resolve native OpenCode model strings and provider/model pairs without substituting a configured default for an actual execution. */
+export function readOpenCodeModelValue(rawModel: unknown): string | null {
+  if (typeof rawModel === 'string') {
+    const trimmed = rawModel.trim();
+    if (!trimmed) return null;
+    try { return readOpenCodeModelValue(JSON.parse(trimmed)); } catch { return trimmed; }
+  }
+  const record = readObjectRecord(rawModel);
+  if (!record) return null;
+  const providerId = readOptionalString(record.providerID);
+  const modelId = readOptionalString(record.modelID) ?? readOptionalString(record.id);
+  if (providerId && modelId) return `${providerId}/${modelId}`;
+  return readOptionalString(record.id) ?? readOptionalString(record.model) ?? readOptionalString(record.name) ?? readOptionalString(record.value) ?? null;
 }
 
 // ---------------------------

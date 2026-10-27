@@ -25,6 +25,38 @@ export function cn(...inputs: ClassValue[]) {
 
 // ---------------------------
 
+//----------------- ANDROID PAGE BACK ------------
+
+// Only mounted page layers participate; dialogs outrank the underlying workspace.
+const nativeBackHandlers = new Set<{ handleBack: () => boolean; priority: number }>();
+const nativeBackBridge = {
+  handleBack(): boolean {
+    const layers = [...nativeBackHandlers].reverse().sort((left, right) => right.priority - left.priority);
+    return layers.some((layer) => layer.handleBack());
+  },
+};
+
+/**
+ * Used by project-workspace, code-editor and shared dialogs for page-level Android back.
+ * Returning true consumes the gesture; false lets the shell exit at the list root.
+ * Higher priorities close dialogs/settings/editors before the workspace. Removing
+ * the last layer removes the bridge, so older or unloaded pages use shell fallback.
+ */
+export function registerNativeBackHandler(handleBack: () => boolean, priority = 0): () => void {
+  const global = window as Window & { AgentRemoteBackBridge?: typeof nativeBackBridge };
+  const layer = { handleBack, priority };
+  nativeBackHandlers.add(layer);
+  global.AgentRemoteBackBridge = nativeBackBridge;
+  return () => {
+    nativeBackHandlers.delete(layer);
+    if (nativeBackHandlers.size === 0 && global.AgentRemoteBackBridge === nativeBackBridge) {
+      delete global.AgentRemoteBackBridge;
+    }
+  };
+}
+
+// ---------------------------
+
 //----------------- CLIPBOARD ------------
 
 /**
@@ -244,3 +276,49 @@ export const getPageTitle = (
   const displayName = selectedProject?.displayName?.trim();
   return displayName ? `${displayName} - ${DEFAULT_PAGE_TITLE}` : DEFAULT_PAGE_TITLE;
 };
+
+
+//----------------- AGENT PRESENTATION ------------
+/** Names an actual agent or credential brand without exposing its internal runtime channel. */
+export function getAgentDisplayName(kind: string | null | undefined): string {
+  const names: Record<string, string> = { codex: 'Codex', opencode: 'OpenCode', claude: 'Claude', cursor: 'Cursor', gemini: 'Gemini', antigravity: 'Antigravity', 'opencode-go': 'OpenCode Go', 'opencode-zen': 'OpenCode Zen', deepseek: 'DeepSeek', glm: 'GLM', 'openai-compatible': '自定义 API' };
+  return kind ? names[kind] ?? kind : '未配置 Agent';
+}
+
+/**
+ * Drops the first path segment from a model id so the UI never shows the runtime
+ * channel, e.g. `opencode-go/glm-5.3-flash` becomes `glm-5.3-flash`. A model
+ * without a prefix is returned unchanged. Private to `formatAgentTuning`.
+ */
+function shortModelName(model: string | null | undefined): string {
+  if (!model) return '';
+  const separator = model.indexOf('/');
+  return separator === -1 ? model : model.slice(separator + 1);
+}
+
+/**
+ * Builds the compact execution summary shown beside an office message or a live
+ * execution row: the short model name, the effort level, and a `Fast` tag only
+ * when fast mode is on. Returns an empty string when no tuning is known. Use it
+ * instead of hand-joining model, effort and fast pieces at display sites.
+ */
+export function formatAgentTuning(model?: string | null, effort?: string | null, fastMode?: boolean | null): string {
+  return [shortModelName(model), effort ? `强度 ${effort}` : null, fastMode === true ? 'Fast' : null].filter(Boolean).join(' · ');
+}
+
+// ---------------------------
+
+//----------------- OFFICE ROLE PRESENTATION ------------
+/**
+ * Resolves the label shown for an office role: the user's nickname (stored in the role's
+ * `note`) when set, otherwise the role name, otherwise the fallback. Use it wherever a role
+ * name is displayed so nicknames stay consistent and are never repeated as a sub-line.
+ */
+export function roleDisplayName(role: { name?: string | null; note?: string | null } | null | undefined, fallback = ''): string {
+  const nickname = role?.note?.trim();
+  if (nickname) return nickname;
+  return role?.name?.trim() || fallback;
+}
+
+// ---------------------------
+

@@ -1,3 +1,5 @@
+import { providerTokenUsageService } from '@/modules/providers/index.js';
+import { broadcastTokenUsage } from '@/modules/websocket/services/token-usage-broadcast.service.js';
 import { WS_OPEN_STATE } from '@/modules/websocket/services/websocket-state.service.js';
 import type {
   LLMProvider,
@@ -110,6 +112,7 @@ export class ChatSessionWriter {
 
     const outbound = this.options.decorateOutboundEvent(message);
     if (outbound) {
+      this.recordLiveUsage(outbound);
       this.forward(outbound);
     }
   }
@@ -155,6 +158,30 @@ export class ChatSessionWriter {
 
     this.providerSessionId = providerSessionId;
     this.options.onProviderSessionId(providerSessionId);
+  }
+
+  /**
+   * Captures the live token budget a run streams so the office and role detail
+   * can read usage without calling the provider (OpenCode HTTP / Codex file read).
+   */
+  private recordLiveUsage(message: NormalizedMessage): void {
+    if (message.kind !== 'status' || message.text !== 'token_budget') {
+      return;
+    }
+    const budget = readObjectRecord(message.tokenBudget);
+    const used = Number(budget?.used);
+    if (!Number.isFinite(used)) {
+      return;
+    }
+    providerTokenUsageService.recordLiveUsage(message.sessionId, {
+      used,
+      ...(typeof budget?.contextUsed === 'number' ? { contextUsed: budget.contextUsed } : {}),
+      total: typeof budget?.total === 'number' ? budget.total : null,
+      inputTokens: Number(budget?.inputTokens) || 0,
+      outputTokens: Number(budget?.outputTokens) || 0,
+    });
+    // Push it so a watching office can refresh the task cost immediately.
+    broadcastTokenUsage(message.sessionId, used, typeof budget?.total === 'number' ? budget.total : null, typeof budget?.contextUsed === 'number' ? budget.contextUsed : undefined);
   }
 
   private forward(message: NormalizedMessage): void {

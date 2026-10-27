@@ -71,6 +71,13 @@ test('createWorktree creates a new branch from the main branch by default', asyn
   assert.deepEqual(addCall.args.slice(3), ['-b', 'feature/login', 'main']);
 });
 
+test('workers created from a linked project inherit that project branch', async () => {
+  const { calls, runner } = createFakeRunner([]);
+  await createWorktree({ projectPath: '/home/user/repo-worktrees/existing', branch: 'codex/employee' }, createDependencies(runner));
+  const addCall = calls.find((call) => call.args[0] === 'worktree' && call.args[1] === 'add');
+  assert.equal(addCall?.args.at(-1), 'existing-branch');
+});
+
 test('createWorktree checks out an existing branch without -b', async () => {
   const { calls, runner } = createFakeRunner(['bugfix']);
 

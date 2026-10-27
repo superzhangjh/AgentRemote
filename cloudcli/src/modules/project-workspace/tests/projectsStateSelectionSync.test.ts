@@ -23,6 +23,7 @@ vi.mock('@/shared/api', () => ({
     projectTaskmaster: () => Promise.resolve({ ok: false }),
     sessionDetails: () => Promise.resolve({ ok: false }),
     projectSessions: () => Promise.resolve({ ok: false }),
+    markSessionRead: () => Promise.resolve({ ok: true }),
   },
 }));
 

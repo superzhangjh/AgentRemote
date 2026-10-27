@@ -5,11 +5,11 @@ import type { TFunction } from 'i18next';
 
 import { Button } from '@/shared/ui';
 import { Settings } from '@/modules/settings';
-import { VersionUpgradeModal } from '@/modules/version-upgrade';
-import type { InstallMode, LLMProvider, PendingSidebarDeletion, Project, ReleaseInfo, SettingsProject } from '@/shared/types';
+import type { LLMProvider, PendingSidebarDeletion, Project, SessionWithProvider, SettingsProject } from '@/shared/types';
 import { normalizeProjectForSettings } from '@/modules/sidebar/utils/sidebarProjectFormatting';
 import { ProjectCreationWizard } from '@/modules/project-creation-wizard';
 import BatchDeleteSessionsDialog from '@/modules/sidebar/modals/BatchDeleteSessionsDialog';
+import HandoffSessionModal from '@/modules/sidebar/modals/HandoffSessionModal';
 
 type SidebarModalsProps = {
   projects: Project[];
@@ -28,12 +28,16 @@ type SidebarModalsProps = {
   activeSessions: ReadonlySet<string>;
   /** The provider the sidebar is listing, so the batch dialog loads the same slice. */
   selectedProvider: LLMProvider;
-  showVersionModal: boolean;
-  onCloseVersionModal: () => void;
-  releaseInfo: ReleaseInfo | null;
-  currentVersion: string;
-  latestVersion: string | null;
-  installMode: InstallMode;
+  /** The session being handed off to another agent, or null when the picker is closed. */
+  handoffSource: SessionWithProvider | null;
+  onCancelHandoff: () => void;
+  /** Called with the new session after a handoff so the caller can open it. */
+  onHandoffCompleted: (result: {
+    sessionId: string;
+    provider: LLMProvider;
+    projectPath: string;
+    sessionName: string;
+  }) => void;
   t: TFunction;
 };
 
@@ -50,7 +54,7 @@ function TypedSettings(props: TypedSettingsProps) {
   return <SettingsComponent {...props} />;
 }
 
-/** Rendered by Sidebar to host its settings, new-project, delete-confirmation and version modals in one place. */
+/** Rendered by Sidebar to host its settings, new-project and delete-confirmation modals in one place. */
 export default function SidebarModals({
   projects,
   showSettings,
@@ -66,12 +70,9 @@ export default function SidebarModals({
   onConfirmBatchDeleteSessions,
   activeSessions,
   selectedProvider,
-  showVersionModal,
-  onCloseVersionModal,
-  releaseInfo,
-  currentVersion,
-  latestVersion,
-  installMode,
+  handoffSource,
+  onCancelHandoff,
+  onHandoffCompleted,
   t,
 }: SidebarModalsProps) {
   // Settings expects project identity/path fields to be present for dropdown labels and local-scope MCP config.
@@ -223,13 +224,12 @@ export default function SidebarModals({
         />
       )}
 
-      <VersionUpgradeModal
-        isOpen={showVersionModal}
-        onClose={onCloseVersionModal}
-        releaseInfo={releaseInfo}
-        currentVersion={currentVersion}
-        latestVersion={latestVersion}
-        installMode={installMode}
+      <HandoffSessionModal
+        key={handoffSource?.id ?? 'handoff'}
+        session={handoffSource}
+        onCancel={onCancelHandoff}
+        onCompleted={onHandoffCompleted}
+        t={t}
       />
     </>
   );

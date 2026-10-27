@@ -1,0 +1,3 @@
+interface:
+  display_name: "MotionSites AgentRemote UI"
+  short_description: "Apply Taskly and Task Engine UI to AgentRemote"

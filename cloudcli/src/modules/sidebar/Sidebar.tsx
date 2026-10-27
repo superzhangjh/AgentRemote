@@ -2,13 +2,13 @@ import { memo, useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { useDeviceSettings } from '@/shared/hooks/useDeviceSettings';
-import { useVersionCheck } from '@/shared/hooks/useVersionCheck';
+import { useRestartRequired } from '@/modules/sidebar/hooks/useRestartRequired';
 import { useUiPreferences, useSetUiPreference } from '@/shared/context/UiPreferencesContext';
 import { useSidebarController } from '@/modules/sidebar/hooks/useSidebarController';
 import { useTaskMaster, useTasksSettings } from '@/modules/task-master';
 import { usePaletteOps } from '@/modules/command-palette';
-import { useAwaitingInputSessionIdSet, useBusySessionIdSet } from '@/shared/context/SessionProtectionContext';
-import { readSelectedProvider, writeSelectedProvider } from '@/shared/selectedProvider';
+import { useAwaitingInputSessionIdSet, useBusySessionIdSet, useProviderRunningSummaries } from '@/shared/context/SessionProtectionContext';
+import { readSidebarProvider, writeSelectedProvider, writeSidebarProvider } from '@/shared/selectedProvider';
 import { subscribeToUserPreferences } from '@/shared/userSettings';
 import type { LLMProvider, LoadingProgress, MCPServerStatus, Project, ProjectSession, ServerEvent, SidebarProjectListProps } from '@/shared/types';
 import SidebarCollapsed from '@/modules/sidebar/SidebarCollapsed';
@@ -69,10 +69,7 @@ function Sidebar({
 }: SidebarProps) {
   const { t } = useTranslation(['sidebar', 'common']);
   const { isPWA } = useDeviceSettings({ trackMobile: false });
-  const { updateAvailable, restartRequired, latestVersion, currentVersion, releaseInfo, installMode } = useVersionCheck(
-    'siteboon',
-    'claudecodeui',
-  );
+  const restartRequired = useRestartRequired();
   const preferences = useUiPreferences();
   const setPreference = useSetUiPreference();
   const { sidebarVisible } = preferences;
@@ -83,16 +80,26 @@ function Sidebar({
   // would re-render the whole tree on every provider status frame.
   const activeSessions = useBusySessionIdSet();
   const awaitingInputSessionIds = useAwaitingInputSessionIdSet();
-  const [selectedProvider, setSelectedProvider] = useState(readSelectedProvider);
+  // Per-agent run counts for the agent switcher; a background agent's tab can
+  // then show that it is still working or waiting on the user.
+  const providerRunningSummaries = useProviderRunningSummaries();
+  // Which agent's sessions the tree lists. Separate from the active chat
+  // provider so switching tabs only re-filters the list, never the open chat.
+  const [sidebarProvider, setSidebarProvider] = useState(readSidebarProvider);
 
   useEffect(() => subscribeToUserPreferences(() => {
-    setSelectedProvider(readSelectedProvider());
+    setSidebarProvider(readSidebarProvider());
   }), []);
 
   const selectProvider = useCallback((provider: LLMProvider) => {
-    writeSelectedProvider(provider);
-    setSelectedProvider(provider);
-  }, []);
+    writeSidebarProvider(provider);
+    setSidebarProvider(provider);
+    // With no conversation open the tab is also the agent for the next new
+    // chat, so its model follows. An open conversation keeps its own agent.
+    if (!selectedSession) {
+      writeSelectedProvider(provider);
+    }
+  }, [selectedSession]);
 
   const {
     isSidebarCollapsed,
@@ -112,7 +119,6 @@ function Sidebar({
     runningSessionsCount,
     deletingProjects,
     pendingDeletion,
-    showVersionModal,
     filteredProjects,
     archivedProjects,
     archivedSessions,
@@ -151,15 +157,18 @@ function Sidebar({
     refreshProjects,
     updateSessionSummary,
     forkSession,
+    handoffSource,
+    requestHandoffSession,
+    cancelHandoff,
+    completeHandoff,
     collapseSidebar: handleCollapseSidebar,
     expandSidebar: handleExpandSidebar,
     setShowNewProject,
     setSearchFilter,
     setPendingDeletion,
-    setShowVersionModal,
   } = useSidebarController({
     projects,
-    selectedProvider,
+    selectedProvider: sidebarProvider,
     selectedProject,
     selectedSession,
     activeSessions,
@@ -205,6 +214,19 @@ function Sidebar({
     [updateSessionSummary],
   );
 
+  // A handoff lands on a different agent, so follow it with the sidebar's tab;
+  // otherwise the new session is opened but its agent's list is not shown.
+  const handleHandoffCompleted = useCallback((result: {
+    sessionId: string;
+    provider: LLMProvider;
+    projectPath: string;
+    sessionName: string;
+  }) => {
+    writeSidebarProvider(result.provider);
+    setSidebarProvider(result.provider);
+    completeHandoff(result);
+  }, [completeHandoff]);
+
   const projectListProps: SidebarProjectListProps = {
     projects,
     filteredProjects,
@@ -238,6 +260,7 @@ function Sidebar({
     onSessionSelect: handleSessionClick,
     onDeleteSession: showDeleteSessionConfirmation,
     onForkSession: forkSession,
+    onHandoffSession: requestHandoffSession,
     onLoadMoreSessions: loadMoreSessionsForProject,
     onNewSession,
     onStartEditingSession: startEditingSession,
@@ -262,13 +285,10 @@ function Sidebar({
         onConfirmDeleteSession={confirmDeleteSession}
         onConfirmBatchDeleteSessions={confirmBatchDeleteSessions}
         activeSessions={activeSessions}
-        selectedProvider={selectedProvider}
-        showVersionModal={showVersionModal}
-        onCloseVersionModal={() => setShowVersionModal(false)}
-        releaseInfo={releaseInfo}
-        currentVersion={currentVersion}
-        latestVersion={latestVersion}
-        installMode={installMode}
+        selectedProvider={sidebarProvider}
+        handoffSource={handoffSource}
+        onCancelHandoff={cancelHandoff}
+        onHandoffCompleted={handleHandoffCompleted}
         t={t}
       />
 
@@ -276,16 +296,15 @@ function Sidebar({
         <SidebarCollapsed
           onExpand={handleExpandSidebar}
           onShowSettings={onShowSettings}
-          updateAvailable={updateAvailable}
           restartRequired={restartRequired}
-          onShowVersionModal={() => setShowVersionModal(true)}
           t={t}
         />
       ) : (
         <>
         <SidebarContent
-            selectedProvider={selectedProvider}
+            selectedProvider={sidebarProvider}
             onProviderChange={selectProvider}
+            runningSummaries={providerRunningSummaries}
             isPWA={isPWA}
             isMobile={isMobile}
             isLoading={isLoading}
@@ -357,12 +376,7 @@ function Sidebar({
             isRefreshing={isRefreshing}
             onCreateProject={() => setShowNewProject(true)}
             onCollapseSidebar={handleCollapseSidebar}
-            updateAvailable={updateAvailable}
             restartRequired={restartRequired}
-            releaseInfo={releaseInfo}
-            latestVersion={latestVersion}
-            currentVersion={currentVersion}
-            onShowVersionModal={() => setShowVersionModal(true)}
             onShowSettings={onShowSettings}
             projectListProps={projectListProps}
             t={t}

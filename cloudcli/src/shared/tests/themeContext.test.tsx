@@ -5,6 +5,7 @@ import React from 'react';
 import { beforeEach, test } from 'vitest';
 
 import { ThemeProvider, useTheme } from '@/shared/context/ThemeContext';
+import { UI_THEME_COLORS } from '@/shared/constants';
 import {
   readUserPreference,
   resetUserPreferences,
@@ -28,6 +29,7 @@ beforeEach(() => {
   // outlives localStorage.clear() and would leak one test's writes into the next.
   resetUserPreferences();
   document.documentElement.classList.remove('dark');
+  delete document.documentElement.dataset.officeTheme;
 });
 
 test('mounting stores no theme for a user who has never chosen one', () => {
@@ -80,4 +82,31 @@ test('a theme arriving from the store is applied without being written back', ()
 
   assert.equal(result.current.isDarkMode, true);
   assert.equal(readUserPreference('theme', null), 'dark');
+});
+
+test('browser chrome follows the selected slate theme and respects the light office surface', () => {
+  const themeColor = document.createElement('meta');
+  themeColor.name = 'theme-color';
+  document.head.append(themeColor);
+  const statusBar = document.createElement('meta');
+  statusBar.name = 'apple-mobile-web-app-status-bar-style';
+  document.head.append(statusBar);
+  const { result, unmount } = renderHook(() => useTheme(), { wrapper });
+  try {
+    assert.equal(themeColor.content, UI_THEME_COLORS.light);
+    act(() => { result.current.toggleDarkMode(); });
+    assert.equal(themeColor.content, UI_THEME_COLORS.dark);
+    assert.equal(statusBar.content, 'black-translucent');
+    document.documentElement.dataset.officeTheme = 'light';
+    act(() => { result.current.toggleDarkMode(); });
+    act(() => { result.current.toggleDarkMode(); });
+    assert.equal(result.current.isDarkMode, true);
+    assert.equal(themeColor.content, UI_THEME_COLORS.office);
+    assert.equal(statusBar.content, 'default');
+  } finally {
+    unmount();
+    delete document.documentElement.dataset.officeTheme;
+    themeColor.remove();
+    statusBar.remove();
+  }
 });

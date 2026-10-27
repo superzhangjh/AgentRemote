@@ -1,6 +1,13 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" fill="none">
-  <rect width="512" height="512" fill="#102326"/>
-  <rect x="88" y="112" width="336" height="288" rx="52" fill="#183538" stroke="#8AE4C0" stroke-width="24"/>
-  <path d="m170 207 52 49-52 49" stroke="#8AE4C0" stroke-width="32" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M263 308h71" stroke="#F3FAF7" stroke-width="30" stroke-linecap="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="152" height="152" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#202023"/>
+      <stop offset="1" stop-color="#0A0A0C"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" fill="url(#bg)"/>
+  <g fill="none" stroke="#F4F4EF" stroke-width="16.0" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M256.0,401.0 L215.7,325.8 L130.4,328.5 L175.4,256.0 L130.4,183.5 L215.7,186.2 L256.0,111.0 L296.3,186.2 L381.6,183.5 L336.6,256.0 L381.6,328.5 L296.3,325.8 Z"/>
+    <path d="M183.5,381.6 L186.2,296.3 L111.0,256.0 L186.2,215.7 L183.5,130.4 L256.0,175.4 L328.5,130.4 L325.8,215.7 L401.0,256.0 L325.8,296.3 L328.5,381.6 L256.0,336.6 Z"/>
+  </g>
 </svg>
