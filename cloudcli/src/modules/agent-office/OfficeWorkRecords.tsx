@@ -14,7 +14,7 @@ function recordFileCount(files: string | null) {
 
 /**
  * The 员工工作志 drawer: tag-filtered records, their tag manuals, and the
- * Obsidian/ai-memory configuration row. Data is read when the drawer opens so
+ * local work-memory configuration row. Data is read when the drawer opens so
  * idle tasks stay on the cheap snapshot polling alone.
  */
 export function OfficeWorkRecords({ taskId, open, onClose, onQuoteTag, onOpenTask }: { taskId?: string | null; open: boolean; onClose: () => void; onQuoteTag: (tag: string) => void; onOpenTask?: (taskId: string) => void }) {
@@ -82,13 +82,13 @@ export function OfficeWorkRecords({ taskId, open, onClose, onQuoteTag, onOpenTas
         {loading && <p className="office-empty" role="status">正在加载工作志…</p>}
         {!loading && <>
           <section className="office-records-memory" aria-label="记忆库设置">
-            <h3>Obsidian 库</h3>
+            <h3>本机工作记忆</h3>
             <div className="office-records-memory-row">
-              <input aria-label="Obsidian 库路径" value={vaultDraft} placeholder={settings?.vaultPath ?? '留空使用默认路径 ~/.cloudcli/obsidian-vault'} maxLength={500} onChange={(event) => setVaultDraft(event.target.value)} />
+              <input aria-label="工作记忆保存位置" value={vaultDraft} placeholder="留空使用默认本机目录" maxLength={500} onChange={(event) => setVaultDraft(event.target.value)} />
               <button type="button" className="primary" disabled={savingVault} onClick={() => { void saveVaultPath(); }}>{savingVault ? '保存中…' : '保存'}</button>
             </div>
             <small className="office-muted">{settings
-              ? `${settings.vaultConfigured ? '已配置 Obsidian 库' : '使用默认库路径'}${settings.vaultWritable ? '' : ' · 路径暂不可写'}${settings.aiMemory.serverUrl ? ` · ai-memory ${settings.aiMemory.reachable ? '已连接' : '未连接（自动降级为仅本机库）'}` : ''}`
+              ? `${settings.vaultConfigured ? '已配置本机工作记忆' : '使用默认本机目录'}${settings.vaultWritable ? '' : ' · 路径暂不可写'}${settings.aiMemory.serverUrl ? ` · 记忆服务 ${settings.aiMemory.reachable ? '已连接' : '未连接（自动降级为本机记录）'}` : ''}`
               : '尚未读取配置。'}</small>
           </section>
           {tags.length > 0 && <div className="office-records-tags" aria-label="标签">
