@@ -3,7 +3,7 @@ import { SlidersHorizontal, X } from 'lucide-react';
 
 import { Dialog, DialogContent, DialogTitle } from '@/shared/ui';
 import { api, readApiJson } from '@/shared/api';
-import type { CredentialProfile, RoleAgentConfig, TaskDefaultAgent, TaskRoleTemplate } from '@/shared/types';
+import type { CredentialProfile, RoleAgentConfig, TaskDefaultAgent } from '@/shared/types';
 import { AgentConcurrencyFields } from '@/modules/agent-office/modals/AgentFields';
 import { RoleAgentChain, type AgentChainDraft } from '@/modules/agent-office/modals/RoleAgentChain';
 
@@ -61,8 +61,6 @@ export function GlobalModelConfigDialog({
   const [limits, setLimits] = useState({ core: 1, maximum: 3 });
   // Track numeric validation before permitting a save.
   const [limitsReady, setLimitsReady] = useState(true);
-  // Older backends omit global limits; do not pretend those drafts can persist.
-  const [limitsSupported, setLimitsSupported] = useState(false);
 
   useEffect(() => {
     if (!open) return;
@@ -74,11 +72,10 @@ export function GlobalModelConfigDialog({
 
     void api.tasks
       .defaultAgent()
-      .then(readApiJson<{ data: TaskDefaultAgent & Partial<Pick<TaskRoleTemplate, 'workCoreCount' | 'maxConcurrency'>> }>)
+      .then(readApiJson<{ data: TaskDefaultAgent }>)
       .then((res) => {
         if (cancelled) return;
         const agent = res.data;
-        setLimitsSupported(typeof agent.workCoreCount === 'number' && typeof agent.maxConcurrency === 'number');
         setLimits({ core: agent.workCoreCount ?? 1, maximum: agent.maxConcurrency ?? 3 });
         const rawAgents = Array.isArray(agent?.agents) && agent.agents.length > 0
           ? agent.agents
@@ -111,10 +108,6 @@ export function GlobalModelConfigDialog({
 
   const handleSave = async () => {
     if (saving || loading || !loaded || !limitsReady || (chain.length > 0 && !ready)) return;
-    if (!limitsSupported && (limits.core !== 1 || limits.maximum !== 3)) {
-      setError('当前服务尚不支持保存全局并发配置，请等待接口更新；草稿已保留。');
-      return;
-    }
     setSaving(true);
     setError(null);
     try {
@@ -122,7 +115,8 @@ export function GlobalModelConfigDialog({
       const targetAgents = validDrafts.map(toConfig);
 
       const payload = {
-        ...(limitsSupported ? { workCoreCount: limits.core, maxConcurrency: limits.maximum } : {}),
+        workCoreCount: limits.core,
+        maxConcurrency: limits.maximum,
         agents: targetAgents,
         provider: targetAgents[0]?.provider ?? null,
         model: targetAgents[0]?.model ?? null,
@@ -171,7 +165,6 @@ export function GlobalModelConfigDialog({
                 onReady={setReady}
               />
               <AgentConcurrencyFields core={limits.core} maximum={limits.maximum} disabled={saving} onChange={(core, maximum) => setLimits({ core, maximum })} onReady={setLimitsReady} />
-              {!limitsSupported && <p className="office-agent-config-follow-note">当前服务未提供全局并发保存与继承；显示调度默认值，修改后暂不能保存。</p>}
               {error && <div className="office-error" role="alert">{error}</div>}
             </>
           )}

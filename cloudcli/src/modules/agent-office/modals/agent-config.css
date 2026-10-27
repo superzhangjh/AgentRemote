@@ -228,6 +228,7 @@
 }
 
 .office-agent-concurrency { margin: 12px 0; padding: 12px; min-width: 0; border: 1px solid var(--agent-config-line); border-radius: 12px; }
+.office-agent-concurrency[data-inherited] { background: var(--agent-config-surface); }
 .office-agent-concurrency legend { font-weight: 600; }
 .office-agent-concurrency-inputs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .office-agent-concurrency label { display: flex; flex-direction: column; gap: 6px; }
@@ -236,3 +237,10 @@
 .office-agent-concurrency p { margin-top: 8px; color: var(--agent-config-muted); }
 .office-agent-concurrency [role="alert"] { color: var(--agent-config-error); }
 @media (max-width: 420px) { .office-agent-concurrency-inputs { grid-template-columns: minmax(0, 1fr); } }
+/* Mobile keyboards shrink the visual viewport instead of the layout viewport. */
+@media (max-width: 600px) {
+  .office-role-dialog.office-agent-config-dialog {
+    top: calc(var(--office-visual-top, 0px) + (var(--office-visual-height, 100dvh) / 2));
+    max-height: calc(var(--office-visual-height, 100dvh) - 12px);
+  }
+}

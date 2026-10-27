@@ -772,13 +772,24 @@ export function createTasksService(overrides: { prepareTarget?: typeof sessionsS
     const agents = rawAgents && rawAgents.length > 0
       ? rawAgents
       : (provider ? [{ provider, credentialId, model, openCodeServerId, effort, fastMode }] : []);
-    return { provider, credentialId, model, openCodeServerId, effort, fastMode, agents };
+    // Legacy preferences predate global limits; keep scheduler defaults without
+    // surfacing NaN or invalid persisted values.
+    const maxConcurrency = Number.isInteger(stored?.maxConcurrency) && Number(stored?.maxConcurrency) >= 1 && Number(stored?.maxConcurrency) <= 64
+      ? Number(stored?.maxConcurrency)
+      : 3;
+    const requestedCore = Number.isInteger(stored?.workCoreCount) && Number(stored?.workCoreCount) >= 1 && Number(stored?.workCoreCount) <= 64
+      ? Number(stored?.workCoreCount)
+      : 1;
+    return { provider, credentialId, model, openCodeServerId, effort, fastMode, workCoreCount: Math.min(requestedCore, maxConcurrency), maxConcurrency, agents };
   },
 
   /** Saves the shared agent configuration without rewriting active task snapshots. */
   setDefaultAgent(userId: number, input: Partial<TaskDefaultAgent>): TaskDefaultAgent {
     const current = this.getDefaultAgent(userId);
     const agent = { ...current, ...Object.fromEntries(Object.entries(input).filter(([, value]) => value !== undefined)) };
+    if (![agent.workCoreCount, agent.maxConcurrency].every((value) => Number.isInteger(value) && value >= 1 && value <= 64) || agent.workCoreCount > agent.maxConcurrency) {
+      throw new AppError('工作核心数应为 1 到最大并发数之间的整数，最大并发数不超过 64。', { code: 'INVALID_TASK_ROLE', statusCode: 400 });
+    }
 
     // When an ordered Agent chain is explicitly provided, align the primary scalar properties with agents[0]
     if (Array.isArray(input.agents)) {
@@ -832,7 +843,7 @@ export function createTasksService(overrides: { prepareTarget?: typeof sessionsS
       return row ? { ...toRoleView(row), ...(row.agent_override ? {} : { ...agent, agents: agent.agents }), builtin: true, agentOverride: Boolean(row.agent_override) } : {
         roleId, builtin: true, agentOverride: false, projectId: null, presetId: preset.id,
         name: preset.name, responsibility: preset.responsibility, note: '', kind: preset.kind, animalId: preset.animalId,
-        ...agent, workCoreCount: 1, maxConcurrency: 3, createdAt: '', updatedAt: '',
+        ...agent, createdAt: '', updatedAt: '',
       };
     });
     return [...builtins, ...rows.filter((row) => !row.role_id.startsWith(builtinPrefix)).map((row) => ({ ...toRoleView(row), builtin: false, agentOverride: true }))].map((role) => ({ ...role, effectiveModel: effectiveRoleModel(role, agent, userId) }));
@@ -857,7 +868,7 @@ export function createTasksService(overrides: { prepareTarget?: typeof sessionsS
     const changes = Object.fromEntries(Object.entries(input).filter(([, value]) => value !== undefined));
     if (input.provider !== undefined && input.provider !== 'opencode' && input.credentialId === undefined) changes.credentialId = null;
     if (input.credentialId && input.credentialId !== role.credentialId && input.model === undefined) changes.model = null;
-    const hasAgentChanges = ['provider', 'model', 'openCodeServerId', 'credentialId', 'effort', 'fastMode', 'agents'].some((key) => key in changes);
+    const hasAgentChanges = ['provider', 'model', 'openCodeServerId', 'credentialId', 'effort', 'fastMode', 'agents', 'workCoreCount', 'maxConcurrency'].some((key) => key in changes);
     const row = normalizeRole({ ...role, model: role.agentOverride === false ? null : role.model, ...changes, ...(input.useDefaultAgent ? this.getDefaultAgent(userId) : {}) }, current ?? undefined);
     row.role_id = roleId;
     row.user_id = userId;
