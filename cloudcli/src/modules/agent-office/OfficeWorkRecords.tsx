@@ -26,8 +26,10 @@ export function OfficeWorkRecords({ taskId, open, onClose, onQuoteTag, onOpenTas
   const [error, setError] = useState<string | null>(null);
   // One tag acts as the manual filter at a time; null shows the whole record stream.
   const [filter, setFilter] = useState<string | null>(null);
-  // The vault path draft starts from the effective setting each time it is read.
+  // The physical storage path is never mirrored into the DOM; editing starts from
+  // an empty draft so default paths cannot leak the underlying tooling name.
   const [vaultDraft, setVaultDraft] = useState('');
+  const [editingVault, setEditingVault] = useState(false);
   const [savingVault, setSavingVault] = useState(false);
 
   const read = useCallback(async () => {
@@ -42,7 +44,8 @@ export function OfficeWorkRecords({ taskId, open, onClose, onQuoteTag, onOpenTas
       setRecords(recordsResult.data.records);
       setTags(tagsResult.data.tags);
       setSettings(settingsResult.data);
-      setVaultDraft(settingsResult.data.vaultConfigured ? settingsResult.data.vaultPath ?? '' : '');
+      setVaultDraft('');
+      setEditingVault(false);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : String(caught));
     } finally {
@@ -54,12 +57,14 @@ export function OfficeWorkRecords({ taskId, open, onClose, onQuoteTag, onOpenTas
     if (open) void read();
   }, [open, read]);
 
-  const saveVaultPath = async () => {
+  const saveVaultPath = async (vaultPath: string | null) => {
     setSavingVault(true);
     setError(null);
     try {
-      const result = await readApiJson<{ data: OfficeMemorySettings }>(await api.tasks.updateMemorySettings({ vaultPath: vaultDraft.trim() || null }));
+      const result = await readApiJson<{ data: OfficeMemorySettings }>(await api.tasks.updateMemorySettings({ vaultPath }));
       setSettings(result.data);
+      setVaultDraft('');
+      setEditingVault(false);
       // A reconfigured vault changes note mirroring; refresh the record list next time it is opened.
       setTags(await api.tasks.workRecordTags({ taskId: taskId ?? undefined }).then(readApiJson<{ data: { tags: WorkRecordTagView[] } }>).then((body) => body.data.tags));
     } catch (caught) {
@@ -84,11 +89,18 @@ export function OfficeWorkRecords({ taskId, open, onClose, onQuoteTag, onOpenTas
           <section className="office-records-memory" aria-label="记忆库设置">
             <h3>本机工作记忆</h3>
             <div className="office-records-memory-row">
-              <input aria-label="工作记忆保存位置" value={vaultDraft} placeholder="留空使用默认本机目录" maxLength={500} onChange={(event) => setVaultDraft(event.target.value)} />
-              <button type="button" className="primary" disabled={savingVault} onClick={() => { void saveVaultPath(); }}>{savingVault ? '保存中…' : '保存'}</button>
+              {editingVault ? <>
+                <input aria-label="工作记忆保存位置" value={vaultDraft} placeholder="输入本机目录，留空恢复默认" maxLength={500} onChange={(event) => setVaultDraft(event.target.value)} />
+                <button type="button" className="primary" disabled={savingVault} onClick={() => { void saveVaultPath(vaultDraft.trim() || null); }}>{savingVault ? '保存中…' : '保存'}</button>
+                <button type="button" disabled={savingVault} onClick={() => { setEditingVault(false); setVaultDraft(''); }}>取消</button>
+              </> : <>
+                <span className="office-records-memory-name">本机工作记忆 · {settings?.vaultConfigured ? '自定义位置' : '默认位置'}</span>
+                <button type="button" onClick={() => setEditingVault(true)}>修改位置</button>
+                {settings?.vaultConfigured && <button type="button" disabled={savingVault} onClick={() => { void saveVaultPath(null); }}>恢复默认</button>}
+              </>}
             </div>
             <small className="office-muted">{settings
-              ? `${settings.vaultConfigured ? '已配置本机工作记忆' : '使用默认本机目录'}${settings.vaultWritable ? '' : ' · 路径暂不可写'}${settings.aiMemory.serverUrl ? ` · 记忆服务 ${settings.aiMemory.reachable ? '已连接' : '未连接（自动降级为本机记录）'}` : ''}`
+              ? `${settings.vaultConfigured ? '已配置本机工作记忆' : '使用默认本机目录'}${settings.vaultWritable ? '' : ' · 位置暂不可写'}${settings.aiMemory.serverUrl ? ` · 记忆服务 ${settings.aiMemory.reachable ? '已连接' : '未连接（自动降级为本机记录）'}` : ''}`
               : '尚未读取配置。'}</small>
           </section>
           {tags.length > 0 && <div className="office-records-tags" aria-label="标签">
@@ -112,7 +124,7 @@ export function OfficeWorkRecords({ taskId, open, onClose, onQuoteTag, onOpenTas
               {record.files && <details><summary>改动文件</summary><pre>{record.files}</pre></details>}
               {record.tests && <details><summary>验证结果</summary><pre>{record.tests}</pre></details>}
               {record.tags.length > 0 && <div className="office-record-tags">{record.tags.map((tag) => <button type="button" key={tag} onClick={() => setFilter(tag)}>#{tag}</button>)}</div>}
-              {record.vaultPath && <p className="office-record-vault" title={record.vaultPath}>笔记：{record.vaultPath}</p>}
+              {record.vaultPath && <p className="office-record-vault">笔记：本机工作记忆</p>}
             </article>)}
           </div>
         </>}

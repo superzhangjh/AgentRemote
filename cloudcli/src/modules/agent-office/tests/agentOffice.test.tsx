@@ -53,6 +53,9 @@ beforeEach(() => {
   vi.spyOn(api.providers, 'credentialProfiles').mockImplementation(() => ok([]));
   vi.spyOn(api.providers, 'accountQuota').mockImplementation(() => ok({ codex: { available: false, limits: [] }, opencode: { goAccounts: [] } }));
   vi.spyOn(api.tasks, 'cost').mockImplementation(() => ok({ taskId: 'task-a', tokensUsed: 42, anyUsageUnknown: false }));
+  vi.spyOn(api.tasks, 'workRecords').mockImplementation(() => ok({ records: [] }));
+  vi.spyOn(api.tasks, 'workRecordTags').mockImplementation(() => ok({ tags: [] }));
+  vi.spyOn(api.tasks, 'memorySettings').mockImplementation(() => ok({ vaultPath: '/Users/test/.cloudcli/obsidian-vault', vaultConfigured: false, vaultWritable: true, aiMemory: { serverUrl: 'http://127.0.0.1:8765', reachable: true } }));
 });
 
 function CurrentPath() { const location = useLocation(); return <><output data-testid="path">{location.pathname}</output><output data-testid="query">{location.search}</output></>; }
@@ -487,8 +490,53 @@ test('the task page is a single conversation with all tools in More', async () =
   expect(screen.getByLabelText('消息内容')).toBeTruthy();
 });
 
-test('the conversation list opens the shared settings dialog from More', async () => {
-  open('/office');
+const archivedRecord = (vaultPath: string) => ({ recordId: 'record-a', taskId: 'task-a', workItemId: null, employeeName: '后端工程师', provider: 'codex', title: '登录接口交付', summary: null, files: null, tests: null, tags: [], projectPath: null, vaultPath, aiMemoryMirror: 'stored', tokensUsed: 0, createdAt: '2026-10-27T00:00:00Z' });
+
+async function openRecords() {
+  open();
+  await screen.findByText('新 Agent 继续同一任务');
+  openMore();
+  fireEvent.click(within(screen.getByLabelText('更多操作').closest('details')!).getByRole('button', { name: '员工工作志' }));
+  await screen.findByText('交付自动归档 · 标签沉淀为技术手册');
+}
+
+test.each([
+  ['default', '/Users/test/.cloudcli/obsidian-vault/员工工作志/2026-10-27-a.md', false],
+  ['configured', '/Users/test/ai-memory-vault/员工工作志/2026-10-27-b.md', true],
+])('work records never expose the physical memory path for a %s vault', async (_label, vaultPath, configured) => {
+  vi.mocked(api.tasks.memorySettings).mockImplementation(() => ok({ vaultPath, vaultConfigured: configured, vaultWritable: true, aiMemory: { serverUrl: 'http://127.0.0.1:8765', reachable: true } }));
+  vi.mocked(api.tasks.workRecords).mockImplementation(() => ok({ records: [archivedRecord(vaultPath)] }));
+  await openRecords();
+  await screen.findByText('登录接口交付');
+  expect(screen.getByText('笔记：本机工作记忆')).toBeTruthy();
+  expect(screen.queryByText(new RegExp(vaultPath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))).toBeNull();
+  expect(document.body.innerHTML).not.toMatch(/obsidian/i);
+  expect(document.body.innerHTML).not.toMatch(/ai-memory/i);
+});
+
+test('a configured memory location is edited through a blank draft instead of showing its path', async () => {
+  const configuredPath = '/Users/test/.cloudcli/obsidian-vault';
+  vi.mocked(api.tasks.memorySettings).mockImplementation(() => ok({ vaultPath: configuredPath, vaultConfigured: true, vaultWritable: true, aiMemory: { serverUrl: null, reachable: false } }));
+  const update = vi.spyOn(api.tasks, 'updateMemorySettings').mockImplementation(() => ok({ vaultPath: '/Users/test/new-place', vaultConfigured: true, vaultWritable: true, aiMemory: { serverUrl: null, reachable: false } }));
+  await openRecords();
+  expect(await screen.findByText('本机工作记忆 · 自定义位置')).toBeTruthy();
+  expect(screen.queryByLabelText('工作记忆保存位置')).toBeNull();
+  expect(document.body.innerHTML).not.toMatch(/obsidian/i);
+  fireEvent.click(screen.getByRole('button', { name: '修改位置' }));
+  const input = screen.getByLabelText('工作记忆保存位置') as HTMLInputElement;
+  expect(input.value).toBe('');
+  expect(input.placeholder).toContain('留空恢复默认');
+  expect(document.body.innerHTML).not.toMatch(/obsidian/i);
+  fireEvent.change(input, { target: { value: '/Users/test/new-place' } });
+  fireEvent.click(screen.getByRole('button', { name: '保存' }));
+  await waitFor(() => expect(update).toHaveBeenCalledWith({ vaultPath: '/Users/test/new-place' }));
+  await screen.findByText('本机工作记忆 · 自定义位置');
+  expect(screen.queryByLabelText('工作记忆保存位置')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '恢复默认' }));
+  await waitFor(() => expect(update).toHaveBeenLastCalledWith({ vaultPath: null }));
+});
+
+test('the conversation list opens the shared settings dialog from More', async () => {  open('/office');
   await screen.findByRole('heading', { name: '协作办公室' });
   openMore();
   fireEvent.click(screen.getByRole('button', { name: '设置与账户' }));
