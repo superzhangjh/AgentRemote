@@ -322,3 +322,16 @@ export function roleDisplayName(role: { name?: string | null; note?: string | nu
 
 // ---------------------------
 
+//----------------- MODEL PICKER GROUPS ------------
+
+/** Groups OpenCode billing channels for chat and office pickers without changing routing values. */
+export function groupOpenCodeModels<T extends { value: string }>(options: T[]) {
+  const go = options.filter((option) => option.value.startsWith('opencode-go/'));
+  const zen = options.filter((option) => option.value.startsWith('opencode/'));
+  const other = options.filter((option) => !option.value.startsWith('opencode-go/') && !option.value.startsWith('opencode/'));
+  return [
+    { key: 'other', label: go.length || zen.length ? '其他模型' : null, options: other },
+    { key: 'go', label: 'OpenCode Go', options: go },
+    { key: 'zen', label: 'OpenCode Zen', options: zen },
+  ].filter((group) => group.options.length > 0);
+}

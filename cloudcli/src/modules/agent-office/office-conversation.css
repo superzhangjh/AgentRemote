@@ -73,10 +73,39 @@
 .office-root .office-event-decision p { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 8px; margin: 0; white-space: pre-wrap; }
 .office-root .office-event-decision b { font-weight: 600; }
 .office-root .office-event-decision ul { display: grid; gap: 6px; margin: 4px 0 0; padding: 0; list-style: none; }
-.office-root .office-decision-option { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; width: 100%; min-width: 0; min-height: 40px; padding: 8px 10px; border: 1px solid var(--office-line); border-radius: 8px; background: var(--office-paper); color: var(--office-ink); font-size: 12px; line-height: 1.6; text-align: left; white-space: normal; overflow-wrap: anywhere; }
-.office-root .office-event-decision .office-decision-option small { color: var(--office-accent); }
+.office-root .office-decision-option { display: flex; align-items: center; gap: 9px; width: 100%; min-width: 0; min-height: 44px; padding: 8px 10px; border: 1px solid var(--office-line); border-radius: 8px; background: var(--office-paper); color: var(--office-ink); font-size: 12px; line-height: 1.6; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+.office-root .office-decision-option[aria-pressed=true] { border-color: var(--office-accent); background: var(--office-soft); }
+.office-root .office-decision-option > span:nth-child(2) { flex: 1; min-width: 0; }
+.office-root .office-decision-option-number { display: grid; place-items: center; flex: none; width: 22px; height: 22px; border: 1px solid var(--office-line); border-radius: 6px; color: var(--office-muted); font-size: 11px; }
+.office-root .office-decision-option[aria-pressed=true] .office-decision-option-number { border-color: var(--office-accent); color: var(--office-accent); }
+.office-root .office-event-decision .office-decision-option small { display: block; color: var(--office-muted); }
+.office-root .office-decision-answers { display: grid; gap: 7px; margin-top: 6px; }
+.office-root .office-decision-answers textarea { box-sizing: border-box; width: 100%; min-height: 72px; padding: 9px 10px; border: 1px solid var(--office-accent); border-radius: 8px; background: var(--office-paper); color: var(--office-ink); font: inherit; resize: vertical; }
 .office-root .office-event-decision .office-actions { align-items: center; }
 .office-root .office-event-decision small { color: var(--office-muted); }
+.office-root .office-pending-decisions { display: flex; flex: none; flex-direction: column; min-width: 0; max-height: min(580px, max(220px, calc(100dvh - 240px))); margin-top: 18px; border: 1px solid var(--office-line); border-radius: 12px; background: var(--office-paper); overflow: hidden; }
+.office-root .office-decision-pager-heading { display: flex; flex: none; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; padding: 12px 14px; border-bottom: 1px solid var(--office-line); }
+.office-root .office-pending-decisions h2 { margin: 0; color: var(--office-ink); font-size: 14px; font-weight: 650; }
+.office-root .office-decision-pager-heading > div > span { color: var(--office-muted); font-size: 11px; }
+.office-root .office-decision-progress { display: flex; flex-wrap: wrap; }
+.office-root .office-decision-progress button { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; background: transparent; }
+.office-root .office-decision-progress button > span { width: 7px; height: 7px; border-radius: 50%; background: var(--office-line); }
+.office-root .office-decision-progress button[aria-current=step] > span { width: 16px; border-radius: 4px; background: var(--office-accent); }
+.office-root .office-decision-progress button[data-submitted=true] > span { background: #17856b; }
+.office-root .office-decision-page { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.office-root .office-decision-page .office-event-card { padding: 0; border: 0; }
+.office-root .office-decision-page .office-event-body { padding: 12px 14px; border-radius: 0; }
+.office-root .office-decision-pager-footer { display: grid; flex: none; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--office-line); }
+.office-root .office-decision-pager-footer > small { color: var(--office-muted); font-size: 11px; }
+.office-root .office-decision-pager-footer > p { margin: 0; color: #c24151; font-size: 12px; overflow-wrap: anywhere; }
+.office-root .office-decision-pager-footer > div { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+.office-root .office-decision-pager-footer button { min-height: 38px; padding: 7px 12px; border: 1px solid var(--office-line); border-radius: 8px; background: var(--office-paper); color: var(--office-ink); font-size: 12px; }
+.office-root .office-decision-pager-footer .office-decision-actions { display: flex; align-items: center; gap: 7px; margin-left: auto; }
+.office-root .office-decision-pager-footer .office-btn-ignore { border-color: var(--office-line); background: var(--office-paper); color: var(--office-muted); }
+.office-root .office-decision-pager-footer .office-btn-ignore:hover:not(:disabled) { border-color: var(--office-line); color: var(--office-ink); background: var(--office-surface); }
+.office-root .office-decision-pager-footer .office-btn-primary { border-color: var(--office-accent); background: var(--office-accent); color: white; }
+.office-root .office-pending-decisions button:disabled { cursor: default; opacity: .55; }
+.office-root .office-pending-decisions button:focus-visible, .office-root .office-decision-answers textarea:focus-visible { outline: 2px solid var(--office-accent); outline-offset: 2px; }
 .office-root .office-event-goal { margin: 5px 0 0; font-size: 12px; color: var(--office-muted); }
 .office-root .office-event-delivery, .office-root .office-event-record { border: 0; padding-top: 8px; }
 .office-root .office-delivery-banner { padding: 0; background: transparent; border: 0; }

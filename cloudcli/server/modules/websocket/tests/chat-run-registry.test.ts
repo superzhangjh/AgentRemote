@@ -41,6 +41,23 @@ class FakeConnection {
   }
 }
 
+test('provider waiting status survives activity snapshots and token budgets', async () => {
+  await withIsolatedDatabase(() => {
+    sessionsDb.createAppSession('waiting-status', 'opencode', '/workspace/demo');
+    const run = chatRunRegistry.startRun({ appSessionId: 'waiting-status', provider: 'opencode', providerSessionId: null, connection: null, userId: null });
+    assert.ok(run);
+    try {
+      run.writer.send({ kind: 'status', text: '消息已提交，等待模型响应', sessionId: 'waiting-status', provider: 'opencode' });
+      assert.equal(run.notificationDetail, '消息已提交，等待模型响应');
+      run.writer.send({ kind: 'status', text: 'token_budget', sessionId: 'waiting-status', provider: 'opencode' });
+      assert.equal(run.notificationDetail, '消息已提交，等待模型响应');
+      assert.equal(chatRunRegistry.listRunningRuns().find((item) => item.sessionId === 'waiting-status')?.statusText, '消息已提交，等待模型响应');
+    } finally {
+      chatRunRegistry.completeRun('waiting-status', { exitCode: 0 });
+    }
+  });
+});
+
 test('running task activity reaches only its user and reconnect sync clears completed runs', async () => {
   await withIsolatedDatabase(() => {
     const db = getConnection();

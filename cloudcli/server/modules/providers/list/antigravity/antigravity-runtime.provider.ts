@@ -16,6 +16,7 @@ import {
 import {
   cancelAntigravityConversation,
   ensureAntigravityConnection,
+  modelToAntigravityTier,
   readCascadeSteps,
   readConversationSummary,
   resolveAntigravityProjectId,
@@ -47,7 +48,7 @@ const activeRuns = new Map<string, ActiveAntigravityRun>();
 
 /** Model ids come from the provider catalog; anything else falls back to flash. */
 function resolveModelTier(model: string | undefined): AntigravityModelTier {
-  return model === 'pro' || model === 'flash_lite' || model === 'flash' ? model : 'flash';
+  return modelToAntigravityTier(model);
 }
 
 /** Builds the prompt, appending attachment paths when this turn carries them. */
@@ -139,6 +140,7 @@ export async function spawnAntigravity(
   };
 
   try {
+    emit({ kind: 'status', text: '正在向 Antigravity 提交消息，尚未确认开始执行' });
     let baseline = 0;
     if (providerSessionId) {
       const summary = readConversationSummary(providerSessionId);
@@ -181,6 +183,7 @@ export async function spawnAntigravity(
       }));
     }
 
+    emit({ kind: 'status', text: '消息已提交，等待 Antigravity 响应' });
     await pollAntigravityTurn({
       conversationId: runState.conversationId,
       baseline,
@@ -343,6 +346,7 @@ function emitLiveStep(
 
   if (parsed.thinking && !state.emittedThinking.has(parsed.index)) {
     state.emittedThinking.add(parsed.index);
+    state.emit({ kind: 'status', text: 'Antigravity 正在思考' });
     state.emit({
       id: `antigravity:${parsed.index}:thinking`,
       kind: 'thinking',
@@ -352,6 +356,7 @@ function emitLiveStep(
 
   if (parsed.assistantText && !state.emittedText.has(parsed.index)) {
     state.emittedText.add(parsed.index);
+    state.emit({ kind: 'status', text: 'Antigravity 正在回复' });
     state.emit({
       id: `antigravity:${parsed.index}:text`,
       kind: 'stream_delta',
@@ -368,6 +373,7 @@ function emitLiveStep(
 
   if (!toolState.toolUse) {
     toolState.toolUse = true;
+    state.emit({ kind: 'status', text: `Antigravity 正在执行 ${parsed.tool.name}` });
     state.emit({
       kind: 'tool_use',
       id: `antigravity:${parsed.index}:tool`,

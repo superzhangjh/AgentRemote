@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 
 import type { ProviderModelOption } from '@/shared/types';
+import { groupOpenCodeModels } from '@/shared/utils';
 import { DEFAULT_EFFORT_VALUE } from '@/shared/constants';
 import { usePopoverMenuAnchor } from '@/shared/hooks/usePopoverMenuAnchor';
 import {
@@ -16,16 +17,16 @@ import {
 type EffortOption = NonNullable<ProviderModelOption['effort']>['values'][number];
 
 /**
- * Drops the `<providerID>/` routing prefix OpenCode puts in front of a model id
- * (for example `opencode-go/deepseek-v4.1-flash`) so the trigger shows just the
- * model name when the loaded catalog has no matching option to borrow a label
- * from. Only the display string is trimmed; the selection value stays a route.
+ * Formats a missing catalog label without hiding the OpenCode billing channel.
+ * Only the display string changes; the selection value keeps its routing prefix.
  */
 const formatModelLabel = (value: string): string => {
   const separatorIndex = value.indexOf('/');
-  return separatorIndex > 0 && separatorIndex < value.length - 1
-    ? value.slice(separatorIndex + 1)
-    : value;
+  if (separatorIndex <= 0 || separatorIndex === value.length - 1) return value;
+  const channel = value.slice(0, separatorIndex);
+  const name = value.slice(separatorIndex + 1);
+  return channel === 'opencode-go' ? `${name} · Go`
+    : channel === 'opencode' ? `${name} · Zen` : name;
 };
 
 type ComposerModelMenuProps = {
@@ -78,11 +79,15 @@ function ComposerModelMenu({
   );
   const effortLabel = effort === DEFAULT_EFFORT_VALUE ? defaultEffortLabel : effort;
 
+  const modelGroups = useMemo(() => groupOpenCodeModels(modelOptions), [modelOptions]);
+
   const selectedModelOption = useMemo(
     () => modelOptions.find((option) => option.value === model) ?? null,
     [model, modelOptions],
   );
-  const modelLabel = selectedModelOption?.label || formatModelLabel(model);
+  const modelLabel = selectedModelOption?.label || (model
+    ? formatModelLabel(model)
+    : t('composer.sessionModel', { defaultValue: '沿用会话模型' }));
 
   const hasEffortSection = resolvedEffortOptions.length > 0;
   const hasModelSection = modelOptions.length > 0 || modelsLoading;
@@ -174,15 +179,20 @@ function ComposerModelMenu({
                       {t('composer.loadingModels', { defaultValue: 'Loading models…' })}
                     </p>
                   )}
-                  {modelOptions.map((option) => (
-                    <PopoverMenuItem
-                      key={option.value}
-                      label={option.label || formatModelLabel(option.value)}
-                      isSelected={option.value === model}
-                      onSelect={() => {
-                        onSelectModel(option.value);
-                      }}
-                    />
+                  {modelGroups.map((group) => (
+                    <div key={group.key} role="group" aria-label={group.label ?? undefined}>
+                      {group.label && <PopoverMenuHeading>{group.label}</PopoverMenuHeading>}
+                      {group.options.map((option) => (
+                        <PopoverMenuItem
+                          key={option.value}
+                          label={option.label || formatModelLabel(option.value)}
+                          isSelected={option.value === model}
+                          onSelect={() => {
+                            onSelectModel(option.value);
+                          }}
+                        />
+                      ))}
+                    </div>
                   ))}
                 </>
               )}

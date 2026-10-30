@@ -299,6 +299,8 @@ export const createProviderModelsService = (dependencies: ProviderModelsServiceD
    *   2. the provider's own session state for externally-created sessions;
    *   3. `requestedModel`, the client's current default;
    *   4. the source-controlled provider catalog default.
+   * OpenCode's real desktop session state precedes the app record, because
+   * users can change the model in that desktop independently.
    */
   const resolveSessionModel = async (
     provider: LLMProvider,
@@ -311,7 +313,7 @@ export const createProviderModelsService = (dependencies: ProviderModelsServiceD
 
     if (normalizedSessionId) {
       const recordedSelection = readRecordedSessionSelection(normalizedSessionId);
-      if (recordedSelection?.model) {
+      if (recordedSelection?.model && provider !== 'opencode') {
         return {
           provider,
           sessionId: normalizedSessionId,
@@ -324,13 +326,26 @@ export const createProviderModelsService = (dependencies: ProviderModelsServiceD
       const providerCatalog = await getProviderModels(provider);
       const providerModel = await getCurrentActiveModel(provider, normalizedSessionId);
       const resolvedProviderModel = providerModel.model?.trim();
-      if (resolvedProviderModel && resolvedProviderModel !== providerCatalog.DEFAULT) {
+      if (resolvedProviderModel && (providerModel.source === 'provider'
+        || (providerModel.source !== 'default' && resolvedProviderModel !== providerCatalog.DEFAULT))) {
         return {
           provider,
           sessionId: normalizedSessionId,
           model: resolvedProviderModel,
           effort: recordedSelection?.effort ?? null,
           source: 'provider',
+        };
+      }
+
+      // An unreadable OpenCode session must not promote a stale app model (or
+      // a client default) into an override of the desktop's current gateway.
+      if (provider === 'opencode') {
+        return {
+          provider,
+          sessionId: normalizedSessionId,
+          model: providerCatalog.DEFAULT,
+          effort: recordedSelection?.effort ?? null,
+          source: 'default',
         };
       }
 
@@ -368,14 +383,16 @@ export const createProviderModelsService = (dependencies: ProviderModelsServiceD
    *
    * Provider-global state is deliberately ignored because it must never
    * override the model explicitly selected in the composer.
+   * OpenCode desktop owns its session model: only an explicit request may
+   * override it, since the app row can predate a model change in the desktop.
    */
   const resolveResumeModel = async (
     provider: LLMProvider,
     sessionId: string | undefined,
     requestedModel?: string | null,
   ): Promise<string | undefined> => {
-    void provider;
     const normalizedRequestedModel = typeof requestedModel === 'string' ? requestedModel.trim() : '';
+    if (provider === 'opencode') return normalizedRequestedModel || undefined;
     const normalizedSessionId = sessionId?.trim();
     if (!normalizedSessionId) {
       return normalizedRequestedModel || undefined;

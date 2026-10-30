@@ -32,9 +32,9 @@ const toProviderEffortOptions = (
 const FALLBACK_DEFAULT_MODEL: Record<LLMProvider, string> = {
   claude: 'default',
   cursor: 'gpt-5.3-codex',
-  codex: 'gpt-6-sol',
+  codex: 'gpt-6.1-sol',
   gemini: 'auto',
-  antigravity: 'flash',
+  antigravity: 'Gemini 3.8 Flash (High)',
   opencode: 'anthropic/claude-sonnet-4-5',
 };
 
@@ -714,7 +714,10 @@ export function useChatProviderState({ selectedSession, selectedProject: _select
 
   // The open session's model wins over the per-provider default, so switching
   // sessions shows (and sends) what each session actually runs with.
-  const currentProviderModel = sessionModel ?? providerModels[provider];
+  // An existing OpenCode session owns its channel. While lookup is pending or
+  // unavailable, omit an override so a local Zen default cannot replace Go.
+  const currentProviderModel = sessionModel
+    ?? (provider === 'opencode' && selectedSessionId ? '' : providerModels[provider]);
   const currentProviderEffortOptions = useMemo(() => {
     return getEffortOptionsForModel(provider, currentProviderModel);
   }, [currentProviderModel, getEffortOptionsForModel, provider]);

@@ -602,6 +602,13 @@ async function runOpenCodeSession(
     } as never));
   };
 
+  let statusText = '';
+  const reportStatus = (text: string): void => {
+    if (statusText === text) return;
+    statusText = text;
+    emit({ kind: 'status', text });
+  };
+
   const registerSession = (nextSessionId: string | null): void => {
     if (!nextSessionId || capturedSessionId === nextSessionId) {
       return;
@@ -655,6 +662,7 @@ async function runOpenCodeSession(
         return;
       }
 
+      reportStatus(type === 'reasoning' ? 'OpenCode 正在思考' : 'OpenCode 正在回复');
       emit({
         id: partId,
         kind: type === 'reasoning' ? 'thinking' : 'stream_delta',
@@ -670,6 +678,9 @@ async function runOpenCodeSession(
         return;
       }
       toolStates.set(partId, status);
+      reportStatus(status === 'completed' || status === 'error'
+        ? '工具已结束，等待 OpenCode 下一步响应'
+        : `OpenCode 正在执行 ${readString(part.tool) ?? 'Tool'}`);
 
       const toolMessage: AnyRecord = {
         id: partId,
@@ -744,6 +755,15 @@ async function runOpenCodeSession(
     if (type === 'session.idle') {
       return true;
     }
+    if (type === 'session.status') {
+      const status = readRecord(properties.status);
+      if (status?.type === 'retry') {
+        reportStatus(`OpenCode 模型请求重试（第 ${Number(status.attempt) || 1} 次）：${formatRuntimeError(status.message ?? '等待模型服务恢复')}`);
+      } else if (status?.type === 'busy') {
+        reportStatus('OpenCode 正在等待模型响应');
+      }
+      return status?.type === 'idle';
+    }
     if (type === 'session.error') {
       streamError = formatRuntimeError(properties.error ?? properties.message);
       return true;
@@ -768,6 +788,7 @@ async function runOpenCodeSession(
   };
 
   try {
+    reportStatus('正在向 OpenCode 提交消息，尚未确认开始执行');
     const resolvedModel = await context.resolveResumeModel(sessionId as string | undefined, model as string | undefined);
     const desktopService = serverConfig?.id?.startsWith('service:') === true;
     let effortModels: AnyRecord | undefined;
@@ -908,13 +929,16 @@ async function runOpenCodeSession(
         // native transcript proves that this exact prompt was accepted.
         lostPromptResponse = true;
       }
+      reportStatus(lostPromptResponse
+        ? 'OpenCode 提交响应丢失，正在核对消息是否已接收'
+        : '消息已提交，等待 OpenCode 响应');
       let settled = false;
       await monitorOpenCodeDesktopTurn({
         signal: controller.signal,
         awaitingApproval: () => permissions.listPending(finalSessionId()).length > 0,
         ...(lostPromptResponse ? { confirmPrompt: (messages: AnyRecord) => (Array.isArray(messages.data) ? messages.data : []).some((entry) => {
           const message = readRecord(entry);
-          return message?.type === 'user' && !previousIds.has(readString(message.id)) && (Array.isArray(message.content) ? message.content : []).filter((part) => readRecord(part)?.type === 'text').map((part) => String(readRecord(part)?.text ?? '')).join('\n').trim() === promptText.trim();
+          return message?.type === 'user' && !previousIds.has(readString(message.id)) && (typeof message.text === 'string' ? message.text : (Array.isArray(message.content) ? message.content : []).filter((part) => readRecord(part)?.type === 'text').map((part) => String(readRecord(part)?.text ?? '')).join('\n')).trim() === promptText.trim();
         }) } : {}),
         readMessages: () => requestDesktop(`/api/session/${encodeURIComponent(runProviderSessionId)}/message?limit=100`),
         inspect: (messages) => {
@@ -923,9 +947,14 @@ async function runOpenCodeSession(
           const message = readRecord(entry);
           if (!message) continue;
           if (previousIds.has(readString(message.id))) continue;
+          if (message.type === 'compaction' && message.error) streamError = formatRuntimeError(message.error);
           if (message.type === 'idle') {
             settled = true;
-            if (message.outcome === 'failed') streamError = 'OpenCode execution failed. Check the selected model and this client’s account settings.';
+            // Desktop services report the actual provider failure on idle too;
+            // do not replace a preceding assistant error with a generic summary.
+            if (message.outcome === 'failed') streamError = message.error
+              ? formatRuntimeError(message.error)
+              : streamError ?? 'OpenCode execution failed. Check the selected model and this client’s account settings.';
             continue;
           }
           if (message.type !== 'assistant') continue;
@@ -991,6 +1020,7 @@ async function runOpenCodeSession(
     }
 
     await client.session.promptAsync(promptBody as never);
+    reportStatus('消息已提交，等待 OpenCode 响应');
     await consumeEvents;
     }
 

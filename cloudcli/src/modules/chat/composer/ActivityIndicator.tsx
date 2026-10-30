@@ -10,15 +10,6 @@ type ActivityIndicatorProps = {
   isInputFocused?: boolean;
 };
 
-const ACTION_KEYS = [
-  'claudeStatus.actions.thinking',
-  'claudeStatus.actions.processing',
-  'claudeStatus.actions.analyzing',
-  'claudeStatus.actions.working',
-  'claudeStatus.actions.computing',
-  'claudeStatus.actions.reasoning',
-];
-const DEFAULT_ACTION_WORDS = ['Thinking', 'Processing', 'Analyzing', 'Working', 'Computing', 'Reasoning'];
 const EXIT_ANIMATION_MS = 220;
 
 /**
@@ -66,8 +57,7 @@ export default function ActivityIndicator({ activity, onAbort, isInputFocused = 
 
   if (!renderedActivity) return null;
 
-  const actionWords = ACTION_KEYS.map((key, i) => t(key, { defaultValue: DEFAULT_ACTION_WORDS[i] }));
-  const label = (renderedActivity.statusText || actionWords[Math.floor(elapsedSeconds / 4) % actionWords.length])
+  const label = (renderedActivity.statusText || t('claudeStatus.awaitingExecutionStatus', { defaultValue: '等待执行状态' }))
     .replace(/\.+$/, '');
 
   const minutes = Math.floor(elapsedSeconds / 60);

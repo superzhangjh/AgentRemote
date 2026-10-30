@@ -93,13 +93,14 @@ async function withFixture(
     },
     createExecutionSession: async (input) => {
       sessionCounter += 1;
-      const sessionId = `worker-${sessionCounter}`;
+      const rolePrefix = input.role ?? 'worker';
+      const sessionId = `${rolePrefix}-${sessionCounter}`;
       sessions.push(sessionId);
       activeSessions.add(sessionId);
-      return { sessionId, provider: input.provider, projectPath: input.projectPath, sessionName: 'worker', ...(input.model ? { model: input.model } : {}) };
+      return { sessionId, provider: input.provider, projectPath: input.projectPath, sessionName: rolePrefix, ...(input.model ? { model: input.model } : {}) };
     },
     fetchHistory: async (sessionId) => ({
-      messages: [{ kind: 'text', role: 'assistant', content: deliveries.get(sessionId) ?? '完成' }],
+      messages: [{ kind: 'text', role: 'assistant', content: deliveries.get(sessionId) ?? deliveries.get('boss-session') ?? '完成' }],
     }) as never,
     getSessionTokenUsage: async (sessionId) => ({ used: usage.get(sessionId) ?? 0 }),
     dispatchTurn: (input) => new Promise((resolve) => {
@@ -120,9 +121,14 @@ async function withFixture(
   });
 
   const completeTurn = (sessionId: string, error: string | null = null): void => {
-    const resolve = pendingTurns.get(sessionId);
-    pendingTurns.delete(sessionId);
-    activeSessions.delete(sessionId);
+    const targetId = pendingTurns.has(sessionId)
+      ? sessionId
+      : (sessionId === 'boss-session'
+          ? [...pendingTurns.keys()].find((k) => k !== sessionId) ?? sessionId
+          : sessionId);
+    const resolve = pendingTurns.get(targetId);
+    pendingTurns.delete(targetId);
+    activeSessions.delete(targetId);
     resolve?.({ started: true, error });
   };
 
@@ -711,7 +717,6 @@ test('integration cannot complete before review, merge and actual validation pas
     await service.dispatchTask(taskId);
     completeTurn(service.getWorkItem(item.workItemId).assigneeSessionId!);
     await settle();
-    await service.integrateTask(taskId);
     assert.equal(service.getWorkItem(item.workItemId).status, 'delivered');
     assert.equal(tasksDb.getTaskById(taskId)?.status, 'active');
     deliveryFor('boss-session', JSON.stringify({ approvedWorkItems: [item.workItemId], rework: [] }));
@@ -725,6 +730,45 @@ test('integration cannot complete before review, merge and actual validation pas
     await settle();
     assert.equal(tasksDb.getTaskById(taskId)?.status, 'completed');
     assert.ok(!tasksDb.listEvents(taskId).some((event) => event.type === 'scheduler_paused'), 'a normal delivery completes without pausing for manual acceptance');
+  });
+});
+
+
+test('integration merges and validates in a private worktree before promoting to main', async () => {
+  const merges: Array<{ target: string; source: string; removeAfterMerge?: boolean }> = [];
+  let worktreeCount = 0;
+  await withFixture(async ({ taskId, projectPath, service, completeTurn, deliveryFor }) => {
+    const item = service.createWorkItem(taskId, { title: '隔离整合' });
+    await service.dispatchTask(taskId);
+    completeTurn(service.getWorkItem(item.workItemId).assigneeSessionId!);
+    await settle();
+    // Delivery starts the owner review automatically.
+    deliveryFor('boss-session', JSON.stringify({ approvedWorkItems: [item.workItemId], rework: [], summary: '通过' }));
+    completeTurn('boss-session');
+    for (let index = 0; index < 200 && !merges.length; index += 1) await new Promise((resolve) => setTimeout(resolve, 10));
+
+    const workspace = tasksDb.listEvents(taskId).find((event) => event.type === 'integration_workspace_prepared');
+    assert.ok(workspace, 'a task-private integration worktree is prepared');
+    const integrationPath = (JSON.parse(workspace.payload) as { worktreePath: string }).worktreePath;
+    assert.notEqual(integrationPath, projectPath);
+    assert.ok(merges.some((call) => call.target === integrationPath && call.source === service.getWorkItem(item.workItemId).worktreePath), `worker delivery merges into the private checkout first: ${JSON.stringify({ merges, integrationPath, source: service.getWorkItem(item.workItemId).worktreePath })}`);
+    assert.ok(!merges.some((call) => call.target === projectPath), 'main is untouched before validation');
+
+    deliveryFor('boss-session', JSON.stringify({ status: 'passed', tests: [{ command: 'npm test', result: 'passed' }] }));
+    completeTurn('boss-session');
+    for (let index = 0; index < 200 && !merges.some((call) => call.target === projectPath); index += 1) await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(tasksDb.getTaskById(taskId)?.status, 'completed');
+    assert.ok(merges.some((call) => call.target === projectPath && call.removeAfterMerge === true), 'the validated branch is promoted to main last');
+    assert.ok(tasksDb.listEvents(taskId).some((event) => event.type === 'integration_promoted'));
+  }, {
+    worktrees: {
+      create: async ({ projectPath, branch }) => ({ worktreePath: `${projectPath}-wt-${++worktreeCount}`, branch, createdBranch: true }),
+      remove: async () => ({ removedPath: '', branch: null, branchDeleted: false, archivedProjectId: null, archivalError: null }),
+      merge: async (input) => {
+        merges.push({ target: input.targetWorktreePath ?? input.projectPath, source: input.worktreePath, removeAfterMerge: input.removeAfterMerge });
+        return { mergedBranch: input.worktreePath, targetBranch: 'main', squash: false, removedWorktree: null, cleanupError: null };
+      },
+    },
   });
 });
 
@@ -785,7 +829,6 @@ test('failed integration verification retains task and deliveries for repair', a
     await service.dispatchTask(taskId);
     completeTurn(service.getWorkItem(item.workItemId).assigneeSessionId!);
     await settle();
-    await service.integrateTask(taskId);
     deliveryFor('boss-session', JSON.stringify({ approvedWorkItems: [item.workItemId], rework: [] }));
     completeTurn('boss-session');
     await settle();
@@ -806,7 +849,6 @@ test('read-only deliveries complete after real boss review without forcing unrel
     await service.dispatchTask(taskId);
     completeTurn(service.getWorkItem(item.workItemId).assigneeSessionId!);
     await settle();
-    await service.integrateTask(taskId);
     deliveryFor('boss-session', JSON.stringify({ approvedWorkItems: [item.workItemId], rework: [], summary: '检查清单覆盖了登录、错误提示和超时验收要求。' }));
     completeTurn('boss-session');
     await settle();
@@ -829,7 +871,6 @@ test('stopping integration prevents stale review from starting any merge or vali
     await service.dispatchTask(taskId);
     completeTurn(service.getWorkItem(item.workItemId).assigneeSessionId!);
     await settle();
-    await service.integrateTask(taskId);
     deliveryFor('boss-session', JSON.stringify({ approvedWorkItems: [item.workItemId], rework: [] }));
     tasksDb.recordEvent({ taskId, type: 'scheduler_paused' });
     completeTurn('boss-session');
@@ -846,7 +887,6 @@ test('boss-requested rework is recorded and left retryable instead of pausing au
     await service.dispatchTask(taskId);
     completeTurn(service.getWorkItem(item.workItemId).assigneeSessionId!);
     await settle();
-    await service.integrateTask(taskId);
     deliveryFor('boss-session', JSON.stringify({
       approvedWorkItems: [],
       rework: [{ workItemId: item.workItemId, feedback: '补充错误处理与回滚路径' }],

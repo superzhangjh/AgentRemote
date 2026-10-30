@@ -550,6 +550,40 @@ test('OpenCode sessions provider normalizes quoted live text and skips user echo
   assert.deepEqual(userEcho, []);
 });
 
+test('OpenCode history exposes quota and transport errors once per failed turn', { concurrency: false }, async () => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'opencode-session-errors-'));
+  const restoreHomeDir = patchHomeDir(tempRoot);
+  const quota = { type: 'provider.quota', status: 429, message: 'Free usage limit reached. Subscribe to OpenCode Go to keep going.' };
+  const funds = { type: 'provider.quota', status: 402, message: 'Insufficient account funds' };
+  const transport = { type: 'provider.transport', message: 'ECONNRESET: The socket connection was closed unexpectedly.' };
+  const rows = [
+    { type: 'user', text: 'First attempt' },
+    { type: 'compaction', error: quota },
+    { type: 'idle', outcome: 'failed', error: quota },
+    { type: 'user', text: 'Second attempt' },
+    { type: 'compaction', error: quota },
+    { type: 'idle', outcome: 'failed', error: quota },
+    { type: 'user', text: 'Third attempt' },
+    { type: 'assistant', error: funds },
+    { type: 'idle', outcome: 'failed', error: funds },
+    { type: 'user', text: 'Fourth attempt' },
+    { type: 'idle', outcome: 'failed', error: transport },
+  ].map((row, index) => ({ ...row, id: `message-${index}`, time: { created: 1_700_000_001_000 + index } }));
+  const stub = await startServerStub({ messages: () => rows });
+
+  try {
+    const history = await withServerEnv(stub.url, () =>
+      new OpenCodeSessionsProvider().fetchHistory('open-session-errors'));
+    assert.deepEqual(history.messages.filter((message) => message.kind === 'error').map((message) => message.content), [
+      quota.message, quota.message, funds.message, transport.message,
+    ]);
+  } finally {
+    await stub.close();
+    restoreHomeDir();
+    await rm(tempRoot, { recursive: true, force: true });
+  }
+});
+
 test('OpenCode sessions provider reads history and token usage from the server', { concurrency: false }, async () => {
   const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'opencode-session-history-'));
   const workspacePath = path.join(tempRoot, 'workspace');

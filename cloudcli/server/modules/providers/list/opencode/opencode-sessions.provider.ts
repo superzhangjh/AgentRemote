@@ -456,30 +456,33 @@ export class OpenCodeSessionsProvider implements IProviderSessions {
   private normalizeHistoryMessages(rows: OpenCodeMessageRow[], sessionId: string): NormalizedMessage[] {
     const normalized: NormalizedMessage[] = [];
     const emittedMessageErrors = new Set<string>();
+    let lastMessageError: string | undefined;
 
     for (const row of rows) {
       const messageInfo = row.info;
       const messageId = readOptionalString(messageInfo?.id) ?? generateMessageId('opencode');
       const messageRole = readOptionalString(messageInfo?.role);
       const timestamp = normalizeProviderTimestamp(readObjectRecord(messageInfo?.time)?.created);
+      if (messageRole === 'user') lastMessageError = undefined;
 
       if (
         messageInfo
-        && messageRole === 'assistant'
+        && (messageRole === 'assistant' || messageRole === 'compaction' || messageRole === 'idle')
         && messageInfo.error != null
         && !emittedMessageErrors.has(messageId)
         // A step aborted by dismissing the question is not a failure.
         && !hasDismissedQuestionError(row.parts)
       ) {
         emittedMessageErrors.add(messageId);
-        normalized.push(createNormalizedMessage({
+        const error = this.normalizeMessage({
           id: `${messageId}_error`,
-          sessionId,
           timestamp,
-          provider: PROVIDER,
-          kind: 'error',
-          content: formatToolContent(messageInfo.error),
-        }));
+          type: 'error',
+          error: messageInfo.error,
+        }, sessionId)[0];
+        // Native idle repeats the same failure after an assistant or compaction row.
+        if (error && (messageRole === 'assistant' || error.content !== lastMessageError)) normalized.push(error);
+        lastMessageError = error?.content;
       }
 
       row.parts.forEach((partData, partIndex) => {
@@ -822,7 +825,7 @@ function v2MessageToRow(value: unknown): OpenCodeMessageRow {
     };
   }
 
-  return { info: { id, role: type, time }, parts: [] };
+  return { info: { id, role: type, time, error: message.error }, parts: [] };
 }
 
 /** Maps one v2 assistant content block into a compatibility `part`. */

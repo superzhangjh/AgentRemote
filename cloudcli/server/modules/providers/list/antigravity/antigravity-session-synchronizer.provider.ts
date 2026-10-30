@@ -1,11 +1,14 @@
+import fs from 'node:fs';
 import path from 'node:path';
 
 import { sessionsDb } from '@/modules/database/index.js';
 import type { IProviderSessionSynchronizer } from '@/shared/interfaces.js';
 import { normalizeProviderTimestamp, normalizeSessionName } from '@/shared/utils.js';
 import {
+  antigravityHomeDir,
   decodeFileUri,
   readAllConversationSummaries,
+  readAntigravitySessionModel,
 } from '@/modules/providers/list/antigravity/antigravity-client.js';
 
 const PROVIDER = 'antigravity';
@@ -54,15 +57,30 @@ export class AntigravitySessionSynchronizer implements IProviderSessionSynchroni
       }
 
       const createdAt = toIsoTimestamp(summary.lastUserInputTime) ?? updatedAt;
-      sessionsDb.createSession(
+      const transcriptPath = path.join(
+        antigravityHomeDir(),
+        'brain',
+        summary.conversationId,
+        '.system_generated',
+        'logs',
+        'transcript.jsonl',
+      );
+      const jsonlPath = fs.existsSync(transcriptPath) ? transcriptPath : null;
+
+      const sessionId = sessionsDb.createSession(
         summary.conversationId,
         PROVIDER,
         workspacePath,
         normalizeSessionName(summary.title, 'Untitled Antigravity Session'),
         createdAt,
         updatedAt,
-        null,
+        jsonlPath,
       );
+
+      const model = readAntigravitySessionModel(summary.conversationId);
+      if (model) {
+        sessionsDb.setSessionModel(sessionId, model);
+      }
       processed += 1;
     }
 

@@ -16,8 +16,6 @@ const createModels = (value: string): ProviderModelsDefinition => ({
   DEFAULT: value,
 });
 
-const createCurrentActiveModel = (model: string): ProviderCurrentActiveModel => ({ model });
-
 /** In-memory stand-in for the `sessions` table rows the service reads and writes. */
 const createSessionStore = (
   rows: Record<string, string | null> = {},
@@ -102,7 +100,7 @@ const createCatalogStore = () => {
 const createTestService = (options: {
   catalog?: ReturnType<typeof createCatalogStore>;
   sessions?: ReturnType<typeof createSessionStore>;
-  activeModel?: (provider: LLMProvider, sessionId?: string) => string;
+  activeModel?: (provider: LLMProvider, sessionId?: string) => string | ProviderCurrentActiveModel;
   onCatalogRead?: (provider: LLMProvider) => void;
 } = {}) => {
   const catalog = options.catalog ?? createCatalogStore();
@@ -116,9 +114,10 @@ const createTestService = (options: {
           options.onCatalogRead?.(provider);
           return createModels(`${provider}-default`);
         },
-        getCurrentActiveModel: async (sessionId) => createCurrentActiveModel(
-          options.activeModel?.(provider, sessionId) ?? `${provider}-default`,
-        ),
+        getCurrentActiveModel: async (sessionId) => {
+          const active = options.activeModel?.(provider, sessionId) ?? `${provider}-default`;
+          return typeof active === 'string' ? { model: active } : active;
+        },
       },
     }),
   });
@@ -294,6 +293,32 @@ test('resolveSessionModel uses provider session state for unrecorded external se
   assert.equal(resolved.source, 'provider');
 });
 
+test('resolveSessionModel reads the native OpenCode gateway ahead of a stale app record', async () => {
+  const { service } = createTestService({
+    sessions: createSessionStore({ 'session-1': 'opencode/deepseek-v4.1-flash' }),
+    activeModel: () => ({ model: 'opencode-go/deepseek-v4.1-flash', source: 'provider' }),
+  });
+
+  const resolved = await service.resolveSessionModel('opencode', { sessionId: 'session-1' });
+  assert.equal(resolved.model, 'opencode-go/deepseek-v4.1-flash');
+  assert.equal(resolved.source, 'provider');
+});
+
+test('resolveSessionModel distinguishes a native OpenCode default from a catalog fallback', async () => {
+  for (const source of ['provider', 'default'] as const) {
+    const { service } = createTestService({
+      sessions: createSessionStore({ 'session-1': 'opencode-go/recorded' }),
+      activeModel: () => ({ model: 'opencode-default', source }),
+    });
+
+    const resolved = await service.resolveSessionModel('opencode', {
+      sessionId: 'session-1', requestedModel: 'opencode/another-client-default',
+    });
+    assert.equal(resolved.model, 'opencode-default');
+    assert.equal(resolved.source, source);
+  }
+});
+
 test('resolveSessionModel uses the requested model when provider reports the catalog default', async () => {
   const { service } = createTestService({
     sessions: createSessionStore({ 'session-1': null }),
@@ -325,6 +350,24 @@ test('resolveSessionModel falls back to the provider adapter default', async () 
 
   assert.equal(resolved.model, 'codex-default');
   assert.equal(resolved.source, 'default');
+});
+
+test('resolveResumeModel leaves the native OpenCode model unchanged without an explicit selection', async () => {
+  const { service } = createTestService({
+    sessions: createSessionStore({ 'session-1': 'opencode/old-zen-model' }),
+    activeModel: () => { throw new Error('Resuming must not read a provider-global model'); },
+  });
+
+  assert.equal(await service.resolveResumeModel('opencode', 'session-1'), undefined);
+  assert.equal(await service.resolveResumeModel('opencode', 'session-1', '  '), undefined);
+  assert.equal(
+    await service.resolveResumeModel('opencode', 'session-1', ' opencode-go/selected-model '),
+    'opencode-go/selected-model',
+  );
+  assert.equal(
+    await service.resolveResumeModel('opencode', 'session-1', 'opencode/explicit-zen-model'),
+    'opencode/explicit-zen-model',
+  );
 });
 
 test('resolveResumeModel prefers the recorded session model over the requested one', async () => {

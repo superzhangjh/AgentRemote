@@ -51,6 +51,10 @@ export type SessionSlot = {
    * request calculates its offset after any latest-page refresh completes.
    */
   _historyMutationQueue: Promise<void>;
+  /** Keeps background and queued history reads visible without changing run status. */
+  historyPendingRequests: number;
+  /** Retains the last history failure until a new read starts, without discarding cached rows. */
+  historyLoadError: string | null;
   status: SessionStatus;
   fetchedAt: number;
   total: number;
@@ -86,6 +90,8 @@ function createEmptySlot(provider: LLMProvider, cacheKey: string | null): Sessio
     // endpoint with it.
     tokenUsage: undefined,
     _historyMutationQueue: Promise.resolve(),
+    historyPendingRequests: 0,
+    historyLoadError: null,
   };
 }
 
@@ -645,6 +651,25 @@ export function useSessionStore(accountKey: string | null = 'anonymous') {
     return store.get(sessionId)!;
   }, [accountKey, store]);
 
+  // Count queued reads as well as active HTTP work so adjacent refreshes do not
+  // briefly hide the history indicator or clear another request's loading state.
+  const enqueueHistoryRequest = useCallback(<T,>(
+    sessionId: string,
+    slot: SessionSlot,
+    operation: () => Promise<T>,
+  ) => {
+    slot.historyPendingRequests += 1;
+    slot.historyLoadError = null;
+    notify(sessionId);
+    return enqueueHistoryMutation(slot, () => {
+      slot.historyLoadError = null;
+      return operation();
+    }).finally(() => {
+      slot.historyPendingRequests -= 1;
+      notify(sessionId);
+    });
+  }, [notify]);
+
   const hydrateFromCache = useCallback(async (sessionId: string, provider?: LLMProvider) => {
     const slot = getSlot(sessionId, provider);
     return enqueueHistoryMutation(slot, async () => {
@@ -733,7 +758,7 @@ export function useSessionStore(accountKey: string | null = 'anonymous') {
     slot.status = 'loading';
     notify(sessionId);
 
-    return enqueueHistoryMutation(slot, async () => {
+    return enqueueHistoryRequest(sessionId, slot, async () => {
       const { canRequest = () => true, beforeApply, ...requestOptions } = opts;
       if (!canRequest()) {
         slot.status = 'idle';
@@ -764,12 +789,13 @@ export function useSessionStore(accountKey: string | null = 'anonymous') {
         return slot;
       } catch (error) {
         console.error(`[SessionStore] fetch failed for ${sessionId}:`, error);
+        slot.historyLoadError = error instanceof Error ? error.message : 'Session history request failed';
         slot.status = 'error';
         notify(sessionId);
         return slot;
       }
     });
-  }, [getSlot, notify, persistSlot]);
+  }, [enqueueHistoryRequest, getSlot, notify, persistSlot]);
 
   /**
    * Load older (paginated) messages and prepend to serverMessages.
@@ -782,7 +808,7 @@ export function useSessionStore(accountKey: string | null = 'anonymous') {
     } = {},
   ) => {
     const slot = getSlot(sessionId);
-    return enqueueHistoryMutation(slot, async () => {
+    return enqueueHistoryRequest(sessionId, slot, async () => {
       let prependedCount = 0;
       let changed = false;
       const canRequest = opts.canRequest ?? (() => true);
@@ -841,11 +867,12 @@ export function useSessionStore(accountKey: string | null = 'anonymous') {
         return { slot, prependedCount };
       } catch (error) {
         console.error(`[SessionStore] fetchMore failed for ${sessionId}:`, error);
+        slot.historyLoadError = error instanceof Error ? error.message : 'Session history request failed';
         if (changed) notify(sessionId);
         return { slot, prependedCount };
       }
     });
-  }, [getSlot, notify, persistSlot]);
+  }, [enqueueHistoryRequest, getSlot, notify, persistSlot]);
 
   /**
    * Append a realtime (WebSocket) message to the correct session slot.
@@ -924,7 +951,7 @@ export function useSessionStore(accountKey: string | null = 'anonymous') {
   ) => {
     const slot = getSlot(sessionId);
 
-    return enqueueHistoryMutation(slot, async () => {
+    return enqueueHistoryRequest(sessionId, slot, async () => {
       try {
         const result = await refreshLatestSlotFromServer(
           sessionId,
@@ -940,10 +967,11 @@ export function useSessionStore(accountKey: string | null = 'anonymous') {
         return { slot, ...result };
       } catch (error) {
         console.error(`[SessionStore] latest refresh failed for ${sessionId}:`, error);
+        slot.historyLoadError = error instanceof Error ? error.message : 'Session history request failed';
         return { slot, applied: false, changed: false, deferred: false };
       }
     });
-  }, [getSlot, notify, persistSlot]);
+  }, [enqueueHistoryRequest, getSlot, notify, persistSlot]);
 
   /**
    * Check if a session's data is stale (>30s old).

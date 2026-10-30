@@ -214,6 +214,11 @@ function ChatInterface({
     currentSessionId,
     setCurrentSessionId,
     isLoadingSessionMessages,
+    isLoadingHistory,
+    historyLoadError,
+    hasMoreMessages,
+    retryHistoryLoad,
+    loadMoreHistory,
     isUserScrolledUp,
     setIsUserScrolledUp,
     tokenBudget,
@@ -666,6 +671,11 @@ function ChatInterface({
           onWheel={handleScroll}
           onTouchMove={handleScroll}
           isLoadingSessionMessages={isLoadingSessionMessages}
+          isLoadingHistory={isLoadingHistory}
+          historyLoadError={historyLoadError}
+          hasMoreMessages={hasMoreMessages}
+          retryHistoryLoad={retryHistoryLoad}
+          loadMoreHistory={loadMoreHistory}
           isProcessing={isProcessing}
           hasActivityIndicator={hasActivityIndicator}
           chatMessages={chatMessages}

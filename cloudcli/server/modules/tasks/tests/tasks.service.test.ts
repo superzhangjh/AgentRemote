@@ -511,3 +511,19 @@ test('native guidance preserves the current run and stopping cancels queued offi
     assert.equal((await service.getHistory('steer-task')).messages.some((message) => message.text === 'message_steered'), true);
   });
 });
+
+test('stale or deleted primary session reference self-heals to handoff target execution', async () => {
+  await withIsolatedDatabase(async (projectPath) => {
+    sessionsDb.createAppSession('codex-target', 'codex', projectPath, 'Codex Lead');
+    tasksDb.createTask({ taskId: 'orphan-task', origin: 'office', projectPath, primarySessionId: 'non-existent-session', provider: 'opencode' });
+    tasksDb.assignSessionToTask('codex-target', 'orphan-task', 'execution');
+    tasksDb.recordHandoff({ taskId: 'orphan-task', fromSessionId: 'non-existent-session', toSessionId: 'codex-target', fromProvider: 'opencode', toProvider: 'codex', summary: 'handoff summary' });
+    const service = createTasksService({ memory: noopOfficeMemoryService, fetchHistory: async () => ({ messages: [] }) as never });
+
+    const view = service.getTaskView('orphan-task');
+    assert.equal(view.primarySessionId, 'codex-target');
+    assert.equal(tasksDb.getTaskById('orphan-task')?.primary_session_id, 'codex-target');
+    const primaryExec = view.executions.find((e) => e.sessionId === 'codex-target');
+    assert.equal(primaryExec?.isPrimary, true);
+  });
+});

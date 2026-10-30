@@ -39,7 +39,23 @@ const withOpenCodeHome = async (
   }
 };
 
-test('OpenCode desktop runtime reports a failed idle event instead of waiting forever', async () => {
+for (const scenario of [
+  { name: 'reports a failed idle event instead of waiting forever',
+    entries: [{ id: 'msg_idle', type: 'idle', outcome: 'failed' }], expected: /OpenCode execution failed/ },
+  { name: 'preserves the native quota error from a failed idle event',
+    entries: [{ id: 'msg_idle', type: 'idle', outcome: 'failed', error: { type: 'provider.quota', status: 402, message: 'Upstream request failed: Insufficient account funds' } }], expected: /Insufficient account funds/ },
+  { name: 'preserves an assistant error when idle has no details',
+    // The desktop API returns newest first; the runtime inspects chronologically.
+    entries: [{ id: 'msg_idle', type: 'idle', outcome: 'failed' }, { id: 'msg_assistant', type: 'assistant', finish: 'error', error: { message: 'Insufficient account funds' } }], expected: /Insufficient account funds/ },
+  { name: 'preserves the compaction quota error when idle has no details',
+    entries: [{ id: 'msg_idle', type: 'idle', outcome: 'failed' }, { id: 'msg_compaction', type: 'compaction', error: { type: 'provider.quota', status: 429, message: 'Free usage limit reached. Subscribe to OpenCode Go to keep going.' } }], expected: /Free usage limit reached.*OpenCode Go/ },
+  { name: 'preserves the native transport failure from idle',
+    entries: [{ id: 'msg_idle', type: 'idle', outcome: 'failed', error: { type: 'provider.transport', message: 'ECONNRESET: The socket connection was closed unexpectedly.' } }], expected: /ECONNRESET/ },
+  { name: 'confirms a lost prompt response from native user text without replaying it',
+    lostPromptResponse: true,
+    entries: [{ id: 'msg_idle', type: 'idle', outcome: 'failed', error: { type: 'provider.quota', message: 'Insufficient account funds' } }, { id: 'msg_user', type: 'user', text: 'Hello' }], expected: /Insufficient account funds/ },
+]) {
+test(`OpenCode desktop runtime ${scenario.name}`, async () => {
   await withOpenCodeHome(async () => {
     const descriptor = path.join(os.homedir(), '.local', 'state', 'opencode', 'service.json');
     fs.mkdirSync(path.dirname(descriptor), { recursive: true });
@@ -48,17 +64,20 @@ test('OpenCode desktop runtime reports a failed idle event instead of waiting fo
     const config = resolveOpenCodeServerConfigs().find((item) => item.url.endsWith(':4102'))!;
     const previousFetch = globalThis.fetch;
     let admitted = false;
+    let promptPosts = 0;
     globalThis.fetch = (async (input: Parameters<typeof fetch>[0], options?: RequestInit) => {
       const url = String(input);
       let payload: unknown;
       if (url.endsWith('/api/model')) payload = { data: [{ id: 'live', providerID: 'test', variants: [] }] };
       else if (url.endsWith('/api/session')) payload = { data: { id: 'ses_test' } };
       else if (url.endsWith('/prompt')) {
+        promptPosts += 1;
         assert.equal(JSON.parse(String(options?.body)).text, 'Hello');
         admitted = true;
+        if ('lostPromptResponse' in scenario && scenario.lostPromptResponse) throw new TypeError('fetch failed');
         payload = { data: {} };
       } else if (url.includes('/message?')) {
-        payload = { data: admitted ? [{ id: 'msg_idle', type: 'idle', outcome: 'failed' }] : [] };
+        payload = { data: admitted ? scenario.entries : [] };
       } else throw new Error(`Unexpected request: ${url}`);
       return new Response(JSON.stringify(payload), { headers: { 'content-type': 'application/json' } });
     }) as typeof fetch;
@@ -71,14 +90,22 @@ test('OpenCode desktop runtime reports a failed idle event instead of waiting fo
         resolveProviderSessionId: () => null,
         resolveResumeModel: async () => undefined,
         getProviderModels: async () => ({ OPTIONS: [], DEFAULT: '' }),
-      } as never), /OpenCode execution failed/);
+      } as never), scenario.expected);
       assert.ok(messages.some((message) => message.kind === 'error'));
+      assert.match(String(messages.find((message) => message.kind === 'error')?.content), scenario.expected);
       assert.ok(messages.some((message) => message.kind === 'complete' && message.exitCode === 1));
+      assert.equal(promptPosts, 1);
+      const statuses = messages.filter((message) => message.kind === 'status').map((message) => message.text);
+      assert.ok(statuses.includes('正在向 OpenCode 提交消息，尚未确认开始执行'));
+      assert.ok(statuses.includes('lostPromptResponse' in scenario && scenario.lostPromptResponse
+        ? 'OpenCode 提交响应丢失，正在核对消息是否已接收'
+        : '消息已提交，等待 OpenCode 响应'));
     } finally {
       globalThis.fetch = previousFetch;
     }
   });
 });
+}
 
 test('OpenCode uses the curated catalog when no server is reachable', async () => {
   await withOpenCodeHome(async (adapter) => {
@@ -122,6 +149,13 @@ test('OpenCode uses the curated catalog when no server is reachable', async () =
   );
   assert.equal(opencodeGoOptions.length, 28);
   assert.ok(opencodeGoOptions.every((option) => option.description === 'OpenCode Go'));
+  assert.ok(opencodeGoOptions.every((option) => option.label.endsWith(' · Go')));
+  assert.ok(OPENCODE_PREDEFINED_MODELS.OPTIONS
+    .filter((option) => option.value.startsWith('opencode/'))
+    .every((option) => option.label.endsWith(' · Zen') && option.description?.startsWith('OpenCode Zen')));
+  assert.equal(OPENCODE_PREDEFINED_MODELS.OPTIONS.find(
+    (option) => option.value === 'openai/gpt-5.6',
+  )?.label, 'GPT-5.6');
   // Models released after the curated list was written still have to resolve
   // when a desktop service cannot answer in time, otherwise a stored selection
   // is rejected as unavailable on the next resume.
@@ -174,6 +208,11 @@ test('OpenCode reads models and reasoning variants from a running server', async
               'mimo-v2.5': { id: 'mimo-v2.5', name: 'MiMo V2.5', variants: {} },
             },
           },
+          {
+            id: 'opencode',
+            name: 'OpenCode',
+            models: { 'deepseek-v4.1-flash': { name: 'DeepSeek V4.1 Flash' } },
+          },
         ],
       }), { status: 200, headers: { 'content-type': 'application/json' } });
     }) as typeof fetch;
@@ -183,8 +222,11 @@ test('OpenCode reads models and reasoning variants from a running server', async
       assert.equal(requestedUrl, 'http://127.0.0.1:4096/config/providers');
       assert.deepEqual(
         models.OPTIONS.map((option) => option.value),
-        ['opencode-go/deepseek-v4.1-flash', 'opencode-go/mimo-v2.5'],
+        ['opencode-go/deepseek-v4.1-flash', 'opencode-go/mimo-v2.5', 'opencode/deepseek-v4.1-flash'],
       );
+      assert.equal(models.OPTIONS[0].label, 'DeepSeek V4.1 Flash · Go');
+      assert.equal(models.OPTIONS[2].label, 'DeepSeek V4.1 Flash · Zen');
+      assert.equal(models.OPTIONS[2].description, 'OpenCode Zen');
       // The server's variants become the effort choices the composer offers.
       assert.deepEqual(
         models.OPTIONS[0].effort?.values.map((value) => value.value),
@@ -194,6 +236,30 @@ test('OpenCode reads models and reasoning variants from a running server', async
       assert.equal(models.OPTIONS[1].effort, undefined);
     } finally {
       globalThis.fetch = originalFetch;
+    }
+  });
+});
+
+test('OpenCode desktop catalog distinguishes identical Go and Zen model names', async () => {
+  await withOpenCodeHome(async (adapter) => {
+    const descriptor = path.join(os.homedir(), '.local', 'state', 'opencode', 'service.json');
+    fs.mkdirSync(path.dirname(descriptor), { recursive: true });
+    fs.writeFileSync(descriptor, JSON.stringify({ url: 'http://127.0.0.1:4102' }));
+    delete process.env.OPENCODE_SERVER_URL;
+    const config = resolveOpenCodeServerConfigs().find((item) => item.url.endsWith(':4102'))!;
+    const previousFetch = globalThis.fetch;
+    globalThis.fetch = (async () => new Response(JSON.stringify({ data: [
+      { id: 'deepseek-v4.1-flash', providerID: 'opencode-go', name: 'DeepSeek V4.1 Flash' },
+      { id: 'deepseek-v4.1-flash', providerID: 'opencode', name: 'DeepSeek V4.1 Flash' },
+    ] }), { headers: { 'content-type': 'application/json' } })) as typeof fetch;
+    try {
+      const models = await adapter.getSupportedModels(config.id);
+      assert.deepEqual(models.OPTIONS.map(({ value, label, description }) => ({ value, label, description })), [
+        { value: 'opencode-go/deepseek-v4.1-flash', label: 'DeepSeek V4.1 Flash · Go', description: 'OpenCode Go' },
+        { value: 'opencode/deepseek-v4.1-flash', label: 'DeepSeek V4.1 Flash · Zen', description: 'OpenCode Zen' },
+      ]);
+    } finally {
+      globalThis.fetch = previousFetch;
     }
   });
 });
@@ -357,10 +423,9 @@ test('OpenCode session model keeps its provider prefix', async () => {
 
     try {
       await initializeDatabase();
-      assert.equal(
-        (await adapter.getCurrentActiveModel('ses_model')).model,
-        'opencode-go/deepseek-v4.1-flash',
-      );
+      assert.deepEqual(await adapter.getCurrentActiveModel('ses_model'), {
+        model: 'opencode-go/deepseek-v4.1-flash', source: 'provider',
+      });
     } finally {
       globalThis.fetch = originalFetch;
       closeConnection();

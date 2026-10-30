@@ -39,6 +39,12 @@ const response = (messages: NormalizedMessage[], hasMore = false, total = messag
   ok: true, json: async () => ({ data: { messages, total, hasMore } }),
 });
 
+function pendingResponse() {
+  let resolve!: (value: ReturnType<typeof response>) => void;
+  const promise = new Promise<ReturnType<typeof response>>((done) => { resolve = done; });
+  return { promise, resolve };
+}
+
 function seed(messages: NormalizedMessage[], options: { hasMore?: boolean; fetchedAt?: number; account?: string } = {}) {
   histories.set(key(options.account), {
     cacheKey: key(options.account), sessionId: 'session-a', messages, realtimeMessages: [],
@@ -158,6 +164,24 @@ describe('persisted session store', () => {
     expect(view.result.current.getSessionSlot('session-a')?.status).toBe('error');
     expect(error).toHaveBeenCalled();
   });
+
+  it('keeps queued history reads pending until every read finishes', async () => {
+    const first = pendingResponse();
+    const second = pendingResponse();
+    sessionMessages.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    const view = renderHook(() => useSessionStore('account-a'));
+    let fullRead!: Promise<unknown>;
+    let latestRead!: Promise<unknown>;
+    await act(async () => {
+      fullRead = view.result.current.fetchFromServer('session-a');
+      latestRead = view.result.current.refreshLatestFromServer('session-a');
+    });
+    expect(view.result.current.getSessionSlot('session-a')?.historyPendingRequests).toBe(2);
+    await act(async () => { first.resolve(response([row(0)])); await fullRead; });
+    expect(view.result.current.getSessionSlot('session-a')?.historyPendingRequests).toBe(1);
+    await act(async () => { second.resolve(response([row(0), row(1)])); await latestRead; });
+    expect(view.result.current.getSessionSlot('session-a')?.historyPendingRequests).toBe(0);
+  });
 });
 
 const project = { projectId: 'project-a', path: '/repo', fullPath: '/repo', displayName: 'Repo', isStarred: false } as Project;
@@ -174,6 +198,142 @@ function renderSession() {
 }
 
 describe('automatic session history loading', () => {
+  it('keeps the history indicator visible during an uncached slow request', async () => {
+    const pending = pendingResponse();
+    sessionMessages.mockReturnValue(pending.promise);
+    const view = renderSession();
+    await act(async () => {});
+    expect(view.result.current.isLoadingSessionMessages).toBe(true);
+    expect(view.result.current.isLoadingHistory).toBe(true);
+    await act(async () => { pending.resolve(response([row(0)])); });
+    expect(view.result.current.isLoadingHistory).toBe(false);
+    expect(view.result.current.historyLoadError).toBeNull();
+  });
+
+  it('keeps cached rows visible with a loading indicator while completing slow history', async () => {
+    seed([row(1)], { hasMore: true });
+    const pending = pendingResponse();
+    sessionMessages.mockReturnValue(pending.promise);
+    const view = renderSession();
+    await act(async () => {});
+    expect(view.result.current.chatMessages.map((message) => message.content)).toEqual(['message 1']);
+    expect(view.result.current.isLoadingSessionMessages).toBe(false);
+    expect(view.result.current.isLoadingMoreMessages).toBe(true);
+    expect(view.result.current.isLoadingHistory).toBe(true);
+    await act(async () => { pending.resolve(response([row(0), row(1)])); });
+    expect(view.result.current.chatMessages).toHaveLength(2);
+    expect(view.result.current.isLoadingMoreMessages).toBe(false);
+    expect(view.result.current.isLoadingHistory).toBe(false);
+  });
+
+  it('shows background latest-page synchronization as loading', async () => {
+    seed([row(0)], { fetchedAt: Date.now() - 60_000 });
+    const pending = pendingResponse();
+    sessionMessages.mockReturnValue(pending.promise);
+    const view = renderSession();
+    await act(async () => {});
+    expect(view.result.current.isLoadingSessionMessages).toBe(false);
+    expect(view.result.current.isLoadingHistory).toBe(true);
+    await act(async () => { pending.resolve(response([row(0), row(1)])); });
+    expect(view.result.current.isLoadingHistory).toBe(false);
+    expect(view.result.current.chatMessages).toHaveLength(2);
+  });
+
+  it('clears local pagination loading when the chat is hidden during a request', async () => {
+    seed([row(1)], { hasMore: true });
+    const pending = pendingResponse();
+    sessionMessages.mockReturnValue(pending.promise);
+    const view = renderSession();
+    await act(async () => {});
+    expect(view.result.current.isLoadingMoreMessages).toBe(true);
+    await act(async () => { view.rerender({ isActive: false, selectedSession: session }); });
+    expect(view.result.current.isLoadingMoreMessages).toBe(false);
+    expect(view.result.current.isLoadingHistory).toBe(false);
+    await act(async () => { pending.resolve(response([row(0), row(1)])); });
+    await act(async () => { view.rerender({ isActive: true, selectedSession: session }); });
+    expect(view.result.current.isLoadingMoreMessages).toBe(false);
+    expect(view.result.current.isLoadingHistory).toBe(false);
+    expect(view.result.current.chatMessages).toHaveLength(2);
+    expect(sessionMessages).toHaveBeenCalledTimes(1);
+  });
+
+  it('retains a partial cache after failure and clears the error on manual retry', async () => {
+    seed([row(1)], { hasMore: true });
+    sessionMessages.mockResolvedValue({ ok: false, status: 404 });
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const view = renderSession();
+    await act(async () => {});
+    expect(view.result.current.chatMessages).toHaveLength(1);
+    expect(view.result.current.historyLoadError).toBe('HTTP 404');
+    expect(view.result.current.isLoadingHistory).toBe(false);
+    expect(view.result.current.isLoadingMoreMessages).toBe(false);
+
+    const pending = pendingResponse();
+    sessionMessages.mockReturnValue(pending.promise);
+    await act(async () => { view.result.current.retryHistoryLoad(); });
+    expect(view.result.current.historyLoadError).toBeNull();
+    expect(view.result.current.isLoadingHistory).toBe(true);
+    await act(async () => { pending.resolve(response([row(0), row(1)])); });
+    expect(view.result.current.chatMessages).toHaveLength(2);
+    expect(view.result.current.hasMoreMessages).toBe(false);
+    expect(view.result.current.isLoadingHistory).toBe(false);
+    expect(sessionMessages).toHaveBeenCalledTimes(2);
+  });
+
+  it('surfaces latest-page errors without automatically starting a full fetch', async () => {
+    seed([row(0)], { fetchedAt: Date.now() - 60_000 });
+    sessionMessages.mockResolvedValue({ ok: false, status: 404 });
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const view = renderSession();
+    await act(async () => {});
+    expect(view.result.current.historyLoadError).toBe('HTTP 404');
+    expect(view.result.current.isLoadingHistory).toBe(false);
+    expect(sessionMessages).toHaveBeenCalledTimes(1);
+    sessionMessages.mockResolvedValue(response([row(0), row(1)]));
+    await act(async () => { view.result.current.retryHistoryLoad(); });
+    expect(view.result.current.historyLoadError).toBeNull();
+    expect(view.result.current.chatMessages).toHaveLength(2);
+    expect(sessionMessages).toHaveBeenLastCalledWith('session-a', { limit: 20, offset: 0 }, expect.anything());
+  });
+
+  it('does not automatically repeat a failed older-page request on scroll', async () => {
+    const messages = Array.from({ length: 40 }, (_, index) => row(index));
+    sessionMessages.mockResolvedValueOnce(response(messages.slice(20), true, 40))
+      .mockResolvedValue({ ok: false, status: 404 });
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const view = renderSession();
+    await act(async () => {});
+    const container = document.createElement('div');
+    Object.defineProperty(view.result.current.scrollContainerRef, 'current', { value: container, writable: true });
+    await act(async () => { view.result.current.loadMoreHistory(); });
+    expect(view.result.current.historyLoadError).toBe('HTTP 404');
+    expect(view.result.current.isLoadingHistory).toBe(false);
+    expect(view.result.current.chatMessages).toHaveLength(20);
+    await act(async () => { await view.result.current.handleScroll(); });
+    await act(async () => { await view.result.current.handleScroll(); });
+    expect(sessionMessages).toHaveBeenCalledTimes(2);
+    sessionMessages.mockResolvedValue(response(messages.slice(0, 20), false, 40));
+    await act(async () => { view.result.current.loadMoreHistory(); });
+    expect(view.result.current.historyLoadError).toBeNull();
+    expect(view.result.current.chatMessages).toHaveLength(40);
+    expect(view.result.current.hasMoreMessages).toBe(false);
+  });
+
+  it('keeps a late failure from changing the current session history state', async () => {
+    const pending = pendingResponse();
+    sessionMessages.mockImplementation((sessionId: string) => sessionId === 'session-a'
+      ? pending.promise : Promise.resolve(response([row(5, 'session-b')])));
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const view = renderSession();
+    await act(async () => {});
+    await act(async () => { view.rerender({ isActive: true, selectedSession: { ...session, id: 'session-b' } }); });
+    await act(async () => { pending.resolve(response([row(0, 'wrong-session')])); });
+    expect(view.result.current.chatMessages.map((message) => message.content)).toEqual(['message 5']);
+    expect(view.result.current.historyLoadError).toBeNull();
+    expect(view.result.current.isLoadingHistory).toBe(false);
+    expect(view.result.current.isLoadingMoreMessages).toBe(false);
+  });
+
   it('loads the complete transcript on the first visit and reuses it on return', async () => {
     const messages = Array.from({ length: 250 }, (_, index) => row(index));
     sessionMessages.mockImplementation(async (sessionId: string) => response(sessionId === 'session-a' ? messages : []));

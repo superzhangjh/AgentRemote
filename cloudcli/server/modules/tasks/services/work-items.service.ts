@@ -1,5 +1,4 @@
 import { execFile } from 'node:child_process';
-import { existsSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { copyFile, mkdir, mkdtemp, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -19,7 +18,7 @@ import {
 } from '@/modules/websocket/index.js';
 import type { ProviderRuntimeGateway } from '@/modules/websocket/index.js';
 import type { LLMProvider, MergeWorktreeResult, NormalizedMessage, WorktreeServices, WorkItemView, WorkItemDelivery, WorkItemStatus, TaskCostView, TaskDiscipline, TaskRoleTemplate } from '@/shared/types.js';
-import { isTaskDiscipline, readTaskRoleSnapshot, roleDisciplineRank, taskDisciplineName } from '@/modules/tasks/role-presets.js';
+import { isTaskDiscipline, leadRole, readTaskRoleSnapshot, roleDisciplineRank, taskDisciplineName } from '@/modules/tasks/role-presets.js';
 import { readTaskAttachments, validateTaskAttachments } from '@/modules/tasks/services/task-attachments.service.js';
 import type { ChatAttachmentDescriptor } from '@/shared/image-attachments.js';
 import {
@@ -688,6 +687,8 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
   const stoppingWorkItems = new Map<string, Promise<void>>();
   const requestedPasses = new Set<string>();
   const recoveringWorkers = new Set<string>();
+  /** Assigned after the service object exists so delivery can start integration immediately. */
+  let autoIntegrate: ((taskId: string) => Promise<{ started: boolean; error: string | null }>) | null = null;
   const approvalWaitEndedAt = new Map<string, number>();
   const requireWritableTask = (taskId: string) => {
     const task = tasksDb.getTaskById(taskId);
@@ -799,7 +800,7 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
     const event = [...tasksDb.listEvents(taskId)].reverse().find((entry) => entry.type === 'integration_workspace_prepared');
     if (!event) return null;
     const payload = readObjectRecord(JSON.parse(event.payload));
-    if (typeof payload?.worktreePath !== 'string' || typeof payload?.branch !== 'string' || !existsSync(payload.worktreePath)) return null;
+    if (typeof payload?.worktreePath !== 'string' || typeof payload?.branch !== 'string') return null;
     return { worktreePath: payload.worktreePath, branch: payload.branch };
   };
 
@@ -1227,7 +1228,16 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
       if (task.task_id === item.task_id || getSchedulerState(task.task_id).paused || !tasksDb.listEvents(task.task_id).some((event) => event.type === 'scheduler_configured')) continue;
       void dispatchTask(task.task_id, { automatic: true }).catch(() => undefined);
     }
-
+    // The last delivery starts the owner's integration immediately; no manual
+    // acceptance click and no maintenance delay is needed for an ordinary task.
+    if (status === 'delivered' && !getSchedulerState(item.task_id).paused && autoIntegrate) {
+      const liveItems = currentPlanItems(item.task_id);
+      if (liveItems.length && liveItems.every((entry) => ['delivered', 'accepted'].includes(entry.status))) {
+        void autoIntegrate(item.task_id).catch((error: unknown) => {
+          console.error('[WorkItems] Automatic integration failed to start', { taskId: item.task_id, error: error instanceof Error ? error.message : String(error) });
+        });
+      }
+    }
   }
 
   /**
@@ -1460,7 +1470,7 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
     }
   }
 
-  return {
+  const service = {
     listWorkItems,
     /** Tasks distinguishes live planning from a persisted run interrupted by restart. */
     isPlanning: (taskId: string): boolean => planningTasks.has(taskId),
@@ -2126,7 +2136,28 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
       if (!task || ['archived', 'completed'].includes(task.status)) return new Set();
       const events = tasksDb.listEvents(taskId);
       const activeItems = new Set(currentPlanItems(taskId).map((item) => item.work_item_id));
-      return new Set(events.filter((event) => ['integration_coordination_blocked', 'work_item_coordination_blocked'].includes(event.type) && (!event.work_item_id || activeItems.has(event.work_item_id)) && !decisionSuperseded(event, events, task.primary_session_id)).map((event) => event.event_id));
+      const answeredDecisionIds = new Set(
+        events
+          .filter((event) => ['message_queued', 'user_message'].includes(event.type))
+          .map((event) => {
+            try {
+              const payload = readObjectRecord(JSON.parse(event.payload));
+              return Number(payload?.decisionEventId);
+            } catch {
+              return NaN;
+            }
+          })
+          .filter((id) => Number.isSafeInteger(id) && id > 0)
+      );
+      return new Set(
+        events
+          .filter((event) => ['integration_coordination_blocked', 'work_item_coordination_blocked'].includes(event.type) &&
+            (!event.work_item_id || activeItems.has(event.work_item_id)) &&
+            !answeredDecisionIds.has(event.event_id) &&
+            !decisionSuperseded(event, events, task.primary_session_id)
+          )
+          .map((event) => event.event_id)
+      );
     },
 
     /** Tasks validates a user's reply against a still-pending decision on this task. */
@@ -2219,7 +2250,7 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
       }
       const items = currentPlanItems(taskId).filter((item) => item.status === 'accepted' && item.worktree_path);
       if (!items.length) return { started: false, error: null };
-      const integration = items.some((item) => item.canModifyRepo) ? await ensureIntegrationWorkspace(task) : null;
+      const integration = items.some((item) => item.can_modify_repo !== 0) ? await ensureIntegrationWorkspace(task) : null;
       const workingPath = integration?.worktreePath ?? task.project_path;
       const changedFiles = workingPath ? await dependencies.readChangedFiles(workingPath).catch(() => null) : null;
       if (changedFiles?.trim()) {
@@ -2341,6 +2372,20 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
       lines.push('===== 本轮的指令 =====');
       lines.push('请读取各交付工作区审查范围、验收条件和测试结果。本轮禁止修改主工作区、合并、提交。只返回 JSON：{"approvedWorkItems":[验收通过的工作单ID],"rework":[{"workItemId":"ID","feedback":"明确返工要求"}],"summary":"具体交付与验收结论"}。所有工作单都必须明确评估，不能因为员工声称完成就跳过审查。只读分析任务应核对交付内容与任务验收要求，不要求运行无关构建，也不得声称未运行的命令已通过。需要合并的改动由系统下一步执行。');
 
+      const lead = leadRole(readTaskRoleSnapshot(task.selected_roles));
+      const provider = (lead?.provider ?? task.provider ?? 'codex') as LLMProvider;
+      const target = await dependencies.prepareTarget({
+        provider,
+        model: lead?.model ?? undefined,
+        openCodeServerId: lead?.openCodeServerId ?? undefined,
+        effort: lead?.effort ?? undefined,
+        credentialId: lead?.credentialId ?? null,
+        userId: input.userId ?? undefined,
+        projectPath: task.project_path ?? undefined,
+      });
+
+      const activeReviewSessionId = bossSessionId;
+
       let integrationPhase = 'review';
       const handleIntegrationError = (error: unknown) => {
         if (tasksDb.getTaskById(taskId)?.status !== 'archived') tasksDb.setTaskStatus(taskId, 'active');
@@ -2355,7 +2400,7 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
       const mergeAndVerify = async (referenceEventId: number): Promise<void> => {
         const assertStillActive = () => {
           const current = tasksDb.getTaskById(taskId);
-          const cancelled = current?.primary_session_id !== bossSessionId || current?.status === 'archived' || tasksDb.listEvents(taskId).some((event) => event.event_id > referenceEventId && (event.type === 'scheduler_paused' || event.type === 'agent_switch' || (event.type === 'execution_stop_requested' && event.execution_id === bossSessionId)));
+          const cancelled = current?.primary_session_id !== bossSessionId || current?.status === 'archived' || tasksDb.listEvents(taskId).some((event) => event.event_id > referenceEventId && (event.type === 'scheduler_paused' || event.type === 'agent_switch' || (event.type === 'execution_stop_requested' && (event.execution_id === bossSessionId || event.execution_id === activeReviewSessionId))));
           if (cancelled) throw new AppError('整合已取消。', { code: 'INTEGRATION_CANCELLED', statusCode: 409 });
         };
         integrationPhase = 'merge';
@@ -2369,11 +2414,37 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
         }
         assertStillActive();
         integrationPhase = 'validation';
-        recordEvent({ taskId, executionId: bossSessionId, type: 'integration_verifying', payload: { worktreePath: targetPath, isolated: Boolean(integration) } });
-        const validation = await dependencies.dispatchTurn({ sessionId: bossSessionId, userId: input.userId ?? null, content: `===== 整合验证 =====\n交付已整合到 ${targetPath}${integration ? '（这是本任务的独立整合工作区，主工作区未被修改）' : ''}。请在该目录运行项目必要的构建、测试和验收检查，实际运行后返回 JSON：{"status":"passed 或 failed","tests":[{"command":"实际命令","result":"passed 或 failed"}],"summary":"结论"}。禁止未经验证就声称通过；失败时不得标记完成。`, options: { permissionMode: readTaskPermissionMode(task.permission_mode) ?? DEFAULT_TASK_PERMISSION_MODE }, resumable: false }, { runtime: dependencies.runtime });
+
+        // Isolate the validation turn in a clean session at targetPath so build/test
+        // command outputs don't pollute the main conversation history or balloon context.
+        const validationSession = await dependencies.createExecutionSession({
+          taskId,
+          sourceSessionId: bossSessionId,
+          provider: target.provider,
+          projectPath: targetPath ?? '',
+          title: '整合验证',
+          role: 'validator',
+          model: target.model,
+          openCodeServerId: target.openCodeServerId,
+        }).catch(() => null);
+        const activeValidationSessionId = validationSession?.sessionId ?? bossSessionId;
+
+        recordEvent({ taskId, executionId: activeValidationSessionId, type: 'integration_verifying', payload: { worktreePath: targetPath, isolated: Boolean(integration) } });
+        const validation = await dependencies.dispatchTurn({
+          sessionId: activeValidationSessionId,
+          userId: input.userId ?? null,
+          content: `===== 整合验证 =====\n交付已整合到 ${targetPath}${integration ? '（这是本任务的独立整合工作区，主工作区未被修改）' : ''}。请在该目录运行项目必要的构建、测试和验收检查，实际运行后返回 JSON：{"status":"passed 或 failed","tests":[{"command":"实际命令","result":"passed 或 failed"}],"summary":"结论"}。禁止未经验证就声称通过；失败时不得标记完成。`,
+          options: {
+            permissionMode: readTaskPermissionMode(task.permission_mode) ?? DEFAULT_TASK_PERMISSION_MODE,
+            ...(target.model ? { model: target.model } : {}),
+            ...(lead?.effort ? { effort: lead.effort } : {}),
+            ...(lead?.fastMode ? { fastMode: true } : {}),
+          },
+          resumable: false
+        }, { runtime: dependencies.runtime });
         assertStillActive();
         if (validation.error || !validation.started) throw new Error(validation.error ?? '验证未启动');
-        const validatedHistory = await dependencies.fetchHistory(bossSessionId, { limit: null });
+        const validatedHistory = await dependencies.fetchHistory(activeValidationSessionId, { limit: null });
         assertStillActive();
         const report = JSON.parse((lastAssistantText(validatedHistory.messages) ?? '').replace(/^\s*```(?:json)?\s*/i, '').replace(/\s*```\s*$/, '')) as { status?: string; tests?: Array<{ command: string; result: string }> };
         if (report.status !== 'passed' || !Array.isArray(report.tests) || !report.tests.length || report.tests.some((check) => !check.command || check.result !== 'passed')) throw new Error('整合后的验证未通过');
@@ -2415,27 +2486,32 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
         return { started: true, error: null };
       }
 
-      const integrationEventId = recordEvent({ taskId, executionId: bossSessionId, type: 'integration_reviewing', payload: { items: items.length } });
+      const integrationEventId = recordEvent({ taskId, executionId: activeReviewSessionId, type: 'integration_reviewing', payload: { items: items.length } });
       void dependencies.dispatchTurn(
         {
-          sessionId: bossSessionId,
+          sessionId: activeReviewSessionId,
           userId: input.userId ?? null,
           content: lines.join('\n'),
           // The review prompt still forbids modifying the main workspace, but the
           // task's permission mode decides whether the turn may pause for approval.
-          options: { permissionMode: readTaskPermissionMode(task.permission_mode) ?? DEFAULT_TASK_PERMISSION_MODE },
+          options: {
+            permissionMode: readTaskPermissionMode(task.permission_mode) ?? DEFAULT_TASK_PERMISSION_MODE,
+            ...(target.model ? { model: target.model } : {}),
+            ...(lead?.effort ? { effort: lead.effort } : {}),
+            ...(lead?.fastMode ? { fastMode: true } : {}),
+          },
           resumable: false,
         },
         { runtime: dependencies.runtime },
       ).then(async (result) => {
         const assertStillActive = () => {
           const current = tasksDb.getTaskById(taskId);
-          const cancelled = current?.primary_session_id !== bossSessionId || current?.status === 'archived' || tasksDb.listEvents(taskId).some((event) => event.event_id > integrationEventId && (event.type === 'scheduler_paused' || event.type === 'agent_switch' || (event.type === 'execution_stop_requested' && event.execution_id === bossSessionId)));
+          const cancelled = current?.primary_session_id !== bossSessionId || current?.status === 'archived' || tasksDb.listEvents(taskId).some((event) => event.event_id > integrationEventId && (event.type === 'scheduler_paused' || event.type === 'agent_switch' || (event.type === 'execution_stop_requested' && (event.execution_id === bossSessionId || event.execution_id === activeReviewSessionId))));
           if (cancelled) throw new AppError('整合已取消。', { code: 'INTEGRATION_CANCELLED', statusCode: 409 });
         };
         assertStillActive();
         if (result.error || !result.started) throw new Error(result.error ?? 'Boss 审查未启动');
-        const history = await dependencies.fetchHistory(bossSessionId, { limit: null });
+        const history = await dependencies.fetchHistory(activeReviewSessionId, { limit: null });
         assertStillActive();
         const text = lastAssistantText(history.messages) ?? '';
         const review = JSON.parse(text.replace(/^\s*```(?:json)?\s*/i, '').replace(/\s*```\s*$/, '')) as { approvedWorkItems?: string[]; rework?: Array<{ workItemId: string; feedback: string }>; summary?: string };
@@ -2451,7 +2527,7 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
             workItemsDb.updateWorkItemDelivery({ workItemId: item.work_item_id, status: 'failed', summary: item.delivery_summary, files: item.delivery_files, tests: item.delivery_tests, risks: item.delivery_risks, blockers: requested.feedback });
             recordEvent({ taskId, workItemId: item.work_item_id, type: 'work_item_changes_requested', payload: { feedback: requested.feedback } });
           }
-          recordEvent({ taskId, executionId: bossSessionId, type: 'integration_rework_required', payload: review });
+          recordEvent({ taskId, executionId: activeReviewSessionId, type: 'integration_rework_required', payload: review });
           return;
         }
         if (new Set(review.approvedWorkItems).size !== items.length) throw new Error('Boss 尚未验收全部工作单');
@@ -2574,4 +2650,6 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
       return recovered;
     },
   };
+  autoIntegrate = (taskId) => service.integrateTask(taskId);
+  return service;
 }

@@ -6,7 +6,7 @@ import { getConnection, projectsDb, sessionsDb, taskRoleRequirementsDb, taskRole
 import type { TaskRoleRequirementRow, TaskRoleRow } from '@/modules/database/index.js';
 import { providerModelsService, providerQuotaService, providerTokenUsageService, credentialProfilesService, sessionsService } from '@/modules/providers/index.js';
 import { workItemsService } from '@/modules/tasks/work-items.module.js';
-import { ROLE_ANIMALS, ROLE_PRESETS, normalizeDisciplines, readTaskRoleSnapshot, roleAgentChain } from '@/modules/tasks/role-presets.js';
+import { ROLE_ANIMALS, ROLE_PRESETS, leadRole, normalizeDisciplines, readTaskRoleSnapshot, roleAgentChain } from '@/modules/tasks/role-presets.js';
 import {
   chatRunRegistry,
   isExternalSessionBusy,
@@ -231,10 +231,6 @@ function normalizeRole(input: RoleInput, current?: TaskRoleRow): Omit<TaskRoleRo
     disciplines: JSON.stringify(disciplines),
     work_core_count: workCoreCount, max_concurrency: maxConcurrency,
   };
-}
-
-function leadRole(roles: TaskRoleTemplate[]): TaskRoleTemplate | undefined {
-  return [...roles].reverse().find((role) => role.kind === 'boss' || role.kind === 'solo');
 }
 
 function goalWithLeadRole(goal: string | null, roles: TaskRoleTemplate[]): string | null {
@@ -1415,7 +1411,7 @@ export function createTasksService(overrides: { prepareTarget?: typeof sessionsS
         : catalog.find((role) => role.kind === 'solo' && role.provider === execution.provider && role.model === execution.model);
       const authorRole = recordedRole ?? (workItem ? task.selectedRoles.find((role) => role.roleId === workItem.roleId) : joinedRole ?? legacyRole ?? leadRole(task.selectedRoles));
       const credentialKind = readExecutionCredentialKind(execution);
-      let stage: 'planning' | 'review' | 'validation' | null = execution.role === 'planner' ? 'planning' : null;
+      let stage: 'planning' | 'review' | 'validation' | null = execution.role === 'planner' ? 'planning' : execution.role === 'reviewer' ? 'review' : execution.role === 'validator' ? 'validation' : null;
       let lastUserTime = Number.NEGATIVE_INFINITY;
       return messages.sort((a, b) => (Date.parse(a.timestamp) || 0) - (Date.parse(b.timestamp) || 0)).flatMap((message): TaskHistoryMessage[] => {
         const content = message.content ?? '';
@@ -1593,10 +1589,29 @@ export function createTasksService(overrides: { prepareTarget?: typeof sessionsS
     if (normalized.permissionMode) tasksDb.setTaskPermissionMode(taskId, normalized.permissionMode);
     const worker = input.workItemId ? task.workItems.find((item) => item.workItemId === input.workItemId) : task.workItems.find((item) => item.assigneeSessionId === input.sessionId);
     if (input.workItemId && !worker) throw new AppError('工作单不属于当前任务。', { code: 'INVALID_TASK_WORK_ITEM', statusCode: 400 });
-    const targetSessionId = worker?.assigneeSessionId ?? input.sessionId ?? task.primarySessionId;
-    if (input.decisionEventId !== undefined && (worker || targetSessionId !== task.primarySessionId)) throw new AppError('待决策问题必须回复给当前负责人。', { code: 'INVALID_TASK_DECISION', statusCode: 400 });
-    const target = task.executions.find((entry) => entry.sessionId === targetSessionId);
-    if (!worker && (!target || targetSessionId !== task.primarySessionId)) throw new AppError('请向当前主 Agent 发送要求。', { code: 'TASK_EXECUTION_INACTIVE', statusCode: 409 });
+    let targetSessionId = input.decisionEventId !== undefined
+      ? task.primarySessionId
+      : (worker?.assigneeSessionId ?? input.sessionId ?? task.primarySessionId);
+    if (input.decisionEventId !== undefined && worker) {
+      throw new AppError('待决策问题必须回复给当前负责人。', { code: 'INVALID_TASK_DECISION', statusCode: 400 });
+    }
+    let target = task.executions.find((entry) => entry.sessionId === targetSessionId);
+    if (!target && !worker && task.primarySessionId) {
+      const primarySession = sessionsDb.getSessionById(task.primarySessionId);
+      if (primarySession) {
+        tasksDb.assignSessionToTask(task.primarySessionId, taskId, primarySession.role || 'main');
+        if (primarySession.isArchived) sessionsDb.updateSessionIsArchived(task.primarySessionId, false);
+        task = this.getTaskView(taskId);
+        target = task.executions.find((entry) => entry.sessionId === task.primarySessionId);
+        targetSessionId = task.primarySessionId;
+      }
+    }
+    if (!worker && input.decisionEventId === undefined && input.sessionId && input.sessionId !== task.primarySessionId) {
+      throw new AppError('请向当前主 Agent 发送要求。', { code: 'TASK_EXECUTION_INACTIVE', statusCode: 409 });
+    }
+    if (!worker && !target) {
+      throw new AppError('当前主 Agent 会话不可用，请稍后重试。', { code: 'TASK_EXECUTION_INACTIVE', statusCode: 409 });
+    }
     const queueMessage = (reason: Pick<TaskMessageResult, 'queueReason' | 'blockedBy'> = {}): TaskMessageResult => {
       if (task.status === 'completed') tasksDb.setTaskStatus(taskId, 'active');
       tasksDb.recordEvent({ taskId, executionId: targetSessionId, workItemId: worker?.workItemId, type: 'message_queued', payload: { content: cleanContent, attachments, userId: input.userId, sessionId: input.sessionId ?? null, mode: input.mode, autoAssignRoles: input.autoAssignRoles === true, ...(input.decisionEventId !== undefined ? { decisionEventId: input.decisionEventId } : {}), envelope: normalized.envelope, ...reason } });
@@ -1604,7 +1619,7 @@ export function createTasksService(overrides: { prepareTarget?: typeof sessionsS
       return { started: false, queued: true, ...reason };
     };
     const busy = worker ? worker.isRunning : Boolean(sendingProjects.has(task.projectPath ?? taskId) || scheduler.isTaskBusy(taskId) || task.bossStatus !== 'idle' || (input.autoAssignRoles && task.workItems.some((item) => item.isRunning)));
-    if (input.mode === 'queue' || (input.mode === 'steer' && busy)) {
+    if (input.mode === 'queue' || (input.mode === 'steer' && busy) || (input.decisionEventId !== undefined && busy)) {
       if (input.mode === 'steer' && input.decisionEventId === undefined && !input.autoAssignRoles && !attachments.length && target && targetSessionId && runtime.steer && await runtime.steer(target.provider, targetSessionId, cleanContent).catch(() => false)) {
         tasksDb.recordEvent({ taskId, executionId: targetSessionId, workItemId: worker?.workItemId, type: 'user_message', payload: { content: cleanContent, attachments, mode: 'steer', envelope: normalized.envelope } });
         return { started: true, steered: true };
@@ -1625,7 +1640,7 @@ export function createTasksService(overrides: { prepareTarget?: typeof sessionsS
     let dispatched = false;
     try {
     if (task.status === 'archived') throw new AppError('请先恢复归档任务。', { code: 'TASK_ARCHIVED', statusCode: 409 });
-    let sessionId = input.sessionId ?? task.primarySessionId;
+    let sessionId = input.decisionEventId !== undefined ? task.primarySessionId : (input.sessionId ?? task.primarySessionId);
     let execution = task.executions.find((entry) => entry.sessionId === sessionId);
     if (!execution || !sessionId) throw new AppError('Execution is not part of this task.', { code: 'INVALID_TASK_EXECUTION', statusCode: 400 });
     if (execution.role === 'worker') throw new AppError('员工执行由工作单管理，请使用返工操作提交要求。', { code: 'WORKER_MESSAGE_REQUIRES_REWORK', statusCode: 409 });
@@ -1872,7 +1887,7 @@ export function createTasksService(overrides: { prepareTarget?: typeof sessionsS
       });
     }
 
-    const executions: TaskExecutionView[] = tasksDb.listExecutionSessions(taskId).map((execution) => ({
+    let executions: TaskExecutionView[] = tasksDb.listExecutionSessions(taskId).map((execution) => ({
       sessionId: execution.session_id,
       credentialId: execution.open_code_server_id?.startsWith('credential:') ? execution.open_code_server_id.slice('credential:'.length) : null,
       openCodeServerId: execution.open_code_server_id,
@@ -1886,6 +1901,50 @@ export function createTasksService(overrides: { prepareTarget?: typeof sessionsS
       createdAt: execution.created_at,
       updatedAt: execution.updated_at,
     }));
+
+    const hasPrimaryExecution = executions.some((entry) => entry.sessionId === task.primary_session_id);
+    if (task.primary_session_id && !hasPrimaryExecution) {
+      const primarySession = sessionsDb.getSessionById(task.primary_session_id);
+      if (primarySession) {
+        if (primarySession.task_id !== taskId || primarySession.isArchived) {
+          tasksDb.assignSessionToTask(task.primary_session_id, taskId, primarySession.role || 'main');
+          if (primarySession.isArchived) sessionsDb.updateSessionIsArchived(task.primary_session_id, false);
+        }
+        executions = tasksDb.listExecutionSessions(taskId).map((execution) => ({
+          sessionId: execution.session_id,
+          credentialId: execution.open_code_server_id?.startsWith('credential:') ? execution.open_code_server_id.slice('credential:'.length) : null,
+          openCodeServerId: execution.open_code_server_id,
+          provider: execution.provider as LLMProvider,
+          title: execution.custom_name?.trim() || execution.session_id,
+          model: execution.model,
+          effort: execution.effort,
+          fastMode: null,
+          role: execution.role,
+          isPrimary: execution.session_id === task.primary_session_id,
+          createdAt: execution.created_at,
+          updatedAt: execution.updated_at,
+        }));
+      } else {
+        task.primary_session_id = null;
+      }
+    }
+
+    if (!task.primary_session_id && executions.length > 0) {
+      const latestHandoff = tasksDb.getLatestHandoff(taskId);
+      const handoffTarget = latestHandoff ? executions.find((e) => e.sessionId === latestHandoff.to_session_id) : null;
+      const fallback = handoffTarget
+        ?? executions.find((entry) => entry.role === 'main' || entry.role === 'execution' || entry.role === 'planner')
+        ?? executions.find((entry) => entry.role !== 'worker')
+        ?? executions[0];
+      if (fallback) {
+        tasksDb.setTaskPrimary(taskId, fallback.sessionId, fallback.provider);
+        task.primary_session_id = fallback.sessionId;
+        task.provider = fallback.provider;
+        for (const entry of executions) {
+          entry.isPrimary = entry.sessionId === fallback.sessionId;
+        }
+      }
+    }
 
     const pendingDecisionIds = scheduler.getPendingDecisionIds(taskId);
     const timeline: TaskTimelineEntry[] = tasksDb.listEvents(taskId).map((event) => ({

@@ -16,6 +16,7 @@ import LazyMessageRow from '@/modules/chat/transcript/LazyMessageRow';
 import MessageComponent from '@/modules/chat/transcript/MessageComponent';
 import ProviderSelectionEmptyState from '@/modules/chat/transcript/ProviderSelectionEmptyState';
 import ToolGroupContainer from '@/modules/chat/transcript/ToolGroupContainer';
+import { HistoryLoadStatus } from '@/modules/chat/transcript/HistoryLoadStatus';
 import ChatExportMenu from '@/modules/chat/transcript/ChatExportMenu';
 import { useDeviceSettings } from '@/shared/hooks/useDeviceSettings';
 
@@ -31,6 +32,11 @@ type ChatMessagesPaneProps = {
   onWheel: () => void;
   onTouchMove: () => void;
   isLoadingSessionMessages: boolean;
+  isLoadingHistory?: boolean;
+  historyLoadError?: string | null;
+  hasMoreMessages?: boolean;
+  retryHistoryLoad?: () => void;
+  loadMoreHistory?: () => void;
   /** True while the viewed session has an active provider run in flight. */
   isProcessing?: boolean;
   /** True while ChatComposer's floating activity/stop tab is rendered above the input. */
@@ -88,6 +94,11 @@ function ChatMessagesPane({
   onWheel,
   onTouchMove,
   isLoadingSessionMessages,
+  isLoadingHistory = false,
+  historyLoadError,
+  hasMoreMessages = false,
+  retryHistoryLoad,
+  loadMoreHistory,
   isProcessing = false,
   hasActivityIndicator = false,
   chatMessages,
@@ -173,82 +184,111 @@ function ChatMessagesPane({
     return null;
   }, [chatMessages, runFailure]);
 
+  const hasHistoryStatus = isLoadingHistory || isLoadingSessionMessages || Boolean(historyLoadError) || hasMoreMessages;
+
   return (
-    <div
-      ref={scrollContainerRef}
-      onWheel={onWheel}
-      onTouchMove={onTouchMove}
-      className={`chat-messages-pane relative min-h-0 flex-1 overflow-y-auto overflow-x-hidden pt-3 sm:pt-4 ${
-        hasActivityIndicator ? 'pb-12 sm:pb-14' : 'pb-3 sm:pb-4'
-      }`}
-    >
-      {chatMessages.length > 0 && (
-        <div className="pointer-events-none sticky right-4 top-3 z-10 mb-2 flex justify-end sm:px-4">
-          <div className="pointer-events-auto">
-            <ChatExportMenu
-              messages={chatMessages}
-              sessionTitle={selectedSession?.summary || selectedSession?.title}
-              provider={provider}
-              selectedProject={selectedProject}
-              createDiff={createDiff}
-              onLoadFullTranscript={onLoadFullTranscript}
-            />
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div
+        ref={scrollContainerRef}
+        onWheel={onWheel}
+        onTouchMove={onTouchMove}
+        className={`chat-messages-pane relative min-h-0 flex-1 overflow-y-auto overflow-x-hidden pt-3 sm:pt-4 ${
+          hasActivityIndicator && !hasHistoryStatus ? 'pb-12 sm:pb-14' : 'pb-3 sm:pb-4'
+        }`}
+      >
+        {chatMessages.length > 0 && (
+          <div className="pointer-events-none sticky right-4 top-3 z-10 mb-2 flex justify-end sm:px-4">
+            <div className="pointer-events-auto">
+              <ChatExportMenu
+                messages={chatMessages}
+                sessionTitle={selectedSession?.summary || selectedSession?.title}
+                provider={provider}
+                selectedProject={selectedProject}
+                createDiff={createDiff}
+                onLoadFullTranscript={onLoadFullTranscript}
+              />
+            </div>
           </div>
-        </div>
-      )}
-      <div className="mx-auto w-full max-w-[54.25rem] space-y-3 px-4 sm:space-y-4">
-      {(isLoadingSessionMessages || isProcessing) && chatMessages.length === 0 ? (
-        <div className="mt-8 text-center text-gray-500 dark:text-gray-400">
-          <div className="flex items-center justify-center space-x-2">
-            <div className="h-4 w-4 animate-spin rounded-full border-b-2 border-gray-400" />
-            <p>{t('session.loading.sessionMessages')}</p>
+        )}
+        <div className="mx-auto w-full max-w-[54.25rem] space-y-3 px-4 sm:space-y-4">
+        {(isLoadingSessionMessages || isProcessing) && chatMessages.length === 0 ? (
+          <div className="mt-8 text-center text-gray-500 dark:text-gray-400">
+            <div className="flex items-center justify-center space-x-2">
+              <div className="h-4 w-4 animate-spin rounded-full border-b-2 border-gray-400" />
+              <p>{t('session.loading.sessionMessages')}</p>
+            </div>
           </div>
-        </div>
-      ) : chatMessages.length === 0 ? (
-        <ProviderSelectionEmptyState
-          selectedSession={selectedSession}
-          currentSessionId={currentSessionId}
-          provider={provider}
-          setProvider={setProvider}
-          textareaRef={textareaRef}
-          providerModels={providerModels}
-          setProviderModel={setProviderModel}
-          providerModelCatalog={providerModelCatalog}
-          providerModelActions={providerModelActions}
-          providerModelsLoading={providerModelsLoading}
-          tasksEnabled={tasksEnabled}
-          isTaskMasterInstalled={isTaskMasterInstalled}
-          onShowAllTasks={onShowAllTasks}
-          setInput={setInput}
-        />
-      ) : (
-        <>
-          {(() => {
-            let prevMessage: ChatMessage | null = null;
-            const rowCount = groupedVisibleMessages.length;
+        ) : chatMessages.length === 0 ? (
+          <ProviderSelectionEmptyState
+            selectedSession={selectedSession}
+            currentSessionId={currentSessionId}
+            provider={provider}
+            setProvider={setProvider}
+            textareaRef={textareaRef}
+            providerModels={providerModels}
+            setProviderModel={setProviderModel}
+            providerModelCatalog={providerModelCatalog}
+            providerModelActions={providerModelActions}
+            providerModelsLoading={providerModelsLoading}
+            tasksEnabled={tasksEnabled}
+            isTaskMasterInstalled={isTaskMasterInstalled}
+            onShowAllTasks={onShowAllTasks}
+            setInput={setInput}
+          />
+        ) : (
+          <>
+            {(() => {
+              let prevMessage: ChatMessage | null = null;
+              const rowCount = groupedVisibleMessages.length;
 
-            return groupedVisibleMessages.map((item, index) => {
-              // Rows near the tail mount their content on first commit so the
-              // initial scroll-to-bottom measures real heights; older rows
-              // start as placeholders and mount when scrolled toward.
-              const initiallyNearViewport = index >= rowCount - INITIAL_MOUNTED_TAIL_ROWS;
+              return groupedVisibleMessages.map((item, index) => {
+                // Rows near the tail mount their content on first commit so the
+                // initial scroll-to-bottom measures real heights; older rows
+                // start as placeholders and mount when scrolled toward.
+                const initiallyNearViewport = index >= rowCount - INITIAL_MOUNTED_TAIL_ROWS;
 
-              if (isToolGroupItem(item)) {
-                const groupPrevMessage = prevMessage;
-                prevMessage = item.messages[item.messages.length - 1] || prevMessage;
+                if (isToolGroupItem(item)) {
+                  const groupPrevMessage = prevMessage;
+                  prevMessage = item.messages[item.messages.length - 1] || prevMessage;
+
+                  return (
+                    <LazyMessageRow
+                      key={`tool-group-${getMessageKey(item.messages[0])}`}
+                      lazyRows={lazyRows}
+                      timestamp={item.timestamp}
+                      initiallyNearViewport={initiallyNearViewport}
+                    >
+                      <ToolGroupContainer
+                        group={item}
+                        prevMessage={groupPrevMessage}
+                        createDiff={createDiff}
+                        getMessageKey={getMessageKey}
+                        onFileOpen={onFileOpen}
+                        onShowSettings={onShowSettings}
+                        onGrantToolPermission={onGrantToolPermission}
+                        showRawParameters={showRawParameters}
+                        showThinking={showThinking}
+                        selectedProject={selectedProject}
+                        provider={provider}
+                      />
+                    </LazyMessageRow>
+                  );
+                }
+
+                const messagePrevMessage = prevMessage;
+                prevMessage = item;
 
                 return (
                   <LazyMessageRow
-                    key={`tool-group-${getMessageKey(item.messages[0])}`}
+                    key={getMessageKey(item)}
                     lazyRows={lazyRows}
                     timestamp={item.timestamp}
                     initiallyNearViewport={initiallyNearViewport}
                   >
-                    <ToolGroupContainer
-                      group={item}
-                      prevMessage={groupPrevMessage}
+                    <MessageComponent
+                      message={item}
+                      prevMessage={messagePrevMessage}
                       createDiff={createDiff}
-                      getMessageKey={getMessageKey}
                       onFileOpen={onFileOpen}
                       onShowSettings={onShowSettings}
                       onGrantToolPermission={onGrantToolPermission}
@@ -256,45 +296,29 @@ function ChatMessagesPane({
                       showThinking={showThinking}
                       selectedProject={selectedProject}
                       provider={provider}
+                      onEditMessage={onEditMessage}
+                      onForkFromMessage={onForkFromMessage}
+                      onResendMessage={onResendMessage}
+                      resendFailure={item === resendableUserMessage ? runFailure : undefined}
+                      compactToolDetails={isMobile}
+                      suppressedAsyncQuestionId={suppressedAsyncQuestionId}
                     />
                   </LazyMessageRow>
                 );
-              }
-
-              const messagePrevMessage = prevMessage;
-              prevMessage = item;
-
-              return (
-                <LazyMessageRow
-                  key={getMessageKey(item)}
-                  lazyRows={lazyRows}
-                  timestamp={item.timestamp}
-                  initiallyNearViewport={initiallyNearViewport}
-                >
-                  <MessageComponent
-                    message={item}
-                    prevMessage={messagePrevMessage}
-                    createDiff={createDiff}
-                    onFileOpen={onFileOpen}
-                    onShowSettings={onShowSettings}
-                    onGrantToolPermission={onGrantToolPermission}
-                    showRawParameters={showRawParameters}
-                    showThinking={showThinking}
-                    selectedProject={selectedProject}
-                    provider={provider}
-                    onEditMessage={onEditMessage}
-                    onForkFromMessage={onForkFromMessage}
-                    onResendMessage={onResendMessage}
-                    resendFailure={item === resendableUserMessage ? runFailure : undefined}
-                    compactToolDetails={isMobile}
-                    suppressedAsyncQuestionId={suppressedAsyncQuestionId}
-                  />
-                </LazyMessageRow>
-              );
-            });
-          })()}
-        </>
-      )}
+              });
+            })()}
+          </>
+        )}
+        </div>
+      </div>
+      <div className={hasActivityIndicator && hasHistoryStatus ? 'shrink-0 pb-12 sm:pb-14' : 'shrink-0'}>
+        <HistoryLoadStatus
+          loading={isLoadingHistory || isLoadingSessionMessages}
+          error={historyLoadError}
+          hasMore={hasMoreMessages}
+          onRetry={() => retryHistoryLoad?.()}
+          onLoadMore={() => loadMoreHistory?.()}
+        />
       </div>
     </div>
   );

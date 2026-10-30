@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -36,6 +37,89 @@ export const ANTIGRAVITY_APP_BUNDLE = '/Applications/Antigravity.app';
 
 /** Model tiers the Antigravity Agent API accepts. */
 export type AntigravityModelTier = 'flash_lite' | 'flash' | 'pro';
+
+const ANTIGRAVITY_MODEL_MAP: Record<string, string> = {
+  'gemini-3.8-flash-high': 'Gemini 3.8 Flash (High)',
+  'gemini-3.8-flash-medium': 'Gemini 3.8 Flash (Medium)',
+  'gemini-3.8-pro-high': 'Gemini 3.8 Pro (High)',
+  'claude-opus-4-6-thinking': 'Claude Opus 4.6 (Thinking)',
+  'claude-sonnet-4-6-thinking': 'Claude Sonnet 4.6 (Thinking)',
+  'claude-sonnet-4-6': 'Claude Sonnet 4.6 (Thinking)',
+};
+
+/** Maps any Antigravity model name to a CLI-accepted tier ('flash' | 'pro' | 'flash_lite'). */
+export function modelToAntigravityTier(model?: string | null): AntigravityModelTier {
+  if (!model) return 'flash';
+  const lower = model.toLowerCase();
+  if (lower.includes('lite') || lower === 'flash_lite') return 'flash_lite';
+  if (lower.includes('pro') || lower.includes('opus') || lower.includes('sonnet') || lower === 'pro') return 'pro';
+  return 'flash';
+}
+
+/** Reads the active model for an Antigravity conversation from its transcript or DB. */
+export function readAntigravitySessionModel(conversationId: string): string | null {
+  const trimmedId = conversationId.trim();
+  if (!trimmedId) return null;
+
+  // 1. Check brain/<conversationId>/.system_generated/logs/transcript.jsonl
+  const transcriptPath = path.join(
+    antigravityHomeDir(),
+    'brain',
+    trimmedId,
+    '.system_generated',
+    'logs',
+    'transcript.jsonl',
+  );
+  try {
+    if (fs.existsSync(transcriptPath)) {
+      const fd = fs.openSync(transcriptPath, 'r');
+      const buffer = Buffer.alloc(64 * 1024);
+      const bytesRead = fs.readSync(fd, buffer, 0, buffer.length, 0);
+      fs.closeSync(fd);
+      const chunk = buffer.toString('utf8', 0, bytesRead);
+      const match = /The user changed setting `Model Selection` from [^`]+ to ([^`\n]+?)\. No need to/.exec(chunk);
+      if (match?.[1]?.trim()) {
+        return match[1].trim();
+      }
+    }
+  } catch {
+    // Fall through to sqlite check
+  }
+
+  // 2. Check conversations/<conversationId>.db
+  const dbPath = path.join(antigravityHomeDir(), 'conversations', `${trimmedId}.db`);
+  try {
+    if (fs.existsSync(dbPath)) {
+      const db = new Database(dbPath, { readonly: true, fileMustExist: true });
+      try {
+        const rows = db.prepare('SELECT data FROM gen_metadata ORDER BY idx DESC LIMIT 10').all() as Array<{ data: Buffer }>;
+        for (const row of rows) {
+          if (row.data) {
+            const str = row.data.toString('binary');
+            const matches = str.match(/(?:claude-[a-z0-9-]+|gemini-[a-z0-9.-]+)/g);
+            if (matches) {
+              for (const name of matches) {
+                if (
+                  !name.endsWith('.ts') &&
+                  !name.endsWith('.js') &&
+                  !['test', 'code', 'sdk', 'auth', 'icon', 'sessions', 'cli'].some((k) => name.includes(k))
+                ) {
+                  return ANTIGRAVITY_MODEL_MAP[name] ?? name;
+                }
+              }
+            }
+          }
+        }
+      } finally {
+        db.close();
+      }
+    }
+  } catch {
+    // Ignore read errors
+  }
+
+  return null;
+}
 
 /** A reachable language-server HTTP endpoint plus its CSRF token. */
 export type AntigravityConnection = {
@@ -485,15 +569,16 @@ function readWorkspaceUris(value: unknown): string[] {
 /** Starts a new Antigravity conversation and returns its id. */
 export async function startAntigravityConversation(input: {
   prompt: string;
-  model: AntigravityModelTier;
+  model: string | AntigravityModelTier;
   title: string;
   projectId: string;
   workspacePath: string;
   connection: AntigravityConnection;
 }): Promise<string> {
+  const tier = modelToAntigravityTier(input.model);
   const args = [
     'new-conversation',
-    `--model=${input.model}`,
+    `--model=${tier}`,
     `--title=${sanitizeTitle(input.title)}`,
     '--',
     input.prompt,

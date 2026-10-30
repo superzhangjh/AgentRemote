@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { agentKindFor } from '@/modules/agent-office/modals/AgentIcon';
 import { AnimalAvatar } from '@/modules/agent-office/modals/AnimalAvatar';
 import { roleDisplayName } from '@/shared/utils';
@@ -51,11 +52,10 @@ type EventCardActions = {
   onMerge?: (workItemId: string) => void;
   onRetry?: (workItemId: string) => void;
   onOpenRecords?: () => void;
-  onDecision?: (eventId: number, reply: string) => void;
 };
 
-/** Used by AgentOfficeRoute to render one persisted timeline milestone as a chat bubble card. */
-export function OfficeEventCard({ event, task, credentials = [], disabled, decisionPending = false, runtimeNotice, onAction }: { event: TaskTimelineEntry; task: TaskView; credentials?: CredentialProfile[]; disabled: boolean; decisionPending?: boolean; runtimeNotice?: string; onAction: EventCardActions }) {
+/** Used by AgentOfficeRoute and OfficeDecisionPager to render timeline milestones and the current decision question. */
+export function OfficeEventCard({ event, task, credentials = [], disabled, decisionPending = false, decisionStatus, decisionForm, runtimeNotice, onAction }: { event: TaskTimelineEntry; task: TaskView; credentials?: CredentialProfile[]; disabled: boolean; decisionPending?: boolean; decisionStatus?: string; decisionForm?: ReactNode; runtimeNotice?: string; onAction: EventCardActions }) {
   const item: WorkItemView | undefined = event.workItemId ? task.workItems.find((entry) => entry.workItemId === event.workItemId) : undefined;
   const owner: TaskRoleTemplate | undefined = item
     ? task.selectedRoles?.find((role) => item.roleId ? role.roleId === item.roleId : role.kind === 'worker' && role.name === item.title)
@@ -63,7 +63,7 @@ export function OfficeEventCard({ event, task, credentials = [], disabled, decis
   const name = roleDisplayName(owner, item?.title ?? (owner?.kind === 'solo' || !owner?.kind ? 'Boss' : owner?.name ?? '任务'));
   const brand = agentKindFor({ credentials, provider: (item?.provider ?? owner?.provider ?? task.provider) as LLMProvider | null, credentialId: item?.credentialId ?? owner?.credentialId });
   // Integration events arrive without a work item but still belong to the lead's review work.
-  const label = EVENT_LABELS[event.type] ?? event.type.replace(/_/g, ' ');
+  const label = EVENT_LABELS[event.type] ?? (event.payload?.requiresDecision === true ? '负责人提出待处理问题' : event.type.replace(/_/g, ' '));
   const recordPayload = event.type === 'work_record_saved' ? (event.payload ?? {}) as { recordId?: string; title?: string; tags?: unknown; employeeName?: string; vaultPath?: string } : null;
   const integrationPayload = event.type === 'integration_completed' ? (event.payload ?? {}) as { summary?: string; status?: string } : null;
   const recordTags = Array.isArray(recordPayload?.tags) ? recordPayload!.tags.filter((tag): tag is string => typeof tag === 'string') : [];
@@ -92,12 +92,12 @@ export function OfficeEventCard({ event, task, credentials = [], disabled, decis
       {integrationPayload?.summary && <p className="office-event-goal">{integrationPayload.summary}</p>}
       {coordination && !decision && typeof coordinationMessage === 'string' && <p className="office-event-goal">{coordinationMessage}</p>}
       {decision && <div className="office-event-decision">
-        <strong className="office-event-decision-status">{decisionPending ? '等待你处理' : '已进入后续处理'}</strong>
+        <strong className="office-event-decision-status">{decisionStatus ?? (decisionPending ? '等待你处理' : '已进入后续处理')}</strong>
         {runtimeNotice && decisionPending && <div role="status">{runtimeNotice}</div>}
+        {decisionPending && <p><b>问题</b><span>「{decisionSubject}」接下来如何处理？</span></p>}
         <p><b>原因</b><span>{reason || '负责人暂时无法自行解决，需要你确认处理方式。'}</span></p>
         <p><b>影响</b><span>{impact}</span></p>
-        {suggestions.length > 0 && <div><b>建议处理</b><ul>{suggestions.map((suggestion, index) => <li key={`${index}:${suggestion}`}>{decisionPending && onAction.onDecision ? <button type="button" className="office-decision-option" disabled={disabled} aria-label={`使用建议 ${index + 1} 回复`} onClick={() => onAction.onDecision!(event.eventId, `关于「${decisionSubject}」的待处理问题，我的决策是：${suggestion}`)}><span>{suggestion}</span><small>填入回复</small></button> : <span>{suggestion}</span>}</li>)}</ul></div>}
-        {decisionPending && onAction.onDecision && <div className="office-actions"><button type="button" disabled={disabled} onClick={() => onAction.onDecision!(event.eventId, `关于「${decisionSubject}」的待处理问题，我的决策是：`)}>回复我的决定</button><small>仅填入草稿，确认后发送给负责人。</small></div>}
+        {decisionForm ?? (suggestions.length > 0 && <div><b>建议处理</b><ul>{suggestions.map((suggestion, index) => <li key={`${index}:${suggestion}`}><span>{suggestion}</span></li>)}</ul></div>)}
       </div>}
       {item?.delivery && (event.type === 'work_item_delivered' || (event.type === 'work_item_retried' && item.delivery)) && <div className="office-event-delivery">
         <div className="office-delivery-banner">

@@ -308,49 +308,36 @@ test('opencode runtime streams a new session through the server SDK', async () =
   }
 });
 
-test('opencode runtime emits exactly one terminal completion when the server repeats terminal events', async () => {
+test('OpenCode reports actual model, retry and tool progress through status events', async () => {
   const stub = await startServerStub();
   const messages: Array<Record<string, unknown>> = [];
   try {
     await withServerEnv(stub.url, async () => {
-      const runPromise = opencodeRuntime.run('Hi', { cwd: '/tmp' }, createWriter(messages), runtimeContext);
-      await stub.waitForEventStream();
-      // The first terminal event settles the turn; a repeated idle and a late
-      // error must not add a second completion or turn the success into a failure.
-      stub.pushEvent({ type: 'session.idle', properties: { sessionID: 'ses_live' } });
-      stub.pushEvent({ type: 'session.idle', properties: { sessionID: 'ses_live' } });
-      stub.pushEvent({ type: 'session.error', properties: { sessionID: 'ses_live', error: { message: 'late failure' } } });
-      await runPromise;
-
-      const completes = messages.filter((message) => message.kind === 'complete');
-      assert.equal(completes.length, 1);
-      assert.equal(completes[0]?.exitCode, 0);
-      assert.equal(messages.some((message) => message.kind === 'error'), false);
+      const run = opencodeRuntime.run('Hi', { cwd: '/tmp', openCodeServerId: 'configured' }, createWriter(messages), runtimeContext);
+      await stub.waitForPrompt();
+      assert.equal(messages.some((message) => message.kind === 'status' && /正在思考|正在执行/.test(String(message.text))), false);
+      const pushStatus = (status: Record<string, unknown>) => stub.pushEvent({ type: 'session.status', properties: { sessionID: 'ses_live', status } });
+      pushStatus({ type: 'retry', attempt: 2, message: 'Rate limit exceeded', next: Date.now() + 1000 });
+      pushStatus({ type: 'busy' });
+      stub.pushEvent({ type: 'message.part.updated', properties: { sessionID: 'ses_live', part: { id: 'part-reasoning', sessionID: 'ses_live', messageID: 'msg-1', type: 'reasoning', text: 'Thinking' } } });
+      for (const status of ['running', 'completed']) {
+        stub.pushEvent({ type: 'message.part.updated', properties: { sessionID: 'ses_live', part: { id: 'part-tool', sessionID: 'ses_live', messageID: 'msg-1', type: 'tool', tool: 'shell', state: { status } } } });
+      }
+      pushStatus({ type: 'idle' });
+      await run;
+      const statuses = messages.filter((message) => message.kind === 'status').map((message) => String(message.text));
+      for (const text of [
+        '正在向 OpenCode 提交消息，尚未确认开始执行',
+        '消息已提交，等待 OpenCode 响应',
+        'OpenCode 模型请求重试（第 2 次）：Rate limit exceeded',
+        'OpenCode 正在等待模型响应',
+        'OpenCode 正在思考',
+        'OpenCode 正在执行 shell',
+        '工具已结束，等待 OpenCode 下一步响应',
+      ]) assert.ok(statuses.includes(text), `missing status ${text}: ${JSON.stringify(statuses)}`);
+      assert.ok(messages.some((message) => message.kind === 'complete' && message.exitCode === 0));
     });
-  } finally {
-    await stub.close();
-  }
-});
-
-test('opencode runtime reports one failed terminal completion when the server repeats an error', async () => {
-  const stub = await startServerStub();
-  const messages: Array<Record<string, unknown>> = [];
-  try {
-    await withServerEnv(stub.url, async () => {
-      const runPromise = opencodeRuntime.run('Hi', { cwd: '/tmp' }, createWriter(messages), runtimeContext);
-      await stub.waitForEventStream();
-      stub.pushEvent({ type: 'session.error', properties: { sessionID: 'ses_live', error: { message: 'model unavailable' } } });
-      stub.pushEvent({ type: 'session.error', properties: { sessionID: 'ses_live', error: { message: 'model unavailable' } } });
-      await assert.rejects(runPromise, /model unavailable/);
-
-      const completes = messages.filter((message) => message.kind === 'complete');
-      assert.equal(completes.length, 1);
-      assert.equal(completes[0]?.exitCode, 1);
-      assert.equal(messages.filter((message) => message.kind === 'error').length, 1);
-    });
-  } finally {
-    await stub.close();
-  }
+  } finally { await stub.close(); }
 });
 
 test('standard OpenCode reads actual context capacity and forwards selected effort variants', async () => {
@@ -747,4 +734,49 @@ test('OpenCode image delivery uses prompts for desktop services and native bytes
   assert.equal(resolveOpenCodeImageDelivery(cli, false), 'path');
   assert.equal(resolveOpenCodeImageDelivery(cli, true), 'native');
   assert.equal(resolveOpenCodeImageDelivery(cli, true, 'path'), 'path');
+});
+
+test('opencode runtime emits exactly one terminal completion when the server repeats terminal events', async () => {
+  const stub = await startServerStub();
+  const messages: Array<Record<string, unknown>> = [];
+  try {
+    await withServerEnv(stub.url, async () => {
+      const runPromise = opencodeRuntime.run('Hi', { cwd: '/tmp' }, createWriter(messages), runtimeContext);
+      await stub.waitForEventStream();
+      // The first terminal event settles the turn; a repeated idle and a late
+      // error must not add a second completion or turn the success into a failure.
+      stub.pushEvent({ type: 'session.idle', properties: { sessionID: 'ses_live' } });
+      stub.pushEvent({ type: 'session.idle', properties: { sessionID: 'ses_live' } });
+      stub.pushEvent({ type: 'session.error', properties: { sessionID: 'ses_live', error: { message: 'late failure' } } });
+      await runPromise;
+
+      const completes = messages.filter((message) => message.kind === 'complete');
+      assert.equal(completes.length, 1);
+      assert.equal(completes[0]?.exitCode, 0);
+      assert.equal(messages.some((message) => message.kind === 'error'), false);
+    });
+  } finally {
+    await stub.close();
+  }
+});
+
+test('opencode runtime reports one failed terminal completion when the server repeats an error', async () => {
+  const stub = await startServerStub();
+  const messages: Array<Record<string, unknown>> = [];
+  try {
+    await withServerEnv(stub.url, async () => {
+      const runPromise = opencodeRuntime.run('Hi', { cwd: '/tmp' }, createWriter(messages), runtimeContext);
+      await stub.waitForEventStream();
+      stub.pushEvent({ type: 'session.error', properties: { sessionID: 'ses_live', error: { message: 'model unavailable' } } });
+      stub.pushEvent({ type: 'session.error', properties: { sessionID: 'ses_live', error: { message: 'model unavailable' } } });
+      await assert.rejects(runPromise, /model unavailable/);
+
+      const completes = messages.filter((message) => message.kind === 'complete');
+      assert.equal(completes.length, 1);
+      assert.equal(completes[0]?.exitCode, 1);
+      assert.equal(messages.filter((message) => message.kind === 'error').length, 1);
+    });
+  } finally {
+    await stub.close();
+  }
 });
