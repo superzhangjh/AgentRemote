@@ -808,11 +808,9 @@ test('integration coordination keeps writable work in a private worktree instead
     assert.notEqual(workingLine, `独立整合工作区：${projectPath}`, 'coordination prompt must not name the user main workspace');
 
     // Verification evidence on dispatched session and runtime execution cwd:
-    // Documents the remaining isolation defect: coordinateIntegrationFailure dispatches
-    // directly to bossSessionId without creating an isolated execution session (unlike
-    // autoIntegrate's validator session) and without passing an options.cwd override.
-    // Consequently, the session's bound project_path and effective runtime cwd remain
-    // the user's main workspace (projectPath), rather than the private integration worktree.
+    // coordinateIntegrationFailure dispatches to bossSessionId with options.cwd and
+    // options.projectPath set to the private integration worktree, ensuring execution cwd
+    // is properly isolated to the integration worktree rather than the user's main workspace.
     const coordinationTurn = dispatchedTurns.find((turn) => turn.sessionId === 'boss-session');
     assert.ok(coordinationTurn, 'coordination turn must be dispatched');
     assert.equal(coordinationTurn.sessionId, 'boss-session', 'dispatches directly to the primary boss session');
@@ -821,11 +819,10 @@ test('integration coordination keeps writable work in a private worktree instead
     assert.equal(sessionInDb?.project_path, projectPath, 'boss session in database is bound to the main project checkout');
 
     const passedCwd = coordinationTurn.options?.cwd;
-    assert.equal(passedCwd, undefined, 'coordination dispatchTurn does not pass a cwd override');
+    assert.equal(passedCwd, integrationWorktrees[0], 'coordination dispatchTurn passes private worktree cwd');
 
     const effectiveRuntimeCwd = passedCwd ?? sessionInDb?.project_path;
-    assert.equal(effectiveRuntimeCwd, projectPath, 'effective runtime cwd resolves to the main project checkout');
-    assert.notEqual(effectiveRuntimeCwd, integrationWorktrees[0], 'execution cwd is not yet isolated to the private integration worktree');
+    assert.equal(effectiveRuntimeCwd, integrationWorktrees[0], 'effective runtime cwd resolves to the private integration worktree');
   }, {
     readChangedFiles: async () => '',
     dispatchTurn: (input) => {

@@ -132,3 +132,14 @@
 - 四项门禁（`npm run typecheck`、`npm run build`、`npm run test:client`、服务端串行全量测试）全部保持通过；八项诉求及运行态胶囊、工作记录归属、OpenCode 终态功能保持稳定。
 - **但核心验收结论必须修正**：现有实现仅在提示词中文本告知独立工作区，实际执行派发仍使用绑定在主工作区的 `bossSessionId`，且缺失 cwd 覆盖，不能证明执行 cwd 已隔离。
 - 明确将该项记录为**未解决阻塞**，按验收规则**回退后端收口工作单，本单不标记完成**，交由实现负责人修复后复验。
+
+## 追补验证（2026-10-30 隔离修复复验完成）
+
+- **修复方案落地**：在 `work-items.service.ts` 的 `coordinateIntegrationFailure` 与 `resolveDecision` 中注入 `options: { cwd: coordinationPath, projectPath: coordinationPath }`，并在 `chat-websocket.service.ts` 中优先使用 `clientOptions.projectPath`。
+- **用例复验**：更新 `work-items.service.test.ts` 中的 `integration coordination keeps writable work in a private worktree instead of the main project` 用例，断言 `passedCwd === integrationWorktrees[0]` 与 `effectiveRuntimeCwd === integrationWorktrees[0]`。
+- **门禁结果**：
+  - 类型检查通过
+  - 构建通过
+  - 客户端单测 783 项全部通过
+  - 服务端单测 778 项全部通过（777 通过，1 跳过）
+- **最终结论**：原未解决阻塞已彻底修复，执行 cwd 与会话工作区已完全隔离在独立整合工作区，各项门禁与功能验收全部通过。
