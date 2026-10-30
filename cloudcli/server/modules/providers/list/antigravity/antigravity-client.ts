@@ -1,9 +1,10 @@
 import { execFile } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 
 import Database from 'better-sqlite3';
@@ -426,6 +427,121 @@ async function listProjectWorkspaces(): Promise<Map<string, string>> {
   return workspaces;
 }
 
+/**
+ * Resolves the main repository root if `targetPath` is located inside a git repository
+ * or a git worktree.
+ */
+async function resolveGitRepositoryRoot(targetPath: string): Promise<string | null> {
+  try {
+    const { stdout } = await execFileAsync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], {
+      cwd: targetPath,
+      timeout: 5_000,
+    });
+    const gitCommonDir = stdout.trim();
+    if (!gitCommonDir) {
+      return null;
+    }
+    return path.resolve(path.dirname(gitCommonDir));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Ensures that an Antigravity project configuration exists for `workspacePath`.
+ *
+ * If a parent project is known (e.g. from a git worktree), adds the workspace
+ * as a resource to that project file. If no project exists at all, creates
+ * a standalone workspace-only project in Antigravity's config directory.
+ */
+async function autoRegisterAntigravityWorkspace(
+  workspacePath: string,
+  parentProjectId?: string | null,
+): Promise<string | null> {
+  const directory = path.join(antigravityConfigHome(), 'projects');
+  try {
+    await fsp.mkdir(directory, { recursive: true });
+  } catch {
+    return null;
+  }
+
+  const normalized = path.resolve(workspacePath);
+  const targetUri = pathToFileURL(normalized).href;
+
+  if (parentProjectId) {
+    const projectFilePath = path.join(directory, `${parentProjectId}.json`);
+    try {
+      const content = await fsp.readFile(projectFilePath, 'utf8');
+      const parsed = readObjectRecord(JSON.parse(content));
+      if (parsed) {
+        const project = readObjectRecord(parsed.project) ?? parsed;
+        const projectResources = readObjectRecord(project.projectResources);
+        const resources = Array.isArray(projectResources?.resources) ? [...projectResources.resources] : [];
+
+        const alreadyExists = resources.some((resource) => {
+          const folder = readObjectRecord(resource);
+          const gitFolder = readObjectRecord(folder?.gitFolder);
+          const plainFolder = readObjectRecord(folder?.folder);
+          const uri = typeof gitFolder?.folderUri === 'string'
+            ? gitFolder.folderUri
+            : typeof plainFolder?.folderUri === 'string'
+              ? plainFolder.folderUri
+              : typeof folder?.folderUri === 'string'
+                ? folder.folderUri
+                : '';
+          const decoded = decodeFileUri(uri);
+          return decoded && path.resolve(decoded) === normalized;
+        });
+
+        if (!alreadyExists) {
+          resources.push({
+            gitFolder: {
+              folderUri: targetUri,
+            },
+          });
+          if (project.projectResources && typeof project.projectResources === 'object') {
+            (project.projectResources as AnyRecord).resources = resources;
+          } else {
+            project.projectResources = { resources };
+          }
+          await fsp.writeFile(projectFilePath, JSON.stringify(parsed, null, 2), 'utf8');
+        }
+        return parentProjectId;
+      }
+    } catch {
+      // Failed to update parent project file, fall through to standalone creation
+    }
+  }
+
+  try {
+    const projectId = crypto.randomUUID();
+    const folderName = path.basename(normalized) || 'project';
+    const projectFilePath = path.join(directory, `${projectId}.json`);
+    const projectContent = {
+      id: projectId,
+      name: folderName,
+      projectResources: {
+        resources: [
+          {
+            gitFolder: {
+              folderUri: targetUri,
+            },
+          },
+        ],
+      },
+      permissionGrants: {
+        v2Migrated: true,
+      },
+      settings: {},
+      isWorkspaceOnly: true,
+    };
+    await fsp.writeFile(projectFilePath, JSON.stringify(projectContent, null, 2), 'utf8');
+    return projectId;
+  } catch {
+    return null;
+  }
+}
+
 /** Resolves the Antigravity project id that owns a workspace. */
 export async function resolveAntigravityProjectId(workspacePath: string): Promise<string> {
   const normalized = path.resolve(workspacePath);
@@ -458,6 +574,23 @@ export async function resolveAntigravityProjectId(workspacePath: string): Promis
         return summary.projectId;
       }
     }
+  }
+
+  // If the workspace is inside a git worktree, resolve the main repository root.
+  const gitRoot = await resolveGitRepositoryRoot(normalized);
+  if (gitRoot) {
+    const parentProjectId = projects.get(gitRoot);
+    if (parentProjectId) {
+      await autoRegisterAntigravityWorkspace(normalized, parentProjectId);
+      return parentProjectId;
+    }
+  }
+
+  // If it's still not known, auto-create a project entry so Antigravity can operate
+  // on newly created folders or unattached worktrees without requiring GUI interaction.
+  const autoCreatedId = await autoRegisterAntigravityWorkspace(normalized, null);
+  if (autoCreatedId) {
+    return autoCreatedId;
   }
 
   throw new AppError(

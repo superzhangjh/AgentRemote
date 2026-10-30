@@ -2190,7 +2190,20 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
       const stillOwned = () => coordinationOwned(taskId, bossSessionId, startedEventId);
       const previousHistory = await dependencies.fetchHistory(bossSessionId, { limit: null }).catch(() => null);
       if (!stillOwned()) { lock.delete(lockId); return { started: false, error: null }; }
-      void dependencies.dispatchTurn({ sessionId: bossSessionId, userId: input.userId, content, options: input.options, resumable: false }, { runtime: dependencies.runtime }).then(async (result) => {
+      const workspace = readIntegrationWorkspace(taskId);
+      const coordinationPath = request.workItemId
+        ? (workItemsDb.getWorkItem(request.workItemId)?.worktree_path ?? task.project_path)
+        : (workspace?.worktreePath ?? task.project_path);
+      const taskPermissionMode = readTaskPermissionMode(task.permission_mode);
+      const effectivePermissionMode = taskPermissionMode === 'plan'
+        ? 'plan'
+        : (taskPermissionMode ?? (!request.workItemId && workspace ? 'bypassPermissions' : DEFAULT_TASK_PERMISSION_MODE));
+      const options = {
+        permissionMode: effectivePermissionMode,
+        ...(coordinationPath ? { cwd: coordinationPath, projectPath: coordinationPath } : {}),
+        ...input.options,
+      };
+      void dependencies.dispatchTurn({ sessionId: bossSessionId, userId: input.userId, content, options, resumable: false }, { runtime: dependencies.runtime }).then(async (result) => {
         if (!stillOwned()) return;
         if (result.error || !result.started) throw new Error(result.error ?? '负责人未能处理本次决定');
         const history = await dependencies.fetchHistory(bossSessionId, { limit: null });
@@ -2199,8 +2212,8 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
         const text = (lastAssistantText(history.messages) ?? '').trim();
         if (!/^DONE\s*[:：]/i.test(text)) { feedback(text); return; }
         const item = request.workItemId ? workItemsDb.getWorkItem(request.workItemId) : null;
-        const workspace = item?.worktree_path ?? task.project_path;
-        const state = workspace ? await dependencies.readChangedFiles(workspace).catch(() => null) : null;
+        const workspacePath = item?.worktree_path ?? workspace?.worktreePath ?? task.project_path;
+        const state = workspacePath ? await dependencies.readChangedFiles(workspacePath).catch(() => null) : null;
         if (!stillOwned()) return;
         if (state === null || (!request.workItemId && state.trim()) || /^(?:UU|AA|DD|AU|UA|DU|UD) /m.test(state)) {
           feedback('负责人已回复处理完成，但工作区尚未通过安全检查，请确认剩余改动或冲突的处理方式。', 'DECISION_BLOCKER_REMAINS');
@@ -2282,12 +2295,19 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
       const previousHistory = await dependencies.fetchHistory(bossSessionId, { limit: null }).catch(() => null);
       const stillOwned = () => coordinationOwned(taskId, bossSessionId, startedEventId);
       if (!stillOwned()) { coordinatingIntegrations.delete(taskId); return { started: false, error: null }; }
+      const taskPermissionMode = readTaskPermissionMode(task.permission_mode);
+      const effectivePermissionMode = taskPermissionMode === 'plan'
+        ? 'plan'
+        : (taskPermissionMode ?? (integration ? 'bypassPermissions' : DEFAULT_TASK_PERMISSION_MODE));
       void dependencies.dispatchTurn(
         {
           sessionId: bossSessionId,
           userId: input.userId ?? task.user_id ?? null,
           content,
-          options: { permissionMode: readTaskPermissionMode(task.permission_mode) ?? DEFAULT_TASK_PERMISSION_MODE },
+          options: {
+            permissionMode: effectivePermissionMode,
+            ...(workingPath ? { cwd: workingPath, projectPath: workingPath } : {}),
+          },
           resumable: false,
         },
         { runtime: dependencies.runtime },
@@ -2302,10 +2322,11 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
           recordDecision({ taskId, executionId: bossSessionId, ...coordinationDecision(text, '已验收成果仍保留，最终整合等待你的决定。', ['请按我的决定继续处理整合阻塞。', '暂缓整合，保留所有已验收成果，等待我处理。']), failureEventId: latestFailure.event_id });
           return;
         }
-        const state = task.project_path ? await dependencies.readChangedFiles(task.project_path).catch(() => null) : null;
+        const checkTarget = workingPath ?? task.project_path;
+        const state = checkTarget ? await dependencies.readChangedFiles(checkTarget).catch(() => null) : null;
         if (!stillOwned()) return;
-        if (state === null || state.trim()) {
-          recordDecision({ taskId, executionId: bossSessionId, reason: '负责人已回复处理完成，但主工作区尚未确认干净，无法恢复自动整合。', impact: '已验收成果保留，等待你确认主工作区改动的处理方式。', suggestedActions: ['我会先处理主工作区改动，处理后再继续整合。', '暂缓整合，等待我处理。'], failureEventId: latestFailure.event_id, code: 'WORKTREE_TARGET_DIRTY', phase, originalError: failureMessage });
+        if (state === null || state.trim() || /^(?:UU|AA|DD|AU|UA|DU|UD) /m.test(state)) {
+          recordDecision({ taskId, executionId: bossSessionId, reason: '负责人已回复处理完成，但整合工作区尚未提交干净或仍有冲突，无法恢复自动整合。', impact: '已验收成果保留，等待确认整合工作区改动的处理方式。', suggestedActions: ['请检查整合工作区并完成提交后再继续。', '暂缓整合，等待我处理。'], failureEventId: latestFailure.event_id, code: 'WORKTREE_TARGET_DIRTY', phase, originalError: failureMessage });
           return;
         }
         recordEvent({ taskId, executionId: bossSessionId, type: 'integration_coordination_completed', payload: { summary: text } });
@@ -2372,14 +2393,17 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
       lines.push('===== 本轮的指令 =====');
       lines.push('请读取各交付工作区审查范围、验收条件和测试结果。本轮禁止修改主工作区、合并、提交。只返回 JSON：{"approvedWorkItems":[验收通过的工作单ID],"rework":[{"workItemId":"ID","feedback":"明确返工要求"}],"summary":"具体交付与验收结论"}。所有工作单都必须明确评估，不能因为员工声称完成就跳过审查。只读分析任务应核对交付内容与任务验收要求，不要求运行无关构建，也不得声称未运行的命令已通过。需要合并的改动由系统下一步执行。');
 
+      const bossSession = sessionsDb.getSessionById(bossSessionId);
+      const bossProvider = (bossSession?.provider ?? task.provider ?? 'codex') as LLMProvider;
       const lead = leadRole(readTaskRoleSnapshot(task.selected_roles));
-      const provider = (lead?.provider ?? task.provider ?? 'codex') as LLMProvider;
+      const leadMatchesBoss = Boolean(lead?.provider && lead.provider === bossProvider);
+      const candidateModel = leadMatchesBoss ? (lead?.model ?? undefined) : undefined;
       const target = await dependencies.prepareTarget({
-        provider,
-        model: lead?.model ?? undefined,
-        openCodeServerId: lead?.openCodeServerId ?? undefined,
-        effort: lead?.effort ?? undefined,
-        credentialId: lead?.credentialId ?? null,
+        provider: bossProvider,
+        model: candidateModel,
+        openCodeServerId: leadMatchesBoss ? (lead?.openCodeServerId ?? undefined) : (bossSession?.open_code_server_id ?? undefined),
+        effort: leadMatchesBoss ? (lead?.effort ?? undefined) : undefined,
+        credentialId: leadMatchesBoss ? (lead?.credentialId ?? null) : null,
         userId: input.userId ?? undefined,
         projectPath: task.project_path ?? undefined,
       });
@@ -2437,8 +2461,8 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
           options: {
             permissionMode: readTaskPermissionMode(task.permission_mode) ?? DEFAULT_TASK_PERMISSION_MODE,
             ...(target.model ? { model: target.model } : {}),
-            ...(lead?.effort ? { effort: lead.effort } : {}),
-            ...(lead?.fastMode ? { fastMode: true } : {}),
+            ...(leadMatchesBoss && lead?.effort ? { effort: lead.effort } : {}),
+            ...(leadMatchesBoss && lead?.fastMode ? { fastMode: true } : {}),
           },
           resumable: false
         }, { runtime: dependencies.runtime });
@@ -2497,8 +2521,8 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
           options: {
             permissionMode: readTaskPermissionMode(task.permission_mode) ?? DEFAULT_TASK_PERMISSION_MODE,
             ...(target.model ? { model: target.model } : {}),
-            ...(lead?.effort ? { effort: lead.effort } : {}),
-            ...(lead?.fastMode ? { fastMode: true } : {}),
+            ...(leadMatchesBoss && lead?.effort ? { effort: lead.effort } : {}),
+            ...(leadMatchesBoss && lead?.fastMode ? { fastMode: true } : {}),
           },
           resumable: false,
         },

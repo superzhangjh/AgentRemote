@@ -672,12 +672,12 @@ function OfficeWorkspace() {
     if (task.autoConfiguration?.status === 'failed' && task.autoConfiguration.mode !== 'team') return { state: 'failed', title: '分工遇到问题', detail: `${autoStatusText}。回到对话发送新要求后，系统会自动重新规划。`, action: null, reviewWorkItemId: null };
     if (taskIsRunning(task)) return { state: 'running', title: '团队执行中', detail: integrationStage && task.isRunning !== false && ['integration_reviewing', 'integration_merging', 'integration_verifying'].includes(lastIntegration?.type ?? '') ? integrationStage : `${participants.filter((person) => person.running).length} 个角色正在工作；你可以继续补充要求。`, action: null, reviewWorkItemId: null };
     if (task.status === 'completed') return { state: 'complete', title: '任务已完成', detail: '工作单验收、改动整合和项目验证均已完成。', action: 'conversation' as const, reviewWorkItemId: null };
-    if (lastIntegration?.type === 'integration_failed') return { state: 'failed', title: '整合遇到问题', detail: typeof lastIntegration.payload.error === 'string' ? lastIntegration.payload.error : '成果尚未整合，请查看对话中的错误记录。', action: 'conversation' as const, reviewWorkItemId: null };
     const firstFailed = task.workItems.find((item) => item.status === 'failed' || item.status === 'interrupted');
     if (firstFailed) return { state: 'failed', title: firstFailed.status === 'interrupted' ? '有工作单已中断' : '有工作单执行失败', detail: '查看执行记录后，可以重试对应工作或继续补充要求。', action: 'review' as const, reviewWorkItemId: firstFailed.workItemId };
-    if (task.status === 'failed') return { state: 'failed', title: '任务执行失败', detail: '本次执行未能完成，请查看动态中的错误记录后重试。', action: 'conversation' as const, reviewWorkItemId: null };
     const firstDelivered = task.workItems.find((item) => item.status === 'delivered');
     if (firstDelivered) return { state: 'review', title: '交付待验收', detail: '负责人会自动审查并验收交付，再整合改动和验证结果。', action: 'review' as const, reviewWorkItemId: firstDelivered.workItemId };
+    if (lastIntegration?.type === 'integration_failed') return { state: 'failed', title: '整合遇到问题', detail: typeof lastIntegration.payload.error === 'string' ? lastIntegration.payload.error : '成果尚未整合，请查看对话中的错误记录。', action: 'conversation' as const, reviewWorkItemId: null };
+    if (task.status === 'failed') return { state: 'failed', title: '任务执行失败', detail: '本次执行未能完成，请查看动态中的错误记录后重试。', action: 'conversation' as const, reviewWorkItemId: null };
     if (task.workItems.length > 0 && task.workItems.every((item) => item.status === 'accepted')) return { state: 'review', title: '工作单已验收', detail: 'Boss 完成改动整合和项目验证后，任务才算完成。', action: 'conversation' as const, reviewWorkItemId: null };
     return null;
   })() : null;

@@ -323,7 +323,7 @@ async function dispatchRun(
     sessionId,
     openCodeServerId: session.open_code_server_id ?? undefined,
     cwd: clientOptions.cwd ?? session.project_path ?? undefined,
-    projectPath: session.project_path ?? clientOptions.projectPath,
+    projectPath: clientOptions.projectPath ?? session.project_path,
   };
 
   let failure: string | null = null;

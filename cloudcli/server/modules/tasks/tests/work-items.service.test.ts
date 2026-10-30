@@ -772,6 +772,79 @@ test('integration merges and validates in a private worktree before promoting to
   });
 });
 
+test('integration coordination keeps writable work in a private worktree instead of the main project', async () => {
+  const integrationWorktrees: string[] = [];
+  const prompts: string[] = [];
+  const dispatchedTurns: Array<{ sessionId: string; content: string; options?: any }> = [];
+  const pendingTurns = new Map<string, (result: { started: boolean; error: string | null }) => void>();
+  let worktreeCount = 0;
+  const finishTurn = (sessionId: string) => {
+    const resolve = pendingTurns.get(sessionId);
+    pendingTurns.delete(sessionId);
+    resolve?.({ started: true, error: null });
+  };
+
+  await withFixture(async ({ taskId, projectPath, service }) => {
+    const item = service.createWorkItem(taskId, { title: '整合隔离', canModifyRepo: true });
+    await service.dispatchTask(taskId);
+    // Pause before delivery so the automatic integration path cannot take the
+    // lock; this test exercises the owner coordination path in isolation.
+    tasksDb.recordEvent({ taskId, executionId: 'boss-session', type: 'scheduler_paused', payload: {} });
+    finishTurn(service.getWorkItem(item.workItemId).assigneeSessionId!);
+    await settle();
+
+    const delivered = service.getWorkItem(item.workItemId);
+    assert.equal(delivered.status, 'delivered');
+    assert.ok(delivered.worktreePath);
+    workItemsDb.updateWorkItemDelivery({ workItemId: item.workItemId, status: 'accepted' });
+    tasksDb.recordEvent({ taskId, executionId: 'boss-session', type: 'integration_failed', payload: { error: 'merge conflict', phase: 'merge' } });
+
+    const result = await service.coordinateIntegrationFailure(taskId);
+    assert.equal(result.started, true);
+    assert.equal(integrationWorktrees.length, 1, 'a writable accepted delivery must get its own integration checkout');
+    const prompt = prompts[0] ?? '';
+    const workingLine = prompt.split('\n').find((line) => line.startsWith('独立整合工作区：'));
+    assert.equal(workingLine, `独立整合工作区：${integrationWorktrees[0]}`, 'coordination prompt should name the private integration worktree');
+    assert.notEqual(workingLine, `独立整合工作区：${projectPath}`, 'coordination prompt must not name the user main workspace');
+
+    // Verification evidence on dispatched session and runtime execution cwd:
+    // coordinateIntegrationFailure dispatches to bossSessionId with options.cwd and
+    // options.projectPath set to the private integration worktree, ensuring execution cwd
+    // is properly isolated to the integration worktree rather than the user's main workspace.
+    const coordinationTurn = dispatchedTurns.find((turn) => turn.sessionId === 'boss-session');
+    assert.ok(coordinationTurn, 'coordination turn must be dispatched');
+    assert.equal(coordinationTurn.sessionId, 'boss-session', 'dispatches directly to the primary boss session');
+
+    const sessionInDb = sessionsDb.getSessionById(coordinationTurn.sessionId);
+    assert.equal(sessionInDb?.project_path, projectPath, 'boss session in database is bound to the main project checkout');
+
+    const passedCwd = coordinationTurn.options?.cwd;
+    assert.equal(passedCwd, integrationWorktrees[0], 'coordination dispatchTurn passes private worktree cwd');
+
+    const effectiveRuntimeCwd = passedCwd ?? sessionInDb?.project_path;
+    assert.equal(effectiveRuntimeCwd, integrationWorktrees[0], 'effective runtime cwd resolves to the private integration worktree');
+  }, {
+    readChangedFiles: async () => '',
+    dispatchTurn: (input) => {
+      dispatchedTurns.push({ sessionId: input.sessionId, content: input.content, options: input.options });
+      if (input.sessionId === 'boss-session') {
+        prompts.push(input.content);
+        return new Promise<never>(() => {});
+      }
+      return new Promise((resolve) => pendingTurns.set(input.sessionId, resolve));
+    },
+    worktrees: {
+      create: async ({ projectPath: repoPath, branch }) => {
+        const worktreePath = `${repoPath}-wt-${++worktreeCount}`;
+        if (branch.includes('/integration-')) integrationWorktrees.push(worktreePath);
+        return { worktreePath, branch, createdBranch: true };
+      },
+      remove: async () => ({ removedPath: '', branch: null, branchDeleted: false, archivedProjectId: null, archivalError: null }),
+      merge: async () => ({ mergedBranch: 'agent', targetBranch: 'main', squash: true, removedWorktree: null, cleanupError: null }),
+    },
+  });
+});
+
 test('failed integration verification retains task and deliveries for repair', async () => {
   await withFixture(async ({ taskId, service, completeTurn, deliveryFor }) => {
     const item = service.createWorkItem(taskId, { title: 'A' });
