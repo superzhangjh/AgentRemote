@@ -18,6 +18,19 @@ import {
   readOptionalString,
 } from '@/shared/utils.js';
 
+/** Keep the billing gateway visible even in pickers that render only the model label. */
+const withOpenCodeGatewayLabel = (option: ProviderModelOption): ProviderModelOption => {
+  const providerId = option.value.split('/')[0];
+  const gateway = providerId === 'opencode-go' ? 'Go' : providerId === 'opencode' ? 'Zen' : null;
+  if (!gateway) return option;
+  const description = `OpenCode ${gateway}`;
+  return {
+    ...option,
+    label: `${option.label} · ${gateway}`,
+    description: option.description?.startsWith(description) ? option.description : description,
+  };
+};
+
 /**
  * Curated OpenCode catalog shipped as immutable CloudCLI defaults.
  *
@@ -298,7 +311,7 @@ export const OPENCODE_PREDEFINED_MODELS: ProviderModelsDefinition = {
     { value: 'openai/gpt-5.4-mini', label: 'GPT-5.4 mini', description: 'OpenAI' },
     { value: 'openai/gpt-5.4-mini-fast', label: 'GPT-5.4 mini Fast', description: 'OpenAI' },
     { value: 'openai/gpt-5.3-codex-spark', label: 'GPT-5.3 Codex Spark', description: 'OpenAI' },
-  ],
+  ].map(withOpenCodeGatewayLabel),
   DEFAULT: 'opencode/gpt-5.6-terra',
 };
 
@@ -358,9 +371,9 @@ const readOpenCodeServerModelOptionsFrom = async (
           return id ? [{ value: id }] : [];
         });
         const contextWindow = Number(readObjectRecord(model.limit)?.context);
-        return [{ value: `${providerId}/${modelId}`, label: readOptionalString(model.name) ?? modelId,
+        return [withOpenCodeGatewayLabel({ value: `${providerId}/${modelId}`, label: readOptionalString(model.name) ?? modelId,
           ...(Number.isFinite(contextWindow) && contextWindow > 0 ? { contextWindow } : {}),
-          description: providerId, ...(values.length ? { effort: { values } } : {}) }];
+          description: providerId, ...(values.length ? { effort: { values } } : {}) })];
       });
       return options.length ? options : null;
     }
@@ -394,13 +407,13 @@ const readOpenCodeServerModelOptionsFrom = async (
 
       const effortValues = readOpenCodeEffortValues(model.variants);
       const contextWindow = Number(readObjectRecord(model.limit)?.context);
-      options.push({
+      options.push(withOpenCodeGatewayLabel({
         value: `${providerId}/${modelId}`,
         label: readOptionalString(model.name) ?? modelId,
         description: providerLabel,
         ...(Number.isFinite(contextWindow) && contextWindow > 0 ? { contextWindow } : {}),
         ...(effortValues.length > 0 ? { effort: { values: effortValues } } : {}),
-      });
+      }));
     }
   }
 
@@ -448,7 +461,7 @@ export class OpenCodeProviderModels implements IProviderModels {
 
   async getCurrentActiveModel(sessionId?: string): Promise<ProviderCurrentActiveModel> {
     if (!sessionId?.trim()) {
-      return buildDefaultProviderCurrentActiveModel(await this.getSupportedModels());
+      return { ...buildDefaultProviderCurrentActiveModel(await this.getSupportedModels()), source: 'default' };
     }
 
     // The server keys sessions by OpenCode's own id, so the stable app id has
@@ -464,9 +477,9 @@ export class OpenCodeProviderModels implements IProviderModels {
     const info = await readOpenCodeSessionInfo(providerSessionId, directory);
     const model = readOpenCodeModelValue(readObjectRecord(info)?.model);
     if (model) {
-      return { model };
+      return { model, source: 'provider' };
     }
 
-    return buildDefaultProviderCurrentActiveModel(await this.getSupportedModels());
+    return { ...buildDefaultProviderCurrentActiveModel(await this.getSupportedModels()), source: 'default' };
   }
 }

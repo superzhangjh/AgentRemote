@@ -212,7 +212,10 @@ function decorateAndRecordEvent(run: ChatRun, message: NormalizedMessage): Norma
     // A permission prompt parks the run on the user, which the phone must not
     // present as ordinary work.
     let waiting = false;
-    if (message.kind === 'tool_use') {
+    if (message.kind === 'status' && typeof message.text === 'string' && message.text.trim() && message.text !== 'token_budget') {
+      // Keep provider wait/retry phases authoritative on reconnect too.
+      detail = message.text;
+    } else if (message.kind === 'tool_use') {
       const toolId = message.toolId || message.id;
       if (!run.notifiedToolIds.has(toolId)) {
         run.notifiedToolIds.add(toolId);

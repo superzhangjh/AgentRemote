@@ -246,6 +246,12 @@ export type CustomProviderModelInput = {
  */
 export type ProviderCurrentActiveModel = {
   model: string;
+  /**
+   * Adapters that can distinguish a real session lookup from a catalog
+   * fallback report it here. Omitted by older adapters, whose callers retain
+   * the existing catalog-default comparison.
+   */
+  source?: 'provider' | 'default';
 };
 
 /**
@@ -253,10 +259,10 @@ export type ProviderCurrentActiveModel = {
  *
  * `session` means the app has recorded a model for this session (the user
  * picked one, or the session has been sent on at least once) and that value is
- * authoritative. `provider` means the session predates any app-recorded model
- * and the value was read back from the provider's own session state — the case
- * for sessions started directly in a provider CLI. `default` means neither was
- * available and the catalog default is standing in.
+ * authoritative for providers whose model is managed by the app. `provider`
+ * means the value was read from the provider's own session state. OpenCode
+ * desktop session state takes precedence over an older app-recorded model.
+ * `default` means neither was available and the catalog default is standing in.
  *
  * Routes surface this so the frontend can tell a real selection apart from a
  * placeholder without re-deriving the precedence chain.

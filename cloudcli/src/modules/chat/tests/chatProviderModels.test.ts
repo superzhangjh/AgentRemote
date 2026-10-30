@@ -146,3 +146,30 @@ test('the active provider’s model is what currentProviderModel reports', async
   });
   assert.equal(result.current.currentProviderModel, 'cursor-active');
 });
+
+test('an existing OpenCode session never inherits a Zen default before its Go model resolves', async () => {
+  localStorage.setItem('opencode-model', 'opencode/deepseek-v4.1-flash');
+  const { api } = await import('@/shared/api');
+  let resolve!: (response: Awaited<ReturnType<typeof api.providers.sessionActiveModel>>) => void;
+  vi.spyOn(api.providers, 'sessionActiveModel').mockImplementationOnce(() => new Promise((done) => { resolve = done; }));
+  const { useChatProviderState } = await import('@/modules/chat/hooks/useChatProviderState');
+  const { result } = renderHook(() => useChatProviderState({
+    selectedSession: { id: 'desktop-go', __provider: 'opencode' }, selectedProject: null,
+  }));
+  await waitFor(() => assert.equal(result.current.provider, 'opencode'));
+  assert.equal(result.current.currentProviderModel, '');
+  await act(async () => resolve(await okJson({ success: true, data: {
+    model: 'opencode-go/deepseek-v4.1-flash', source: 'session',
+  } }) as Awaited<ReturnType<typeof api.providers.sessionActiveModel>>));
+  await waitFor(() => assert.equal(result.current.currentProviderModel, 'opencode-go/deepseek-v4.1-flash'));
+});
+
+test('an unavailable OpenCode session model preserves native selection instead of the local default', async () => {
+  localStorage.setItem('opencode-model', 'opencode/deepseek-v4.1-flash');
+  const { useChatProviderState } = await import('@/modules/chat/hooks/useChatProviderState');
+  const { result } = renderHook(() => useChatProviderState({
+    selectedSession: { id: 'desktop-unknown', __provider: 'opencode' }, selectedProject: null,
+  }));
+  await waitFor(() => assert.equal(result.current.provider, 'opencode'));
+  assert.equal(result.current.currentProviderModel, '');
+});

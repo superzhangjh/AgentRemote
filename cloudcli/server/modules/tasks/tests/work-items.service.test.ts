@@ -93,13 +93,14 @@ async function withFixture(
     },
     createExecutionSession: async (input) => {
       sessionCounter += 1;
-      const sessionId = `worker-${sessionCounter}`;
+      const rolePrefix = input.role ?? 'worker';
+      const sessionId = `${rolePrefix}-${sessionCounter}`;
       sessions.push(sessionId);
       activeSessions.add(sessionId);
-      return { sessionId, provider: input.provider, projectPath: input.projectPath, sessionName: 'worker', ...(input.model ? { model: input.model } : {}) };
+      return { sessionId, provider: input.provider, projectPath: input.projectPath, sessionName: rolePrefix, ...(input.model ? { model: input.model } : {}) };
     },
     fetchHistory: async (sessionId) => ({
-      messages: [{ kind: 'text', role: 'assistant', content: deliveries.get(sessionId) ?? '完成' }],
+      messages: [{ kind: 'text', role: 'assistant', content: deliveries.get(sessionId) ?? deliveries.get('boss-session') ?? '完成' }],
     }) as never,
     getSessionTokenUsage: async (sessionId) => ({ used: usage.get(sessionId) ?? 0 }),
     dispatchTurn: (input) => new Promise((resolve) => {
@@ -120,9 +121,14 @@ async function withFixture(
   });
 
   const completeTurn = (sessionId: string, error: string | null = null): void => {
-    const resolve = pendingTurns.get(sessionId);
-    pendingTurns.delete(sessionId);
-    activeSessions.delete(sessionId);
+    const targetId = pendingTurns.has(sessionId)
+      ? sessionId
+      : (sessionId === 'boss-session'
+          ? [...pendingTurns.keys()].find((k) => k !== sessionId) ?? sessionId
+          : sessionId);
+    const resolve = pendingTurns.get(targetId);
+    pendingTurns.delete(targetId);
+    activeSessions.delete(targetId);
     resolve?.({ started: true, error });
   };
 

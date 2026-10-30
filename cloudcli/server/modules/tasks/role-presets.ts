@@ -100,6 +100,10 @@ export function readTaskRoleSnapshot(raw: string): TaskRoleTemplate[] {
   })) as TaskRoleTemplate[];
 }
 
+export function leadRole(roles: TaskRoleTemplate[]): TaskRoleTemplate | undefined {
+  return [...roles].reverse().find((role) => role.kind === 'boss' || role.kind === 'solo');
+}
+
 /**
  * Ordered Agent chain for a role, used in order when the current Agent is
  * exhausted or fails. When a role does not define its own chain, it falls back

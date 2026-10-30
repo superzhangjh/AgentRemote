@@ -11,6 +11,7 @@ import { getGlobalImageAssetsDir } from '@/shared/image-attachments.js';
 import {
   isOpenCodeQuestionAllowed,
   opencodeRuntime,
+  monitorOpenCodeDesktopTurn,
   resolveOpenCodeDesktopPermissionRuleset,
   resolveOpenCodeImageDelivery,
   resolveOpenCodePermissionRuleset,
@@ -27,6 +28,54 @@ const runtimeContext = {
     sessionsProvider.normalizeMessage(raw, sessionId),
   isProviderInstalled: async () => true,
 };
+
+test('desktop monitoring reconnects transient reads without replaying a prompt', async () => {
+  let reads = 0;
+  let waits = 0;
+  await monitorOpenCodeDesktopTurn({ signal: new AbortController().signal, awaitingApproval: () => false, wait: async () => { waits += 1; }, readMessages: async () => {
+    reads += 1;
+    if (reads < 3) throw new TypeError('fetch failed', { cause: { code: 'UND_ERR_SOCKET' } });
+    return { data: [{ type: 'idle', outcome: 'succeeded' }] };
+  }, inspect: (messages) => (messages.data as unknown[]).length > 0 });
+  assert.equal(reads, 3);
+  assert.equal(waits, 2);
+});
+
+test('desktop monitoring stops bounded failed reconnects and retains the network cause', async () => {
+  let reads = 0;
+  await assert.rejects(monitorOpenCodeDesktopTurn({ signal: new AbortController().signal, awaitingApproval: () => false, wait: async () => {}, readMessages: async () => {
+    reads += 1;
+    throw new TypeError('fetch failed', { cause: { code: 'ECONNRESET' } });
+  }, inspect: () => false }), /monitoring disconnected: fetch failed \(ECONNRESET\)/);
+  assert.equal(reads, 5);
+});
+
+test('desktop approval waits do not expire the active-execution deadline', async () => {
+  let waiting = true;
+  let clock = 0;
+  let reads = 0;
+  await monitorOpenCodeDesktopTurn({ signal: new AbortController().signal, awaitingApproval: () => waiting, now: () => clock, wait: async () => { clock += 2 * 60 * 60 * 1000; waiting = false; }, readMessages: async () => { reads += 1; return {}; }, inspect: () => reads === 2 });
+  assert.equal(reads, 2);
+  assert.ok(clock > 60 * 60 * 1000);
+});
+
+test('desktop monitor cancellation stops polling before a success can be inspected', async () => {
+  const controller = new AbortController();
+  let reads = 0;
+  await monitorOpenCodeDesktopTurn({ signal: controller.signal, awaitingApproval: () => false, readMessages: async () => { reads += 1; return {}; }, inspect: () => false, wait: async () => { controller.abort(); } });
+  assert.equal(reads, 1);
+});
+
+test('a lost prompt response requires acceptance evidence before observing a terminal reply', async () => {
+  let reads = 0;
+  let inspected = 0;
+  await monitorOpenCodeDesktopTurn({ signal: new AbortController().signal, awaitingApproval: () => false, wait: async () => {}, readMessages: async () => ({ accepted: ++reads >= 2 }), confirmPrompt: (messages) => messages.accepted === true, inspect: () => { inspected += 1; return true; } });
+  assert.equal(reads, 2);
+  assert.equal(inspected, 1);
+  let uncertainReads = 0;
+  await assert.rejects(monitorOpenCodeDesktopTurn({ signal: new AbortController().signal, awaitingApproval: () => false, wait: async () => {}, readMessages: async () => { uncertainReads += 1; return {}; }, confirmPrompt: () => false, inspect: () => { throw new Error('unconfirmed replies must never be inspected'); } }), /acceptance could not be confirmed/);
+  assert.equal(uncertainReads, 5);
+});
 
 function createWriter(messages: unknown[] = []) {
   const writer = {
@@ -257,6 +306,38 @@ test('opencode runtime streams a new session through the server SDK', async () =
   } finally {
     await stub.close();
   }
+});
+
+test('OpenCode reports actual model, retry and tool progress through status events', async () => {
+  const stub = await startServerStub();
+  const messages: Array<Record<string, unknown>> = [];
+  try {
+    await withServerEnv(stub.url, async () => {
+      const run = opencodeRuntime.run('Hi', { cwd: '/tmp', openCodeServerId: 'configured' }, createWriter(messages), runtimeContext);
+      await stub.waitForPrompt();
+      assert.equal(messages.some((message) => message.kind === 'status' && /正在思考|正在执行/.test(String(message.text))), false);
+      const pushStatus = (status: Record<string, unknown>) => stub.pushEvent({ type: 'session.status', properties: { sessionID: 'ses_live', status } });
+      pushStatus({ type: 'retry', attempt: 2, message: 'Rate limit exceeded', next: Date.now() + 1000 });
+      pushStatus({ type: 'busy' });
+      stub.pushEvent({ type: 'message.part.updated', properties: { sessionID: 'ses_live', part: { id: 'part-reasoning', sessionID: 'ses_live', messageID: 'msg-1', type: 'reasoning', text: 'Thinking' } } });
+      for (const status of ['running', 'completed']) {
+        stub.pushEvent({ type: 'message.part.updated', properties: { sessionID: 'ses_live', part: { id: 'part-tool', sessionID: 'ses_live', messageID: 'msg-1', type: 'tool', tool: 'shell', state: { status } } } });
+      }
+      pushStatus({ type: 'idle' });
+      await run;
+      const statuses = messages.filter((message) => message.kind === 'status').map((message) => String(message.text));
+      for (const text of [
+        '正在向 OpenCode 提交消息，尚未确认开始执行',
+        '消息已提交，等待 OpenCode 响应',
+        'OpenCode 模型请求重试（第 2 次）：Rate limit exceeded',
+        'OpenCode 正在等待模型响应',
+        'OpenCode 正在思考',
+        'OpenCode 正在执行 shell',
+        '工具已结束，等待 OpenCode 下一步响应',
+      ]) assert.ok(statuses.includes(text), `missing status ${text}: ${JSON.stringify(statuses)}`);
+      assert.ok(messages.some((message) => message.kind === 'complete' && message.exitCode === 0));
+    });
+  } finally { await stub.close(); }
 });
 
 test('standard OpenCode reads actual context capacity and forwards selected effort variants', async () => {

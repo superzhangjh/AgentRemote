@@ -24,6 +24,7 @@ import {
 } from "@/shared/ui";
 import ModelGroupList, { type ModelGroup } from "@/modules/chat/composer/ModelGroupList";
 import ModelLibraryPanel from "@/modules/chat/modals/ModelLibraryPanel";
+import { groupOpenCodeModels } from '@/shared/utils';
 import { writeSelectedProvider, writeSidebarProvider } from '@/shared/selectedProvider';
 
 const PROVIDER_META: { id: LLMProvider; name: string }[] = [
@@ -125,14 +126,20 @@ export default function ProviderSelectionEmptyState({
     }
   }, []);
 
-  /** One collapsible branch per provider, in the order the picker lists them. */
+  /** Separate Go and Zen branches while retaining the shared OpenCode runtime. */
   const visibleProviderGroups = useMemo<ModelGroup[]>(
-    () => PROVIDER_META.map((meta) => ({
-      key: meta.id,
-      provider: meta.id,
-      name: meta.name,
-      models: providerModelCatalog[meta.id]?.OPTIONS ?? [],
-    })),
+    () => PROVIDER_META.flatMap((meta) => {
+      const models = providerModelCatalog[meta.id]?.OPTIONS ?? [];
+      if (meta.id !== 'opencode' || models.length === 0) {
+        return [{ key: meta.id, provider: meta.id, name: meta.name, models }];
+      }
+      return groupOpenCodeModels(models).map((group) => ({
+        key: `${meta.id}-${group.key}`,
+        provider: meta.id,
+        name: group.label ?? meta.name,
+        models: group.options,
+      }));
+    }),
     [providerModelCatalog],
   );
 
