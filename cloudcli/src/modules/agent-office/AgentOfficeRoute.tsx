@@ -559,10 +559,15 @@ function OfficeWorkspace() {
     const lastMessage = new Map<string, TaskHistoryMessage>();
     const sourceOrder = new Map(conversationMessages.map((entry, index) => [entry, index]));
     const visibleIds = new Set(textMessages.map((entry) => `${entry.executionId}:${entry.id}`));
+    // Records only decorate an author message that is still inside the current turn.
+    // Trailing records after a newer request become their own author bubble instead of
+    // appearing above the request they answer.
+    let lastUserIndex = -1;
     const flushPending = () => {
       for (const [executionId, activity] of pending) {
         const anchor = lastMessage.get(executionId);
-        const key = anchor ? `${anchor.executionId}:${anchor.id}` : 'unattached';
+        const anchorIndex = anchor ? sourceOrder.get(anchor) ?? -1 : -1;
+        const key = anchor && anchorIndex > lastUserIndex ? `${anchor.executionId}:${anchor.id}` : 'unattached';
         grouped.set(key, [...(grouped.get(key) ?? []), ...activity]);
       }
       pending.clear();
@@ -575,7 +580,8 @@ function OfficeWorkspace() {
         if (entry.role === 'user') flushPending();
         grouped.set(key, [...(grouped.get(key) ?? []), ...(pending.get(entry.executionId) ?? [])]);
         pending.delete(entry.executionId);
-        if (entry.role !== 'user') lastMessage.set(entry.executionId, entry);
+        if (entry.role === 'user') lastUserIndex = sourceOrder.get(entry)!;
+        else lastMessage.set(entry.executionId, entry);
       } else if (entry.kind !== 'status' && entry.kind !== 'text' && entry.kind !== 'error') {
         pending.set(entry.executionId, [...(pending.get(entry.executionId) ?? []), entry]);
       }
