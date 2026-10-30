@@ -1596,3 +1596,62 @@ test('QA: a deleted task reported as 404 clears its cached snapshot and transcri
   expect(readCachedTask('task-a')).toBeNull();
   expect(readCachedHistory('task-a')).toBeNull();
 });
+
+test.each([1280, 390])('QA: %s px keeps accepted status in the author stream and records off later requests', async (width) => {
+  vi.stubGlobal('innerWidth', width);
+  const userRow = { ...history[1], executionId: 'boss-a', role: 'user' as const, text: undefined };
+  vi.mocked(api.tasks.detail).mockImplementation(() => ok({
+    ...task,
+    isRunning: false,
+    bossStatus: 'idle',
+    workItems: [{ ...worker, status: 'accepted', isRunning: false }],
+    timeline: [{ eventId: 7, type: 'work_item_accepted', executionId: 'worker-a', workItemId: 'work-a', createdAt: '2026-10-10T00:02:30Z', payload: {} }],
+  }));
+  vi.mocked(api.tasks.history).mockImplementation(() => ok({ messages: [
+    { ...userRow, id: 'request-1', content: '请实现接口', timestamp: '2026-10-10T00:01:00Z' },
+    { ...userRow, id: 'worker-reply', executionId: 'worker-a', role: 'assistant', roleInTask: 'worker', authorName: '后端工程师', content: '接口已完成', timestamp: '2026-10-10T00:02:00Z' },
+    { ...userRow, id: 'worker-tool', executionId: 'worker-a', role: 'assistant', roleInTask: 'worker', authorName: '后端工程师', kind: 'tool_use', toolName: 'shell', toolInput: { command: 'npm test' }, content: undefined, timestamp: '2026-10-10T00:02:01Z' },
+    { ...userRow, id: 'request-2', content: '再补一个边界测试', timestamp: '2026-10-10T00:03:00Z' },
+  ], errors: [] }));
+  try {
+    open();
+    const laterRequest = (await screen.findByText('再补一个边界测试')).closest('article')!;
+    // Execution records follow their author; a newer request never adopts them.
+    expect(laterRequest.querySelector('.office-message-activity')).toBeNull();
+    expect(laterRequest.textContent).not.toContain('npm test');
+    const workerReply = (await screen.findByText('接口已完成')).closest('article')!;
+    expect(within(workerReply).getByLabelText('展开工作记录')).toBeTruthy();
+    expect(workerReply.textContent).not.toContain('请实现接口');
+
+    // The accepted milestone keeps its own author-labelled status message in the activity stream.
+    fireEvent.click(screen.getByRole('button', { name: /^动态/ }));
+    const accepted = await screen.findByText('通过验收');
+    const card = accepted.closest('.office-event-card') as HTMLElement;
+    expect(card.textContent).toContain('后端工程师');
+    expect(screen.getAllByText('通过验收')).toHaveLength(1);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+test('work records after a newer request get their own author bubble instead of decorating an older reply', async () => {
+  const row = { ...history[1], executionId: 'boss-a', role: 'user' as const, text: undefined };
+  vi.mocked(api.tasks.detail).mockImplementation(() => ok({ ...task, workItems: [{ ...worker, isRunning: false, status: 'delivered' }] }));
+  vi.mocked(api.tasks.history).mockImplementation(() => ok({ messages: [
+    { ...row, id: 'request-1', content: '请实现接口', timestamp: '2026-10-10T00:01:00Z' },
+    { ...row, id: 'worker-reply', executionId: 'worker-a', role: 'assistant', roleInTask: 'worker', authorName: '后端工程师', content: '接口已完成', timestamp: '2026-10-10T00:02:00Z' },
+    { ...row, id: 'request-2', content: '再补一轮验证', timestamp: '2026-10-10T00:03:00Z' },
+    { ...row, id: 'late-tool', executionId: 'worker-a', role: 'assistant', roleInTask: 'worker', authorName: '后端工程师', kind: 'tool_use', toolName: 'shell', toolInput: { command: 'npm test' }, content: undefined, timestamp: '2026-10-10T00:04:00Z' },
+  ], errors: [] }));
+  open();
+  const olderReply = (await screen.findByText('接口已完成')).closest('article')!;
+  const laterRequest = (await screen.findByText('再补一轮验证')).closest('article')!;
+  expect(olderReply.querySelector('.office-message-activity')).toBeNull();
+  expect(laterRequest.querySelector('.office-message-activity')).toBeNull();
+
+  // The trailing record keeps its author and appears after the request it answers.
+  const trailing = (await screen.findByText('执行工作记录')).closest('article')!;
+  expect(trailing.querySelector('.office-chat-author strong')?.textContent).toBe('后端工程师');
+  expect(within(trailing).getByLabelText('展开工作记录')).toBeTruthy();
+  expect(laterRequest.compareDocumentPosition(trailing) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
