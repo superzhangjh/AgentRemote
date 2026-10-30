@@ -9,6 +9,19 @@
 
 本轮先复核上一轮阻塞：`main` 已在 `613fdb7` / `e4ab9a3` 修复 `can_modify_repo` 判定并引入 `autoIntegrate`、独立整合工作区与整合验证会话，但本工作区仍停在收口前快照（`606ce26` 之后），因此 typecheck 继续报 `TS2551`。为满足“在后端与前端收口完成后执行回归”的验收前提，本轮把 `main@613fdb7` 合入本隔离工作区（`eb94fa5`），冲突一律以收口侧为准，同时保留两项依赖交付的成果（OpenCode 终态用例、工作记录归属修复及其回归）。合并后 `npm run typecheck`、`npm run build`、`npm run test:client`、服务端串行全量全部通过；八项诉求未发现回退，上一轮新增的“整合协调必须使用独立工作区”用例也已转绿。主工作区全程只读，git 状态哈希前后一致。
 
+## 返工复核（2026-10-30 15:00 CST）
+
+上一轮执行在收口后被负责人停止，工作区已保留提交 `5f95e49`（报告 + 回归用例，工作树干净）。本轮未重复改动用例，而是在该提交上重新跑完整验收门禁，确认此前结论可复现：
+
+| 检查 | 本轮结果 |
+| --- | --- |
+| `npm run typecheck` | 通过（client + server，exit 0） |
+| `npm run build` | 通过（client 9.05s；server `tsc` + `tsc-alias` + promote，exit 0） |
+| `npm run test:client` | 111 个文件 / **783 项全部通过**（18.72s） |
+| 服务端全量（串行） | **778 项：777 通过、0 失败、1 跳过**，exit 0（65.72s） |
+
+本轮主工作区只读核验：HEAD 仍为 `613fdb7`，`git status --porcelain` 仍只有 2 个外部并行改动（`antigravity-client.ts`、`AgentOfficeRoute.tsx`），状态哈希 `84521cc9…`、`git diff` 哈希 `19361ad4…` 在复核前后一致。其中 `AgentOfficeRoute.tsx` 的 mtime 为 14:35（早于本轮 14:57 开始），非本单写入。前文记录的 `7a17835b…` / `ef52673b…` 是上一轮时点哈希，主工作区文件在此期间被其他并行工作更新，故当前哈希已不同，但本单全程未写入主工作区。
+
 ## 改动文件
 
 - `output/qa-report-round2.md`（本报告）
