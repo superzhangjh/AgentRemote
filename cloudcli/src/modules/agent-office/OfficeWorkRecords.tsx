@@ -17,7 +17,7 @@ function recordFileCount(files: string | null) {
  * local work-memory configuration row. Data is read when the drawer opens so
  * idle tasks stay on the cheap snapshot polling alone.
  */
-export function OfficeWorkRecords({ taskId, open, onClose, onQuoteTag, onOpenTask }: { taskId?: string | null; open: boolean; onClose: () => void; onQuoteTag: (tag: string) => void; onOpenTask?: (taskId: string) => void }) {
+export function OfficeWorkRecords({ taskId, projectPath, open, onClose, onQuoteTag, onOpenTask }: { taskId?: string | null; projectPath?: string | null; open: boolean; onClose: () => void; onQuoteTag: (tag: string) => void; onOpenTask?: (taskId: string) => void }) {
   // Work records are read once per drawer opening so that the task page can use the snapshot polling alone.
   const [records, setRecords] = useState<WorkRecordView[]>([]);
   const [tags, setTags] = useState<WorkRecordTagView[]>([]);
@@ -37,8 +37,8 @@ export function OfficeWorkRecords({ taskId, open, onClose, onQuoteTag, onOpenTas
     setError(null);
     try {
       const [recordsResult, tagsResult, settingsResult] = await Promise.all([
-        api.tasks.workRecords({ taskId: taskId ?? undefined, limit: 100 }).then(readApiJson<{ data: { records: WorkRecordView[] } }>),
-        api.tasks.workRecordTags({ taskId: taskId ?? undefined }).then(readApiJson<{ data: { tags: WorkRecordTagView[] } }>),
+        api.tasks.workRecords({ taskId: taskId ?? undefined, projectPath: projectPath ?? undefined, limit: 100 }).then(readApiJson<{ data: { records: WorkRecordView[] } }>),
+        api.tasks.workRecordTags({ taskId: taskId ?? undefined, projectPath: projectPath ?? undefined }).then(readApiJson<{ data: { tags: WorkRecordTagView[] } }>),
         api.tasks.memorySettings().then(readApiJson<{ data: OfficeMemorySettings }>),
       ]);
       setRecords(recordsResult.data.records);
@@ -51,7 +51,7 @@ export function OfficeWorkRecords({ taskId, open, onClose, onQuoteTag, onOpenTas
     } finally {
       setLoading(false);
     }
-  }, [taskId]);
+  }, [projectPath, taskId]);
 
   useEffect(() => {
     if (open) void read();
@@ -66,7 +66,7 @@ export function OfficeWorkRecords({ taskId, open, onClose, onQuoteTag, onOpenTas
       setVaultDraft('');
       setEditingVault(false);
       // A reconfigured vault changes note mirroring; refresh the record list next time it is opened.
-      setTags(await api.tasks.workRecordTags({ taskId: taskId ?? undefined }).then(readApiJson<{ data: { tags: WorkRecordTagView[] } }>).then((body) => body.data.tags));
+      setTags(await api.tasks.workRecordTags({ taskId: taskId ?? undefined, projectPath: projectPath ?? undefined }).then(readApiJson<{ data: { tags: WorkRecordTagView[] } }>).then((body) => body.data.tags));
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : String(caught));
     } finally {
@@ -79,7 +79,7 @@ export function OfficeWorkRecords({ taskId, open, onClose, onQuoteTag, onOpenTas
   return <Dialog open={open} onOpenChange={(next) => { if (!next) onClose(); }}>
     <DialogContent className="office-records-drawer office-root" aria-labelledby="office-records-title">
       <header className="office-records-header">
-        <div><DialogTitle id="office-records-title" className="not-sr-only">员工工作志</DialogTitle><small>交付自动归档 · 标签沉淀为技术手册</small></div>
+        <div><DialogTitle id="office-records-title" className="not-sr-only">共享工作记录</DialogTitle><small>{projectPath ? '同一项目下的 Agent 共享交付与结论' : '交付自动归档 · 标签沉淀为技术手册'}</small></div>
         <button aria-label="关闭工作志" onClick={onClose}>×</button>
       </header>
       <div className="office-records-body">

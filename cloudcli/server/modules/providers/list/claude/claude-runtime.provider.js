@@ -13,7 +13,7 @@
  */
 
 import crypto from 'crypto';
-import { promises as fs } from 'fs';
+import { existsSync, promises as fs } from 'fs';
 import os from 'os';
 import path from 'path';
 
@@ -1068,9 +1068,15 @@ async function queryClaudeSDK(command, options = {}, ws, context) {
 
     // Check if Claude CLI is installed for a clearer error message
     const installed = await context.isProviderInstalled();
+    // A deleted or renamed project folder makes the SDK spawn report ENOENT for
+    // the binary ("Claude Code native binary not found at claude"), which
+    // blames a healthy install. Name the real cause instead.
+    const missingWorkingDirectory = typeof options?.cwd === 'string' && options.cwd.length > 0 && !existsSync(options.cwd);
     const errorContent = !installed
       ? 'Claude Code is not installed. Please install it first: https://docs.anthropic.com/en/docs/claude-code'
-      : error.message;
+      : missingWorkingDirectory && /native binary not found|ENOENT/i.test(error.message)
+        ? `项目目录不存在，无法启动 Agent：${options.cwd}`
+        : error.message;
 
     // Send error to WebSocket, then the terminal complete. A run that already
     // reported completion and then failed during its post-turn hold still

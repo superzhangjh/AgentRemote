@@ -13,6 +13,7 @@ import type {
 } from '@/shared/types.js';
 import {
   buildDefaultProviderCurrentActiveModel,
+  OPENCODE_REMOTE_GATEWAY_IDS,
   readObjectRecord,
   readOpenCodeModelValue,
   readOptionalString,
@@ -319,6 +320,57 @@ export const OPENCODE_PREDEFINED_MODELS: ProviderModelsDefinition = {
 const OPENCODE_SERVER_REQUEST_TIMEOUT_MS = 5_000;
 
 /**
+ * One read of a live OpenCode server's model catalog.
+ *
+ * `options` is what the picker should offer; `partial` marks a catalog that
+ * lost one remote gateway but kept the other. OpenCode loads both gateways from
+ * the same `opencode.ai/console/api/v2/config` response, so that shape means a
+ * failed fetch rather than removed models. Consumed by `getSupportedModels`,
+ * which restores the vanished gateway, and by `getServerModelValues`, which
+ * refuses to reject a stored model against a partial catalog.
+ */
+type OpenCodeServerCatalog = {
+  options: ProviderModelOption[];
+  partial: boolean;
+};
+
+/**
+ * Restores the curated models of a remote gateway the live catalog lost.
+ *
+ * A catalog that still serves one gateway but not the other is the signature of
+ * a failed console-config fetch. Without this merge the picker would only offer
+ * Zen while every stored `opencode-go` session is rejected. A catalog that
+ * reports no gateway at all is treated as a different install and left as-is,
+ * and gateways that are present are never padded with curated entries, so
+ * genuinely retired models stay hidden.
+ */
+const restoreMissingRemoteGateways = (
+  options: ProviderModelOption[],
+): OpenCodeServerCatalog => {
+  const presentProviders = new Set(options.map((option) => option.value.split('/')[0]));
+  const presentGateways = OPENCODE_REMOTE_GATEWAY_IDS.filter((id) => presentProviders.has(id));
+  const missingGateways = new Set<string>(
+    OPENCODE_REMOTE_GATEWAY_IDS.filter((id) => !presentProviders.has(id)),
+  );
+  if (presentGateways.length === 0 || missingGateways.size === 0) {
+    return { options, partial: false };
+  }
+
+  const known = new Set(options.map((option) => option.value));
+  const restored = OPENCODE_PREDEFINED_MODELS.OPTIONS.filter((option) => (
+    missingGateways.has(option.value.split('/')[0]) && !known.has(option.value)
+  ));
+  return { options: [...options, ...restored], partial: true };
+};
+
+/** Wraps one parsed server catalog in the completeness metadata callers need. */
+const finishOpenCodeServerCatalog = (
+  options: ProviderModelOption[],
+): OpenCodeServerCatalog | null => (
+  options.length > 0 ? restoreMissingRemoteGateways(options) : null
+);
+
+/**
  * Maps one OpenCode model's `variants` map onto CloudCLI effort choices.
  *
  * The server reports variants as `{ <name>: { ...config } }`, where each key is
@@ -346,10 +398,12 @@ const readOpenCodeEffortValues = (
  * from, so the models and their reasoning `variants` match the client exactly -
  * unlike the curated catalog, which only covers a subset. Returns null when the
  * server is unreachable or reports no models, so the caller keeps its fallback.
+ * A non-null result also reports whether a remote gateway is missing, which
+ * tells callers the catalog is partial rather than authoritative.
  */
 const readOpenCodeServerModelOptionsFrom = async (
   config: OpenCodeServerConfig | undefined,
-): Promise<ProviderModelOption[] | null> => {
+): Promise<OpenCodeServerCatalog | null> => {
   let payload: Record<string, unknown>;
   try {
     if (config?.id?.startsWith('service:')) {
@@ -375,7 +429,7 @@ const readOpenCodeServerModelOptionsFrom = async (
           ...(Number.isFinite(contextWindow) && contextWindow > 0 ? { contextWindow } : {}),
           description: providerId, ...(values.length ? { effort: { values } } : {}) })];
       });
-      return options.length ? options : null;
+      return finishOpenCodeServerCatalog(options);
     }
     const client = createOpenCodeServerClient(config);
     const result = await client.config.providers({}, {
@@ -417,7 +471,7 @@ const readOpenCodeServerModelOptionsFrom = async (
     }
   }
 
-  return options.length > 0 ? options : null;
+  return finishOpenCodeServerCatalog(options);
 };
 
 /** Provider registry model adapter for OpenCode predefined models and session metadata. */
@@ -430,14 +484,15 @@ export class OpenCodeProviderModels implements IProviderModels {
     // The running server is the OpenCode client's own source of truth: its
     // catalog already covers every provider this install can route to, and its
     // reasoning `variants` match what the client shows. The curated catalog is
-    // only a fallback for when the server cannot be reached.
-    const serverOptions = await readOpenCodeServerModelOptionsFrom(config);
-    if (serverOptions) {
+    // the fallback when the server cannot be reached, and it also fills back in
+    // a remote gateway the server dropped during an opencode.ai outage.
+    const catalog = await readOpenCodeServerModelOptionsFrom(config);
+    if (catalog) {
       return {
-        OPTIONS: serverOptions,
-        DEFAULT: serverOptions.some((option) => option.value === OPENCODE_PREDEFINED_MODELS.DEFAULT)
+        OPTIONS: catalog.options,
+        DEFAULT: catalog.options.some((option) => option.value === OPENCODE_PREDEFINED_MODELS.DEFAULT)
           ? OPENCODE_PREDEFINED_MODELS.DEFAULT
-          : serverOptions[0].value,
+          : catalog.options[0].value,
       };
     }
 
@@ -449,14 +504,20 @@ export class OpenCodeProviderModels implements IProviderModels {
    * read. Runtime model validation uses this instead of `getSupportedModels`
    * because that falls back to the curated list, which only covers a subset of
    * a live install and would reject a valid model as unavailable.
+   *
+   * A partial catalog (one remote gateway present, the other gone) also yields
+   * null: a failed console-config fetch hides models the user can still run, so
+   * the prompt call decides instead of a pre-flight rejection.
    */
   async getServerModelValues(instanceId?: string): Promise<Set<string> | null> {
     const config = instanceId ? findOpenCodeServerConfig(instanceId) : undefined;
     if (instanceId && !config) {
       return null;
     }
-    const options = await readOpenCodeServerModelOptionsFrom(config);
-    return options ? new Set(options.map((option) => option.value)) : null;
+    const catalog = await readOpenCodeServerModelOptionsFrom(config);
+    return catalog && !catalog.partial
+      ? new Set(catalog.options.map((option) => option.value))
+      : null;
   }
 
   async getCurrentActiveModel(sessionId?: string): Promise<ProviderCurrentActiveModel> {

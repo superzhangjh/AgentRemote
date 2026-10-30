@@ -482,3 +482,81 @@ test('role concurrency configuration validates and survives a database restart',
     assert.equal(restored.maxConcurrency, 3);
   });
 });
+
+test('task history synthesizes a delivery summary message from boss when integration completes', async () => {
+  await withIsolatedDatabase(async (projectPath) => {
+    const userId = Number(userDb.createUser('delivery-owner', 'hash').id);
+    const service = createHistoryFixture(new Map());
+    const boss = service.createRole(userId, { presetId: 'boss', provider: 'codex' });
+    const worker = service.createRole(userId, { presetId: 'backend', provider: 'claude' });
+    sessionsDb.createAppSession('delivery-boss', 'codex', projectPath, '负责人');
+    sessionsDb.createAppSession('delivery-worker', 'claude', projectPath, '员工');
+    tasksDb.createTask({
+      taskId: 'delivery-task',
+      userId,
+      projectPath,
+      primarySessionId: 'delivery-boss',
+      provider: 'codex',
+      goal: '用户核心诉求：支持导出全部报表',
+      selectedRoles: [boss, worker],
+    });
+    tasksDb.assignSessionToTask('delivery-worker', 'delivery-task', 'worker');
+    workItemsDb.createWorkItem({
+      workItemId: 'delivery-item-1',
+      taskId: 'delivery-task',
+      roleId: worker.roleId,
+      title: '导出报表接口',
+      goal: '开发导出 PDF 和 Excel 接口',
+    });
+    workItemsDb.updateWorkItemDelivery({
+      workItemId: 'delivery-item-1',
+      status: 'accepted',
+      summary: '已实现导出接口并补充单测',
+      files: 'M server/routes/export.ts\nA server/tests/export.test.ts',
+      tests: 'npm test server/tests/export.test.ts 通过',
+      risks: null,
+      blockers: null,
+    });
+
+    tasksDb.recordEvent({
+      taskId: 'delivery-task',
+      executionId: 'delivery-boss',
+      type: 'integration_completed',
+      payload: {
+        status: 'passed',
+        summary: '全部门禁通过',
+        tests: [{ command: 'npm test', result: 'passed' }],
+      },
+    });
+
+    const history = await service.getHistory('delivery-task');
+    const deliveryMessage = history.messages.find((m) => m.id.startsWith('office-task-delivery-'));
+    assert.ok(deliveryMessage, 'delivery message should exist in history');
+    assert.equal(deliveryMessage.role, 'assistant');
+    assert.equal(deliveryMessage.authorRoleId, boss.roleId);
+    assert.match(deliveryMessage.content ?? '', /用户核心诉求：支持导出全部报表/);
+    assert.match(deliveryMessage.content ?? '', /导出报表接口/);
+    assert.match(deliveryMessage.content ?? '', /已实现导出接口并补充单测/);
+    assert.match(deliveryMessage.content ?? '', /server\/routes\/export\.ts/);
+    assert.match(deliveryMessage.content ?? '', /全部门禁通过/);
+    assert.deepEqual(deliveryMessage.deliverySummary, {
+      goal: '用户核心诉求：支持导出全部报表',
+      validation: {
+        status: 'passed',
+        summary: '全部门禁通过',
+        gates: [{ command: 'npm test', result: 'passed' }],
+      },
+      members: [{
+        workItemId: 'delivery-item-1',
+        roleId: worker.roleId,
+        roleName: worker.name,
+        title: '导出报表接口',
+        goal: '开发导出 PDF 和 Excel 接口',
+        status: 'accepted',
+        summary: '已实现导出接口并补充单测',
+        files: ['M server/routes/export.ts', 'A server/tests/export.test.ts'],
+        tests: 'npm test server/tests/export.test.ts 通过',
+      }],
+    });
+  });
+});

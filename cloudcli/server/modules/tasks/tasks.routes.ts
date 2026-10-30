@@ -461,6 +461,14 @@ export function createTasksRouter(dependencies: TasksRouterDependencies): expres
     if (!content) throw new AppError('content is required.', { code: 'INVALID_MESSAGE', statusCode: 400 });
     res.json(createApiSuccessResponse(await service.sendMessage(parseTaskId(req.params.taskId), { content, attachments, sessionId: readOptionalString(body.sessionId), userId: requireUserId(req), envelope: body.envelope ? (body.envelope as GatewayEnvelope) : undefined, ...parseMessageControls(body) }, runtime)));
   }));
+  router.post('/:taskId/queue/release', asyncHandler(async (req, res) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const queuedEventId = body.queuedEventId === undefined || body.queuedEventId === null ? undefined : Number(body.queuedEventId);
+    if (queuedEventId !== undefined && (!Number.isSafeInteger(queuedEventId) || queuedEventId <= 0)) {
+      throw new AppError('Invalid queuedEventId.', { code: 'INVALID_QUEUE_EVENT', statusCode: 400 });
+    }
+    res.json(createApiSuccessResponse(await service.releaseQueuedMessage(parseTaskId(req.params.taskId), requireUserId(req), runtime, queuedEventId)));
+  }));
   router.post('/:taskId/stop', asyncHandler(async (req, res) => { res.json(createApiSuccessResponse(await service.stopTask(parseTaskId(req.params.taskId), runtime, readOptionalString(req.body?.sessionId)))); }));
   router.get('/:taskId/approvals', asyncHandler(async (req, res) => { res.json(createApiSuccessResponse(await service.readApprovalView(parseTaskId(req.params.taskId), runtime))); }));
   router.post('/:taskId/approvals/:requestId', asyncHandler(async (req, res) => {

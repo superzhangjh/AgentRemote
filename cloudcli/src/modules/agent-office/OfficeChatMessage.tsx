@@ -4,6 +4,7 @@ import { Check, LoaderCircle, Square, TriangleAlert } from 'lucide-react';
 
 import { Markdown } from '@/modules/chat';
 import { formatEventTime } from '@/modules/agent-office/OfficeEventCard';
+import { OfficeDeliverySummaryCard } from '@/modules/agent-office/OfficeDeliverySummaryCard';
 import { OfficeExecutionActivity } from '@/modules/agent-office/OfficeExecutionActivity';
 import { OfficeMessageAttachments } from '@/modules/agent-office/OfficeMessageAttachments';
 import { agentKindFor } from '@/modules/agent-office/modals/AgentIcon';
@@ -82,8 +83,8 @@ function splitMentionSegments(text: string, targets: Map<string, MentionTarget>)
   return segments.length ? segments : [{ type: 'text', value: text }];
 }
 
-/** Used by the office chat for original-author branding, user bubbles, attachments, work records and the queued-message guidance action. */
-export function OfficeChatMessage({ entry, task, credentials, fallbackName, onSelect, onReply, activity = [], deliveryStatus, queued = false, queueNotice, onSteer, liveActivity, isExecuting = false, liveProgress }: { entry: TaskHistoryMessage; task: TaskView; credentials: CredentialProfile[]; fallbackName: string; onSelect: (id: string) => void; onReply?: (entry: TaskHistoryMessage) => void; activity?: TaskHistoryMessage[]; deliveryStatus?: 'sending' | 'sent' | 'failed'; queued?: boolean; queueNotice?: string; onSteer?: () => void; liveActivity?: ReactNode; isExecuting?: boolean; liveProgress?: { status: string; onStop: () => void } }) {
+/** Used by the office chat for original-author branding, user bubbles, attachments, work records and the queued-message guidance/release actions. */
+export function OfficeChatMessage({ entry, task, credentials, fallbackName, onSelect, onReply, activity = [], deliveryStatus, queued = false, queueNotice, onSteer, onRelease, liveActivity, isExecuting = false, liveProgress }: { entry: TaskHistoryMessage; task: TaskView; credentials: CredentialProfile[]; fallbackName: string; onSelect: (id: string) => void; onReply?: (entry: TaskHistoryMessage) => void; activity?: TaskHistoryMessage[]; deliveryStatus?: 'sending' | 'sent' | 'failed'; queued?: boolean; queueNotice?: string; onSteer?: () => void; onRelease?: () => void; liveActivity?: ReactNode; isExecuting?: boolean; liveProgress?: { status: string; onStop: () => void } }) {
   // A press stays pending only while the pointer is still; scrolling must never choose a reply.
   const press = useRef<{ timer: ReturnType<typeof setTimeout> | null; x: number; y: number; triggered: boolean }>({ timer: null, x: 0, y: 0, triggered: false });
   const cancelPress = () => { if (press.current.timer) clearTimeout(press.current.timer); press.current.timer = null; };
@@ -140,8 +141,10 @@ export function OfficeChatMessage({ entry, task, credentials, fallbackName, onSe
         press.current.x = event.clientX; press.current.y = event.clientY;
         press.current.timer = setTimeout(() => { press.current.timer = null; press.current.triggered = true; onReply(entry); }, 500);
       }} onPointerMove={(event) => { if (Math.hypot(event.clientX - press.current.x, event.clientY - press.current.y) > 10) cancelPress(); }} onPointerUp={cancelPress} onPointerCancel={cancelPress} onPointerLeave={cancelPress} onContextMenu={(event) => { if (onReply && !(event.target as Element).closest('a, button, input, textarea, select, summary')) { event.preventDefault(); cancelPress(); if (!press.current.triggered) onReply(entry); } }} onClickCapture={(event) => { if (press.current.triggered) { event.preventDefault(); event.stopPropagation(); } }}>
-        {/* Assignments reach the reader as '@名字' inside the body, structured cleanly in delegation boards when dispatched by Boss */}
-        {delegationPlan ? (
+        {/* Final integration reports become a result card; other messages keep their natural markdown or delegation layout. */}
+        {entry.deliverySummary ? (
+          <OfficeDeliverySummaryCard summary={entry.deliverySummary} roles={task.selectedRoles} credentials={credentials} />
+        ) : delegationPlan ? (
           <div className="office-delegation-content">
             {delegationPlan.intro && <Markdown className="prose prose-sm max-w-none">{delegationPlan.intro}</Markdown>}
             <div className="office-delegation-board" aria-label="团队分工安排">
@@ -199,7 +202,7 @@ export function OfficeChatMessage({ entry, task, credentials, fallbackName, onSe
           </div>
         </div>
       )}
-      {queued && <div className="office-message-delivery" data-state="queued"><span role="status">{queueNotice ?? '已排队，等待当前工作结束'}</span>{onSteer && <button type="button" className="office-message-steer" onClick={onSteer}>引导</button>}</div>}
+      {queued && <div className="office-message-delivery" data-state="queued"><span role="status">{queueNotice ?? '已排队，等待当前工作结束'}</span>{onRelease && <button type="button" className="office-message-steer" onClick={onRelease} title="跳过项目内的其他会话，立即执行这条指令">立即执行</button>}{onSteer && <button type="button" className="office-message-steer" onClick={onSteer}>引导</button>}</div>}
       {!queued && deliveryStatus && <span className="office-message-delivery" data-state={deliveryStatus} role="status">{deliveryStatus === 'sending' ? <LoaderCircle size={12} className="office-composer-spin" /> : deliveryStatus === 'failed' ? <TriangleAlert size={12} /> : <Check size={12} />}{deliveryStatus === 'sending' ? '发送中…' : deliveryStatus === 'failed' ? '发送失败，草稿已保留' : '已发送'}</span>}
       {!isUser && <OfficeExecutionActivity messages={activity} />}
     </div>

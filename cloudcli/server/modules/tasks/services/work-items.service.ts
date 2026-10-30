@@ -25,6 +25,7 @@ import {
   formatCollaborationSystemBlock,
   stripCollaborationPrefix,
 } from '@/modules/tasks/services/gateway-protocol.service.js';
+import { buildTaskDeliverySummary } from '@/modules/tasks/services/task-delivery-summary.js';
 import { AppError, DEFAULT_TASK_PERMISSION_MODE, readObjectRecord, readTaskPermissionMode, roleAgentConfiguration } from '@/shared/utils.js';
 
 const execFileAsync = promisify(execFile);
@@ -2491,7 +2492,20 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
           }
         }
         tasksDb.setTaskStatus(taskId, 'completed');
-        recordEvent({ taskId, executionId: bossSessionId, type: 'integration_completed', payload: report });
+        const roles = readTaskRoleSnapshot(task.selected_roles);
+        const deliverySummary = buildTaskDeliverySummary({
+          goal: task.goal,
+          title: task.title,
+          workItems: items.map((item) => ({
+            title: item.title,
+            goal: item.goal,
+            status: item.status,
+            roleName: roles.find((r) => r.roleId === item.role_id)?.name ?? null,
+            delivery: readDelivery(item),
+          })),
+          report,
+        });
+        recordEvent({ taskId, executionId: bossSessionId, type: 'integration_completed', payload: { ...report, deliverySummary } });
       };
 
       integratingTasks.add(taskId);
@@ -2502,7 +2516,21 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
         const referenceEventId = recordEvent({ taskId, executionId: bossSessionId, type: 'integration_reviewing', payload: { items: items.length, reusedAcceptance: true } });
         if (items.every((item) => !item.can_modify_repo)) {
           tasksDb.setTaskStatus(taskId, 'completed');
-          recordEvent({ taskId, executionId: bossSessionId, type: 'integration_completed', payload: { status: 'passed', verificationMode: 'delivery_review', commandsRun: false, tests: [], summary: '只读交付内容已逐项审查并验收；未运行构建或测试命令。' } });
+          const roles = readTaskRoleSnapshot(task.selected_roles);
+          const readOnlyReport = { status: 'passed', verificationMode: 'delivery_review', commandsRun: false, tests: [], summary: '只读交付内容已逐项审查并验收；未运行构建或测试命令。' };
+          const deliverySummary = buildTaskDeliverySummary({
+            goal: task.goal,
+            title: task.title,
+            workItems: items.map((item) => ({
+              title: item.title,
+              goal: item.goal,
+              status: item.status,
+              roleName: roles.find((r) => r.roleId === item.role_id)?.name ?? null,
+              delivery: readDelivery(item),
+            })),
+            report: readOnlyReport,
+          });
+          recordEvent({ taskId, executionId: bossSessionId, type: 'integration_completed', payload: { ...readOnlyReport, deliverySummary } });
           integratingTasks.delete(taskId);
           return { started: true, error: null };
         }
@@ -2558,7 +2586,21 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
         for (const item of items) if (item.status === 'delivered') this.acceptWorkItem(item.work_item_id);
         if (items.every((item) => !item.can_modify_repo)) {
           tasksDb.setTaskStatus(taskId, 'completed');
-          recordEvent({ taskId, executionId: bossSessionId, type: 'integration_completed', payload: { status: 'passed', verificationMode: 'delivery_review', commandsRun: false, tests: [], summary: review.summary ?? '只读交付内容已逐项审查并验收；未运行构建或测试命令。' } });
+          const roles = readTaskRoleSnapshot(task.selected_roles);
+          const reviewReport = { status: 'passed', verificationMode: 'delivery_review', commandsRun: false, tests: [], summary: review.summary ?? '只读交付内容已逐项审查并验收；未运行构建或测试命令。' };
+          const deliverySummary = buildTaskDeliverySummary({
+            goal: task.goal,
+            title: task.title,
+            workItems: items.map((item) => ({
+              title: item.title,
+              goal: item.goal,
+              status: item.status,
+              roleName: roles.find((r) => r.roleId === item.role_id)?.name ?? null,
+              delivery: readDelivery(item),
+            })),
+            report: reviewReport,
+          });
+          recordEvent({ taskId, executionId: bossSessionId, type: 'integration_completed', payload: { ...reviewReport, deliverySummary } });
           return;
         }
         await mergeAndVerify(integrationEventId);

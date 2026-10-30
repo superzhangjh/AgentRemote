@@ -1,38 +1,39 @@
-/* MotionSites Taskly/Task Engine: cool paper, restrained glass and vivid blue actions. */
+/* Neutral conversation surfaces shared by the office and its dialogs. */
 .office-root {
-  --office-ink: #1b2b43;
-  --office-muted: #63748b;
-  --office-line: #dfe7f1;
+  --office-ink: #222222;
+  --office-muted: #777777;
+  --office-line: #e7e7e7;
   --office-paper: #ffffff;
-  --office-accent: #1764d9;
-  --office-soft: #eaf3ff;
-  --office-bg: #f4f7fc;
-  --office-surface: #f7f9fd;
+  --office-accent: #222222;
+  --office-accent-foreground: #ffffff;
+  --office-soft: #f1f1f1;
+  --office-bg: #ffffff;
+  --office-surface: #f7f7f7;
   --office-control-radius: 10px;
   --office-card-radius: 16px;
-  --office-card-shadow: 0 2px 4px #233b5c03, 0 8px 24px #233b5c06;
-  --office-menu-shadow: 0 12px 36px #233b5c16, 0 2px 6px #233b5c08;
+  --office-card-shadow: none;
+  --office-menu-shadow: 0 8px 28px #00000012;
   --office-text: var(--office-ink);
   --office-card: var(--office-paper);
   --office-primary: var(--office-accent);
-  /* Office remains a light workspace; shared widgets inherit the same slate/blue tokens. */
-  --background: 218 57% 97%;
-  --foreground: 218 43% 18%;
+  /* Shared controls inherit the active neutral theme. */
+  --background: 0 0% 100%;
+  --foreground: 0 0% 13%;
   --card: 0 0% 100%;
-  --card-foreground: 218 43% 18%;
+  --card-foreground: 0 0% 13%;
   --popover: 0 0% 100%;
-  --popover-foreground: 218 43% 18%;
-  --muted: 218 43% 96%;
-  --muted-foreground: 215 17% 47%;
-  --secondary: 215 43% 95%;
-  --secondary-foreground: 218 43% 18%;
-  --accent: 213 100% 96%;
-  --accent-foreground: 216 81% 47%;
-  --border: 214 39% 91%;
-  --input: 214 39% 88%;
-  --primary: 216 81% 47%;
+  --popover-foreground: 0 0% 13%;
+  --muted: 0 0% 97%;
+  --muted-foreground: 0 0% 47%;
+  --secondary: 0 0% 95%;
+  --secondary-foreground: 0 0% 13%;
+  --accent: 0 0% 95%;
+  --accent-foreground: 0 0% 13%;
+  --border: 0 0% 90%;
+  --input: 0 0% 90%;
+  --primary: 0 0% 13%;
   --primary-foreground: 0 0% 100%;
-  --ring: 216 81% 47%;
+  --ring: 0 0% 13%;
   color: var(--office-ink);
   background: var(--office-bg);
   font: 13px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans SC", sans-serif;
@@ -57,18 +58,18 @@
   cursor: pointer; touch-action: manipulation;
  transition: background-color 160ms ease, border-color 160ms ease, box-shadow 160ms ease, color 160ms ease; }
 .office-root button:disabled { opacity: .45; cursor: default; }
-.office-root button:where(:not(:disabled):not(.office-composer-send):not(.office-composer-stop):not(.is-recording)):active { background: #eaf1fa; }
+.office-root button:where(:not(:disabled):not(.office-composer-send):not(.office-composer-stop):not(.is-recording)):active { background: var(--office-soft); }
 .office-root button:focus-visible, .office-root summary:focus-visible, .office-root a:focus-visible,
 .office-root input:focus-visible, .office-root textarea:focus-visible { outline: 2px solid var(--office-accent); outline-offset: 2px; }
-.office-root button.primary, .office-root a.primary { border-color: var(--office-accent); background: var(--office-accent); color: #fff; min-height: 40px; font-weight: 650; box-shadow: inset 0 1px 0 #ffffff30, 0 3px 10px #1764d921; }
-.office-root button.primary:active:not(:disabled) { background: #1356ba; }
+.office-root button.primary, .office-root a.primary { border-color: var(--office-accent); background: var(--office-accent); color: var(--office-accent-foreground); min-height: 40px; font-weight: 650; }
+.office-root button.primary:active:not(:disabled) { background: #444444; }
 .office-root input, .office-root textarea, .office-root select {
   width: 100%; min-width: 0; min-height: 40px; margin: 0; padding: 9px 10px;
-  border: 1px solid #ccd9e9; border-radius: var(--office-control-radius); background: var(--office-surface);
+  border: 1px solid var(--office-line); border-radius: var(--office-control-radius); background: var(--office-surface);
   color: var(--office-ink); font: inherit; font-size: 14px; line-height: 1.5; box-shadow: none;
 }
 .office-root textarea { resize: vertical; }
-.office-root input::placeholder, .office-root textarea::placeholder { color: #7b8ba0 !important; }
+.office-root input::placeholder, .office-root textarea::placeholder { color: var(--office-muted) !important; }
 .office-root label { display: flex; flex-direction: column; gap: 6px; min-width: 0; font-size: 12px; font-weight: 550; }
 .office-root input[type=checkbox], .office-root input[type=radio] { width: 18px; height: 18px; min-height: 18px; flex: none; margin: 0; accent-color: var(--office-accent); }
 .office-root fieldset { min-width: 0; margin: 0; padding: 12px; border: 1px solid var(--office-line); border-radius: var(--office-control-radius); }
@@ -79,9 +80,9 @@
 .office-link { display: inline-flex; align-items: center; min-height: 36px; padding: 6px 0; font-size: 12px; overflow-wrap: anywhere; }
 .office-root [hidden] { display: none !important; }
 .office-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-.office-app { display: flex; flex-direction: column; height: var(--office-visual-height, 100dvh); min-height: 0; overflow: hidden; background-image: radial-gradient(ellipse at 0 0, #dcecff80 0, transparent 48%); }
+.office-app { display: flex; flex-direction: column; height: var(--office-visual-height, 100dvh); min-height: 0; overflow: hidden; background: var(--office-paper); }
 /* App chrome is deliberately a single header and a single primary navigation. */
-.office-header, .office-topbar { display: flex; align-items: center; gap: 8px; min-height: 52px; flex: none; padding: 6px 12px; border-bottom: 1px solid var(--office-line); background: #ffffffd9; z-index: 12; backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); }
+.office-header, .office-topbar { display: flex; align-items: center; gap: 8px; min-height: 52px; flex: none; padding: 6px 12px; border-bottom: 1px solid var(--office-line); background: var(--office-paper); z-index: 12; backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); }
 .office-header-title { flex: 1; min-width: 0; }
 .office-header-title h1 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .office-header-title small { display: block; color: var(--office-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -101,7 +102,7 @@
 /* Rounded project and task cards share the same surface, with compact mobile spacing. */
 .office-home-content { flex: 1; min-height: 0; width: 100%; max-width: 1120px; margin: 0 auto; padding: 16px 20px; overflow-y: auto; overscroll-behavior: contain; }
 .office-task-status-tag { display: inline-flex; align-items: center; padding: 1px 6px; border-radius: 999px; font-size: 11px; line-height: 1.4; font-weight: 500; }
-.office-task-status-running { background: #eaf3ff; color: var(--office-accent); }
+.office-task-status-running { background: #f1f1f1; color: var(--office-accent); }
 .office-task-status-attention, .office-task-status-review { background: #fff4df; color: #876230; }
 .office-task-status-failed { background: #fdf0f0; color: #a53f3f; }
 .office-task-status-complete { background: #eaf6ef; color: #34744e; }
@@ -111,7 +112,6 @@
 .office-empty button, .office-empty a { margin: 8px 4px 0; }
 /* Task navigation stays compact, while the chosen content owns its scrolling. */
 .office-composer-container { flex: none; min-height: 0; }
-.office-task-workspace { display: flex; flex-direction: column; flex: 1; min-height: 0; width: 100%; max-width: 1200px; margin: 0 auto; overflow: hidden; }
 .office-task-workspace { display: flex; flex-direction: column; flex: 1; min-height: 0; width: 100%; max-width: 1200px; margin: 0 auto; overflow: hidden; }
 .office-work-content { flex: 1; min-height: 0; padding: 12px; overflow-y: auto; overscroll-behavior: contain; }
 .office-work-content[data-view=conversation] { display: flex; flex-direction: column; overflow: hidden; padding: 0; }
@@ -124,7 +124,7 @@
 .office-team-summary { position: relative; flex: none; }
 .office-root .office-team-summary > summary { display: flex; align-items: center; gap: 8px; height: 34px; min-height: 34px; padding: 0 12px; border: 1px solid var(--office-line); border-radius: 8px; background: var(--office-surface); font-size: 12px; list-style: none; }
 .office-team-summary > summary::-webkit-details-marker { display: none; }
-.office-team-summary[open] > summary { border-color: #a6c9f1; background: var(--office-soft); }
+.office-team-summary[open] > summary { border-color: var(--office-line); background: var(--office-soft); }
 .office-team-avatars { display: inline-flex; align-items: center; }
 .office-team-avatars > .office-role-avatar { margin-left: -8px; box-shadow: 0 0 0 2px var(--office-paper); }
 .office-team-avatars > .office-role-avatar:first-child { margin-left: 0; }
@@ -134,7 +134,7 @@
 .office-team-summary:not([open]) > .office-team-hover { display: none; }
 .office-team-summary:hover > .office-team-hover, .office-team-summary[open] > .office-team-hover { display: flex; }
 .office-root .office-team-row { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 40px; padding: 5px 7px; border: 0; border-radius: var(--office-control-radius); background: transparent; text-align: left; }
-.office-root .office-team-row:hover { background: #eef4fc; }
+.office-root .office-team-row:hover { background: var(--office-soft); }
 .office-team-row-name { display: grid; gap: 1px; flex: 1; min-width: 0; }
 .office-team-row-name strong { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .office-team-row-name small { color: var(--office-muted); font-size: 11px; }
@@ -144,7 +144,7 @@
 .office-add-role { position: relative; flex: none; }
 .office-root .office-add-role > summary, .office-root .office-team-config { display: inline-flex; align-items: center; gap: 5px; height: 32px; min-height: 32px; padding: 0 10px; border: 1px solid var(--office-line); border-radius: 8px; background: var(--office-surface); font-size: 12px; list-style: none; }
 .office-add-role > summary::-webkit-details-marker { display: none; }
-.office-add-role[open] > summary { border-color: #a6c9f1; background: var(--office-soft); color: var(--office-accent); }
+.office-add-role[open] > summary { border-color: var(--office-line); background: var(--office-soft); color: var(--office-accent); }
 .office-add-role-options { position: absolute; top: calc(100% + 4px); left: 0; z-index: 25; display: flex; flex-direction: column; gap: 2px; width: min(260px, 82vw); max-height: 50vh; padding: 5px; overflow-y: auto; border: 1px solid var(--office-line); border-radius: var(--office-card-radius); background: var(--office-paper); box-shadow: var(--office-menu-shadow); }
 .office-add-role:not([open]) > .office-add-role-options { display: none; }
 .office-root .office-add-role-options button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 38px; padding: 5px 7px; border: 0; border-radius: var(--office-control-radius); background: transparent; text-align: left; }
@@ -183,9 +183,9 @@
 .office-mention strong { font-size: 12px; font-weight: 650; }
 /* A mention splits the body into segments; keep them on one flowing line. */
 .office-mention-content .prose p { display: inline; }
-.office-chat-row.user .office-chat-bubble { background: var(--office-accent); border-color: var(--office-accent); border-radius: 16px 4px 16px 16px; color: #fff; box-shadow: 0 3px 10px #1764d914; }
+.office-chat-row.user .office-chat-bubble { background: var(--office-accent); border-color: var(--office-accent); border-radius: 16px 4px 16px 16px; color: #fff; box-shadow: 0 3px 10px #22222214; }
 .office-message { padding: 10px 12px; border: 1px solid var(--office-line); border-radius: var(--office-card-radius); background: var(--office-paper); overflow-wrap: anywhere; }
-.office-message.user { background: var(--office-soft); border-color: #c7dcf5; }
+.office-message.user { background: var(--office-soft); border-color: var(--office-line); }
 .office-message header { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; }
 .office-message header span { color: var(--office-muted); }
 .office-root .prose { max-width: 100%; color: var(--office-ink); font-size: 13px; line-height: 1.6; }
@@ -197,7 +197,7 @@
 .office-root .prose table { display: block; max-width: 100%; overflow-x: auto; font-size: 12px; }
 .office-root .prose a { color: var(--office-accent); }
 .office-root .prose strong, .office-root .prose th { color: var(--office-ink); }
-.office-root .prose :not(pre) > code { color: var(--office-ink); background: #eef3fa; }
+.office-root .prose :not(pre) > code { color: var(--office-ink); background: var(--office-soft); }
 .office-chat-row.user .office-chat-bubble .prose {
   color: #fff;
   --tw-prose-body: #fff;
@@ -265,7 +265,7 @@
 .office-web-choice { min-width: 0; position: relative; }
 .office-web-choice-label { display: block; margin-bottom: 6px; color: var(--office-ink); font-size: 12px; font-weight: 550; }
 .office-web-choice > details { min-width: 0; }
-.office-root .office-web-choice summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 40px; padding: 9px 10px; border: 1px solid #ccd9e9; border-radius: var(--office-control-radius); background: var(--office-surface); font-size: 13px; list-style: none; }
+.office-root .office-web-choice summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 40px; padding: 9px 10px; border: 1px solid var(--office-line); border-radius: var(--office-control-radius); background: var(--office-surface); font-size: 13px; list-style: none; }
 .office-web-choice summary::-webkit-details-marker { display: none; }
 .office-web-choice summary[aria-disabled=true] { opacity: .45; cursor: default; }
 .office-web-choice-options { display: flex; flex-direction: column; gap: 3px; max-height: 240px; margin-top: 4px; padding: 4px; overflow-y: auto; border: 1px solid var(--office-line); border-radius: var(--office-control-radius); background: var(--office-paper); box-shadow: 0 4px 14px #233b5c08; }
@@ -280,7 +280,7 @@
 .office-role-note { display: block; color: var(--office-muted); font-size: 12px; font-weight: 400; line-height: 1.4; overflow-wrap: anywhere; white-space: normal; }
 @media (hover: hover) and (pointer: fine) {
   .office-root button:where(:not(:disabled):not(.primary):not(.office-composer-send):not(.office-composer-stop):not(.is-recording)):hover { border-color: #b8cce5; background: var(--office-surface); }
-  .office-root button.primary:not(:disabled):hover { background: #1356ba; border-color: #1356ba; }
+  .office-root button.primary:not(:disabled):hover { background: #444444; border-color: #444444; }
 }
 @media (min-width: 768px) {
   .office-home-content { padding: 24px; }
@@ -411,13 +411,10 @@
 }
 @media (prefers-reduced-motion: reduce) { .office-root *, .office-root *::before, .office-root *::after { animation: none !important; scroll-behavior: auto !important; } }
 
-.office-root .office-new-replies { position: sticky; bottom: 8px; align-self: center; flex: none; background: var(--office-paper); border-color: #b1cef2; color: var(--office-accent); box-shadow: 0 3px 12px #233b5c0d; }
+.office-root .office-new-replies { position: sticky; bottom: 8px; align-self: center; flex: none; background: var(--office-paper); border-color: var(--office-line); color: var(--office-accent); box-shadow: 0 3px 12px #233b5c0d; }
 
 .office-assignment-options { display: flex; flex-direction: column; gap: 10px; padding: 8px 0; }
 
-/* The sender owns the right edge; the narrower user bubble stays distinct from avatar-led replies. */
-.office-chat-row.user > .office-chat-body { max-width: 80%; margin-left: auto; }
-.office-chat-row.user .office-chat-author { justify-content: flex-end; text-align: right; }
 .office-message-delegations { display: grid; gap: 6px; margin-top: 8px; }
 .office-message-delegation { min-width: 0; padding: 7px 8px; border: 1px solid var(--office-line); border-radius: var(--office-control-radius); background: var(--office-surface); }
 .office-message-delegation > summary { display: flex; align-items: center; gap: 7px; }
@@ -438,104 +435,6 @@
 .office-requirement-list button { justify-self: start; }
 .office-requirement-form { display: grid; gap: 8px; padding-top: 8px; border-top: 1px solid var(--office-line); }
 .office-requirement-form label { display: grid; gap: 4px; color: var(--office-muted); font-size: 12px; }
-
-/* Taskly refresh: make status, next action and work hierarchy visible at a glance. */
-.office-root {
-  --office-ink: #18283f;
-  --office-muted: #64748b;
-  --office-line: #e2e8f0;
-  --office-paper: #fff;
-  --office-accent: #2563d9;
-  --office-soft: #edf4ff;
-  --office-bg: #f5f7fb;
-  --office-surface: #f8fafc;
-  --office-card-radius: 14px;
-  --office-card-shadow: 0 1px 2px #172b4d08, 0 8px 22px #172b4d08;
-  background: var(--office-bg);
-}
-.office-app { background-image: none; }
-.office-header {
-  min-height: 60px;
-  padding: 8px 20px;
-  border-color: #e8edf4;
-  background: #ffffffed;
-}
-.office-header-title h1 { font-size: 16px; letter-spacing: -.02em; }
-.office-header-title small { margin-top: 1px; font-size: 11px; }
-.office-home-content { max-width: 1120px; }
-.office-list-filters { margin-top: 12px; }
-.office-task-workspace { max-width: 1380px; }
-.office-task-context {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  min-height: 42px;
-  flex: none;
-  margin: 0;
-  padding: 8px 20px;
-  border-top: none;
-  border-left: none;
-  border-right: none;
-  border-bottom: 1px solid #e2e8f0;
-  background: #f8fafc;
-  box-shadow: none;
-}
-.office-task-context-indicator { width: 8px; height: 8px; flex: none; border-radius: 50%; background: #94a3b8; box-shadow: 0 0 0 3px #f1f4f8; }
-.office-task-context-copy { display: flex; align-items: baseline; flex: 1; min-width: 0; gap: 8px; }
-.office-task-context-copy strong { color: var(--office-ink); font-size: 13px; font-weight: 600; white-space: nowrap; }
-.office-task-context-copy > span { overflow: hidden; color: var(--office-muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
-.office-task-context-stats { display: flex; flex: none; align-items: center; gap: 14px; color: var(--office-muted); font-size: 11px; }
-.office-task-context-stats span { display: flex; align-items: baseline; gap: 4px; white-space: nowrap; }
-.office-task-context-stats strong { color: var(--office-ink); font-size: 12px; }
-.office-root .office-task-context > button { min-height: 28px; padding: 4px 12px; border-radius: 6px; border: 1px solid #d6e4fa; background: #ffffff; color: var(--office-accent); font-size: 11px; font-weight: 600; cursor: pointer; transition: all 0.15s ease; }
-.office-root .office-task-context > button:hover { background: #eff6ff; border-color: #bfdbfe; }
-.office-task-context[data-state=running] { background: #f0f7ff; border-bottom-color: #dbeafe; }
-.office-task-context[data-state=running] .office-task-context-indicator { background: #3b82f6; box-shadow: 0 0 0 3px #dbeafe; }
-.office-task-context[data-state=attention],
-.office-task-context[data-state=review] { background: #fffbeb; border-bottom-color: #fde68a; }
-.office-task-context[data-state=attention] .office-task-context-indicator,
-.office-task-context[data-state=review] .office-task-context-indicator { background: #f59e0b; box-shadow: 0 0 0 3px #fef3c7; }
-.office-task-context[data-state=failed] { background: #fef2f2; border-bottom-color: #fecaca; }
-.office-task-context[data-state=failed] .office-task-context-indicator { background: #ef4444; box-shadow: 0 0 0 3px #fee2e2; }
-.office-task-context[data-state=failed] .office-task-context-copy strong { color: #991b1b; }
-.office-task-context[data-state=failed] .office-task-context-copy > span { color: #b91c1c; }
-.office-task-context[data-state=complete] { background: #f0fdf4; border-bottom-color: #bbf7d0; }
-.office-task-context[data-state=complete] .office-task-context-indicator { background: #22c55e; box-shadow: 0 0 0 3px #dcfce7; }
-.office-task-context[data-state=archived] { background: #f8fafc; border-bottom-color: #e2e8f0; }
-.office-work-content { padding: 0; }
-.office-work-content[data-view=conversation] { background: #f5f7fa; }
-.office-conversation-controls { padding: 8px 20px; border-bottom: 1px solid #eef2f7; background: #ffffff; box-shadow: none; }
-.office-team-bar { display: flex; align-items: center; gap: 8px; }
-.office-root .office-team-summary > summary { display: inline-flex; align-items: center; gap: 8px; height: 32px; min-height: 32px; padding: 0 12px; border: 1px solid #e2e8f0; border-radius: 999px; background: #f8fafc; color: var(--office-ink); font-size: 12px; font-weight: 550; cursor: pointer; transition: all 0.15s ease; }
-.office-root .office-team-summary > summary:hover { background: #f1f5f9; border-color: #cbd5e1; }
-.office-team-avatars { display: inline-flex; align-items: center; margin-right: 2px; }
-.office-team-avatars > * { margin-left: -6px; border: 2px solid #ffffff; border-radius: 50%; }
-.office-team-avatars > *:first-child { margin-left: 0; }
-.office-root .office-add-role > summary, .office-root .office-team-config { height: 32px; min-height: 32px; padding: 0 10px; border: 1px solid #e2e8f0; border-radius: 8px; background: #ffffff; color: #475569; font-size: 12px; font-weight: 500; cursor: pointer; transition: all 0.15s ease; }
-.office-root .office-add-role > summary:hover, .office-root .office-team-config:hover { background: #f8fafc; border-color: #cbd5e1; color: var(--office-ink); }
-.office-conversation-content > .office-chat-room { gap: 16px; padding: 20px max(20px, calc((100% - 880px) / 2)); background: #f5f7fa; }
-.office-chat-bubble { border-color: #e2e8f0; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.03); }
-.office-chat-row.user .office-chat-bubble { background: #2563eb; color: #ffffff; border: none; border-radius: 16px 4px 16px 16px; }
-.office-chat-row.user .office-chat-bubble * { color: #ffffff !important; }
-.office-chat-row:not(.user) .office-chat-bubble { background: #ffffff; border-radius: 4px 16px 16px 16px; }
-.office-composer-container { border-top: 1px solid #eef2f7; background: #ffffff; }
-@media (min-width: 768px) {
-  .office-home-content { padding: 28px; }
-  .office-task-workspace { width: min(100%, 1380px); }
-}
-@media (max-width: 767px) {
-  .office-header { min-height: 52px; padding-right: 10px; padding-left: 10px; }
-  .office-task-context { align-items: flex-start; flex-wrap: wrap; gap: 8px 10px; margin: 8px 10px; padding: 10px; }
-  .office-task-context-indicator { margin-top: 4px; }
-  .office-task-context-copy { flex-basis: calc(100% - 30px); }
-  .office-task-context-copy > span { white-space: normal; }
-  .office-task-context-stats { display: none; }
-  .office-root .office-task-context > button { margin-left: 19px; min-height: 32px; }
-  .office-work-content { padding: 12px; }
-  .office-work-content[data-view=conversation] { padding: 0; }
-  .office-conversation-controls { padding: 8px 10px; }
-  .office-conversation-content > .office-chat-room { padding: 14px 10px; }
-}
 
 /* Give the remaining office settings and dialogs the same clear task hierarchy. */
 .office-modal-intro {
@@ -621,210 +520,6 @@
 .office-choice-selected-copy > strong { font-size: 13px; font-weight: 550; }
 .office-choice-selected-description { display: -webkit-box; overflow: hidden; color: var(--office-muted); font-size: 11px; line-height: 1.35; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 
-/* Group-chat list: flat conversation rows instead of project cards. */
-.office-home-content.office-chat-list-page {
-  max-width: 920px;
-  width: 100%;
-  margin: 0 auto;
-  padding: 10px 16px 20px;
-  display: flex;
-  flex-direction: column;
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  overflow-x: hidden;
-  -webkit-overflow-scrolling: touch;
-  box-sizing: border-box;
-}
-.office-chat-list-page {
-  display: flex;
-  flex-direction: column;
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  overflow-x: hidden;
-  -webkit-overflow-scrolling: touch;
-  padding-bottom: max(12px, env(safe-area-inset-bottom));
-}
-.office-conversation-list { display: flex; flex-direction: column; gap: 6px; }
-.office-chat-list-row {
-  position: relative;
-  display: block;
-  padding: 8px 12px;
-  border: none;
-  border-bottom: 1px solid #f1f5f9;
-  border-radius: 0;
-  background: var(--office-paper);
-  box-shadow: none;
-  transition: background 0.15s ease;
-}
-.office-chat-list-row:last-child {
-  border-bottom: none;
-}
-.office-chat-list-row:hover {
-  background: #f8fafc;
-  box-shadow: none;
-  transform: none;
-}
-.office-chat-list-link {
-  display: flex;
-  align-items: stretch;
-  gap: 0;
-  width: 100%;
-  color: var(--office-ink);
-  text-decoration: none;
-}
-.office-chat-list-avatar-wrap {
-  display: none;
-}
-.office-chat-list-copy {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-.office-chat-list-title-row {
-  display: flex;
-  align-items: center;
-  width: 100%;
-}
-.office-chat-list-title {
-  font-size: 13.5px;
-  font-weight: 600;
-  color: var(--office-ink, #0f172a);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  flex: 1;
-}
-.office-chat-list-goal {
-  margin: 0;
-  color: #64748b;
-  font-size: 12px;
-  line-height: 1.35;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.office-chat-list-row3 {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  width: 100%;
-  margin-top: 2px;
-  min-height: 28px;
-}
-.office-chat-list-row3-left {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  flex: 1;
-}
-.office-team-avatars {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  overflow-x: auto;
-  scrollbar-width: none;
-  -webkit-overflow-scrolling: touch;
-  flex-shrink: 0;
-}
-.office-team-avatars::-webkit-scrollbar {
-  display: none;
-}
-.office-team-avatar-item {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 20px;
-  border-radius: 4px;
-  overflow: hidden;
-  border: none;
-  box-shadow: none;
-  flex-shrink: 0;
-  transition: transform 0.15s ease;
-}
-.office-team-avatar-item:hover {
-  transform: scale(1.15);
-}
-.office-team-avatar-item.is-lead {
-  box-shadow: 0 0 0 1.5px #2563eb;
-}
-.office-chat-list-row3-right {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-shrink: 0;
-  padding-right: 76px;
-}
-.office-chat-list-time {
-  color: #94a3b8;
-  font-size: 11px;
-  white-space: nowrap;
-  flex-shrink: 0;
-  font-variant-numeric: tabular-nums;
-}
-.office-task-status-tag {
-  display: inline-flex;
-  align-items: center;
-  padding: 0 5px;
-  border-radius: 4px;
-  font-size: 10px;
-  font-weight: 550;
-  white-space: nowrap;
-  flex-shrink: 0;
-  line-height: 1.4;
-  border: none;
-}
-.office-task-status-accent { background: #eff6ff; color: #2563eb; }
-.office-task-status-good { background: #ecfdf5; color: #059669; }
-.office-task-status-warning { background: #fffbeb; color: #d97706; }
-.office-task-status-danger { background: #fef2f2; color: #dc2626; }
-.office-task-status-muted { background: #f1f5f9; color: #64748b; }
-.office-chat-list-row > .office-task-row-menu {
-  position: absolute;
-  right: 12px;
-  bottom: 8px;
-}
-.office-root .office-task-card-more {
-  height: 28px;
-  min-height: 28px;
-  padding: 0 7px;
-  border: none;
-  border-radius: 4px;
-  background: #f1f5f9;
-  color: #64748b;
-  font-size: 11px;
-  font-weight: 500;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  transition: all 0.15s ease;
-}
-.office-root .office-task-card-more:hover {
-  background: #e2e8f0;
-  color: #0f172a;
-}
-.office-task-menu-surface { background: var(--office-paper); }
-.office-task-menu-surface button { justify-content: flex-start; border: 0; background: transparent; }
-.office-task-menu-surface button:hover { background: var(--office-soft); }
-/* Project-scoped theme tints keep the same content visibly grouped per project. */
-.office-app.office-theme-sky .office-chat-list-row .office-role-avatar { box-shadow: 0 0 0 2px #eaf3ff; }
-.office-app.office-theme-mint .office-chat-list-row .office-role-avatar { box-shadow: 0 0 0 2px #dcf1e7; }
-.office-app.office-theme-peach .office-chat-list-row .office-role-avatar { box-shadow: 0 0 0 2px #fdeadb; }
-.office-app.office-theme-plum .office-chat-list-row .office-role-avatar { box-shadow: 0 0 0 2px #ece4fa; }
-@media (max-width: 600px) {
-  .office-chat-list-row { padding: 12px 14px; }
-  .office-chat-list-row3 { flex-wrap: wrap; gap: 8px; }
-  .office-chat-list-time { font-size: 11px; }
-  .office-chat-list-row > .office-task-row-menu { right: 14px; bottom: 12px; }
-}
-
 /* Milestone cards inside the chat stream share one readable card shape. */
 .office-event-card { align-items: center; }
 .office-event-card .office-chat-bubble, .office-event-card > .office-chat-body { min-width: 220px; max-width: none; }
@@ -879,7 +574,7 @@
 .office-records-memory-row input:not(:focus) { cursor: text !important; }
 .office-records-memory-row button { min-height: 38px; }
 .office-records-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
-.office-records-tag { display: inline-flex; align-items: center; gap: 2px; padding: 0; border: 0; border-radius: 999px; background: var(--office-soft); color: var(--office-accent); box-shadow: inset 0 0 0 1px #c7dcf5; }
+.office-records-tag { display: inline-flex; align-items: center; gap: 2px; padding: 0; border: 0; border-radius: 999px; background: var(--office-soft); color: var(--office-accent); box-shadow: inset 0 0 0 1px var(--office-line); }
 .office-records-tag > button { min-height: 28px; padding: 3px 9px; border: 0; border-radius: 999px; background: transparent; color: inherit; font-size: 12px; font-weight: 550; }
 .office-records-tag.active { background: #5a90e2; color: #fff; box-shadow: none; }
 .office-records-tag-quote { opacity: .8; font-size: 11px; }
@@ -898,964 +593,15 @@
 .office-record-tags > button { min-height: 26px; padding: 2px 9px; border-radius: 999px; background: var(--office-soft); color: var(--office-accent); font-size: 11px; font-weight: 550; }
 .office-record-vault { margin: 0; color: var(--office-muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-/* Composer extras: auto-assign switch and reply draft. */
-.office-auto-assign-switch { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; color: var(--office-muted); font-size: 12px; }
-.office-auto-assign-switch input { position: absolute; width: 1px; height: 1px; margin: -1px; opacity: 0; pointer-events: none; }
-.office-switch-track { position: relative; width: 32px; height: 18px; border-radius: 999px; background: #cdd8e6; transition: background 140ms ease; }
-.office-switch-track::after { content: ''; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fff; transition: transform 140ms ease; }
-.office-auto-assign-switch input:checked + .office-switch-track { background: var(--office-accent); }
-.office-auto-assign-switch input:checked + .office-switch-track::after { transform: translateX(14px); }
-.office-auto-assign-switch input:focus-visible + .office-switch-track { outline: 2px solid var(--office-accent); outline-offset: 2px; }
-.office-auto-assign-switch input:disabled + .office-switch-track { opacity: .5; }
-.office-reply-draft { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; padding: 6px 10px; border: 1px solid var(--office-line); border-radius: 10px; background: var(--office-surface); color: var(--office-muted); font-size: 12px; }
-.office-reply-draft > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.office-reply-draft > button { min-width: 26px; min-height: 26px; padding: 0; border: 0; background: transparent; color: var(--office-muted); font-size: 15px; }
-
-/* Project filter bar and multi-project selection */
-.office-project-filter-bar {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 10px 14px;
-  margin-bottom: 8px;
-  border: none;
-  border-radius: 8px;
-  background: var(--office-paper);
-  box-shadow: none;
-}
-.office-project-filter-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-.office-project-filter-title {
-  font-size: 13px;
-  font-weight: 650;
-  color: #334155;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  white-space: nowrap;
-}
-.office-project-filter-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin-left: auto;
-  align-self: center;
-  flex-shrink: 0;
-}
-.office-root .office-mode-toggle {
-  height: 26px;
-  min-height: 26px;
-  padding: 0 6px;
-  border: none;
-  border-radius: 4px;
-  background: transparent;
-  font-size: 12px;
-  color: #64748b;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  transition: color 0.15s ease;
-  width: auto !important;
-  max-width: fit-content !important;
-  flex: 0 0 auto !important;
-  white-space: nowrap !important;
-}
-.office-root .office-mode-toggle:hover {
-  background: transparent;
-  color: #0f172a;
-}
-.office-root .office-mode-toggle.active {
-  background: transparent;
-  color: var(--office-accent);
-  font-weight: 600;
-}
-.office-root .office-add-project-btn {
-  height: 26px;
-  min-height: 26px;
-  padding: 0 6px;
-  border: none;
-  border-radius: 4px;
-  background: transparent;
-  font-size: 12px;
-  color: #64748b;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  transition: color 0.15s ease;
-  width: auto !important;
-  max-width: fit-content !important;
-  flex: 0 0 auto !important;
-  white-space: nowrap !important;
-}
-.office-root .office-add-project-btn:hover {
-  background: transparent;
-  color: #0f172a;
-}
-.office-root .office-start-chat-btn {
-  height: 28px;
-  min-height: 28px;
-  padding: 0 12px;
-  border: 0;
-  border-radius: 6px;
-  background: linear-gradient(135deg, #2563eb, #1d4ed8);
-  color: #fff;
-  font-size: 11px;
-  font-weight: 600;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  box-shadow: 0 1px 4px rgba(37, 99, 235, 0.2);
-  white-space: nowrap;
-  transition: all 0.15s ease;
-}
-.office-root .office-start-chat-btn:hover {
-  background: linear-gradient(135deg, #1d4ed8, #1e40af);
-  box-shadow: 0 2px 6px rgba(37, 99, 235, 0.3);
-}
-
-.office-project-pills {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  align-items: center;
-}
-.office-root .office-project-pill {
-  height: 28px;
-  min-height: 28px;
-  padding: 0 10px;
-  border: none;
-  border-radius: 6px;
-  background: #f1f5f9;
-  font-size: 12px;
-  line-height: 1.4;
-  color: #334155;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  box-sizing: border-box;
-  flex-shrink: 0;
-  transition: all 0.15s ease;
-}
-.office-root .office-project-pill:hover {
-  background: #e2e8f0;
-  color: #0f172a;
-}
-.office-root .office-project-pill.active {
-  background: #eff6ff;
-  color: var(--office-accent);
-  font-weight: 600;
-}
-.office-project-pill-name {
-  max-width: 200px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  line-height: 1.35;
-  display: inline-block;
-  vertical-align: middle;
-}
-.office-project-count {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
-  border-radius: 4px;
-  background: #e2e8f0;
-  color: #475569;
-  font-size: 10px;
-  font-weight: 600;
-  line-height: 18px;
-}
-.office-root .office-project-pill.active .office-project-count {
-  background: var(--office-accent);
-  color: #ffffff;
-}
-
-/* Multi-project pill and group badge tag */
-.office-pill-multi-tag,
-.office-group-multi-tag {
-  display: inline-flex;
-  align-items: center;
-  padding: 0 5px;
-  height: 16px;
-  border-radius: 4px;
-  background: #eff6ff;
-  color: #2563eb;
-  font-size: 10px;
-  font-weight: 600;
-  line-height: 16px;
-  border: 1px solid #bfdbfe;
-  flex-shrink: 0;
-}
-
-.office-root .office-project-pill.office-project-pill-multi.active .office-pill-multi-tag {
-  background: #ffffff;
-  color: #2563eb;
-  border-color: #ffffff;
-}
-
-/* Project fold toggle button */
-.office-root .office-project-fold-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 28px;
-  line-height: 1.4;
-  padding: 0 10px;
-  border-radius: 9999px;
-  border: 1px dashed #cbd5e1;
-  background: transparent;
-  color: #64748b;
-  font-size: 12px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: all 0.15s ease;
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-.office-root .office-project-fold-btn:hover {
-  border-color: var(--office-accent);
-  color: var(--office-accent);
-  background: rgba(37, 99, 217, 0.04);
-}
-.office-root .office-project-fold-btn.is-expanded {
-  border: 1px solid #e2e8f0;
-  background: #f8fafc;
-  color: #475569;
-}
-.office-root .office-project-fold-btn.is-expanded:hover {
-  border-color: #cbd5e1;
-  background: #f1f5f9;
-  color: #1e293b;
-}
-
-.office-task-project-tag {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  padding: 1px 7px;
-  border-radius: 6px;
-  background: #f1f5f9;
-  color: #475569;
-  font-size: 11px;
-  font-weight: 500;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* Project Group Accordion */
-.office-project-group {
-  margin-bottom: 8px;
-  border: none;
-  border-radius: 8px;
-  background: var(--office-paper);
-  box-shadow: none;
-  overflow: hidden;
-  transition: all 0.2s ease;
-}
-.office-project-group:last-child {
-  margin-bottom: 0;
-}
-.office-project-group-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 8px 6px 8px 12px;
-  background: transparent;
-  cursor: pointer;
-  user-select: none;
-  border-bottom: 1px solid #f8fafc;
-  transition: background 0.15s ease;
-}
-.office-project-group.is-collapsed .office-project-group-header {
-  border-bottom: none;
-}
-.office-project-group-header:hover {
-  background: #f8fafc;
-}
-.office-project-group-lead {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  flex: 1;
-}
-.office-group-chevron {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--office-muted);
-  transition: transform 0.2s ease;
-  flex-shrink: 0;
-}
-.office-group-chevron.is-collapsed {
-  transform: rotate(-90deg);
-}
-.office-project-group-actions {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex: none;
-  margin-right: 2px;
-}
-.office-group-icon {
-  font-size: 14px;
-  line-height: 1;
-  flex-shrink: 0;
-}
-.office-group-info-wrap {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  min-width: 0;
-  flex: 1;
-}
-.office-group-title-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-.office-group-title {
-  font-size: 13px;
-  font-weight: 650;
-  color: var(--office-ink);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.office-group-path {
-  font-size: 10px;
-  color: var(--office-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  line-height: 1.3;
-}
-.office-group-badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 0 5px;
-  border-radius: 4px;
-  background: var(--office-soft);
-  color: var(--office-accent);
-  font-size: 10px;
-  font-weight: 600;
-  flex-shrink: 0;
-}
-.office-root .office-group-add-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  border-radius: 4px;
-  border: none;
-  background: transparent;
-  color: var(--office-muted);
-  cursor: pointer;
-  transition: color 0.15s ease;
-}
-.office-root .office-group-add-btn:hover {
-  background: transparent;
-  color: var(--office-accent);
-}
-.office-project-group-body {
-  display: flex;
-  flex-direction: column;
-  gap: 0;
-  padding: 0;
-}
-.office-group-empty {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 10px 14px;
-  background: var(--office-paper);
-  color: var(--office-muted);
-  font-size: 11px;
-}
-.office-root .office-group-empty-start {
-  padding: 4px 10px;
-  border-radius: 6px;
-  border: none;
-  background: #f1f5f9;
-  color: var(--office-accent);
-  font-size: 12px;
-  font-weight: 550;
-  cursor: pointer;
-}
-
-/* Active workspace banner in task list */
-.office-active-workspace-banner {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 10px 16px;
-  margin-bottom: 12px;
-  border: 1px solid #dbeafe;
-  border-radius: var(--office-card-radius);
-  background: linear-gradient(135deg, #f8faff 0%, #ffffff 100%);
-  box-shadow: 0 1px 3px rgba(37, 99, 217, 0.03);
-}
-.office-active-workspace-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  font-size: 13px;
-}
-.office-active-workspace-lead {
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.office-active-workspace-icon {
-  font-size: 15px;
-  flex: none;
-}
-.office-active-workspace-title {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  color: var(--office-ink);
-  font-size: 13px;
-}
-.office-active-workspace-title strong {
-  color: var(--office-accent);
-  font-weight: 650;
-}
-.office-active-workspace-tag {
-  display: inline-flex;
-  align-items: center;
-  padding: 1px 7px;
-  border-radius: 999px;
-  background: #e0ecfd;
-  color: var(--office-accent);
-  font-size: 11px;
-  font-weight: 550;
-}
-.office-root .office-active-workspace-clear {
-  height: 26px;
-  min-height: 26px;
-  padding: 0 10px;
-  border: 1px solid #cbdcf2;
-  border-radius: 6px;
-  background: #ffffff;
-  color: var(--office-accent);
-  font-size: 11px;
-  font-weight: 550;
-  cursor: pointer;
-  transition: all 0.15s ease;
-}
-.office-root .office-active-workspace-clear:hover {
-  background: var(--office-soft);
-}
-.office-active-workspace-paths {
-  color: var(--office-muted);
-  font-size: 11px;
-  line-height: 1.4;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* Symmetrical List Filters */
-.office-list-filters {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0 0 8px;
-}
-.office-search-box {
-  position: relative;
-  display: flex;
-  align-items: center;
-  flex: 1;
-  min-width: 180px;
-}
-.office-search-icon {
-  position: absolute;
-  left: 9px;
-  color: #94a3b8;
-  pointer-events: none;
-}
-.office-search-box input[type="search"] {
-  width: 100%;
-  height: 30px;
-  min-height: 30px;
-  padding: 0 10px 0 28px;
-  border-radius: 6px;
-  border: none;
-  background: #f1f5f9;
-  font-size: 12px;
-  color: var(--office-ink);
-  transition: all 0.15s ease;
-}
-.office-search-box input[type="search"]:focus {
-  background: #ffffff;
-  box-shadow: 0 0 0 2px var(--office-accent);
-  outline: none;
-}
-.office-root .office-filter-pill {
-  flex: none;
-  height: 30px;
-  min-height: 30px;
-  padding: 0 10px;
-  border: none;
-  border-radius: 6px;
-  background: #f1f5f9;
-  color: var(--office-muted);
-  font-size: 11px;
-  font-weight: 550;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  transition: all 0.15s ease;
-}
-.office-root .office-filter-pill:hover {
-  background: #e2e8f0;
-  color: var(--office-ink);
-}
-.office-root .office-filter-pill.active {
-  background: #fee2e2;
-  color: #dc2626;
-  font-weight: 600;
-}
-.office-root .office-start-chat-btn {
-  flex: none;
-  height: 38px;
-  min-height: 38px;
-  padding: 0 16px;
-  border: 0;
-  border-radius: 10px;
-  background: linear-gradient(135deg, #2563eb, #1d4ed8);
-  color: #fff;
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  white-space: nowrap;
-  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.22);
-  transition: all 0.15s ease;
-}
-.office-root .office-start-chat-btn:hover {
-  background: linear-gradient(135deg, #1d4ed8, #1e40af);
-  transform: translateY(-1px);
-  box-shadow: 0 4px 14px rgba(37, 99, 235, 0.3);
-}
-.office-root .office-start-chat-btn:active {
-  transform: translateY(0);
-}
-
-/* Jelly Capsule Floating Dock above Composer */
-.office-live-executions.office-jelly-capsule-dock {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 16px 6px;
-  margin: 0;
-  border: 0;
-  background: transparent;
-}
-.office-live-execution.office-jelly-capsule {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 44px;
-  max-width: min(100%, 480px);
-  padding: 5px 14px 5px 10px;
-  border-radius: 9999px;
-  background: linear-gradient(135deg, rgba(255, 255, 255, 0.95) 0%, rgba(240, 247, 255, 0.92) 100%);
-  backdrop-filter: blur(16px) saturate(180%);
-  -webkit-backdrop-filter: blur(16px) saturate(180%);
-  border: 1px solid rgba(186, 215, 255, 0.85);
-  box-shadow: 0 6px 20px -2px rgba(37, 99, 217, 0.16), 0 2px 6px rgba(0, 0, 0, 0.04), inset 0 1px 1px #ffffff;
-  animation: office-jelly-float 3s ease-in-out infinite alternate;
-  transition: all 0.2s cubic-bezier(0.34, 1.56, 0.64, 1);
-}
-.office-live-execution.office-jelly-capsule:hover {
-  transform: translateY(-2px) scale(1.02);
-  box-shadow: 0 10px 26px -2px rgba(37, 99, 217, 0.24), 0 3px 8px rgba(0, 0, 0, 0.06), inset 0 1px 1px #ffffff;
-}
-@keyframes office-jelly-float {
-  0% { transform: translateY(0px); box-shadow: 0 6px 18px -2px rgba(37, 99, 217, 0.14), inset 0 1px 1px #ffffff; }
-  100% { transform: translateY(-3px); box-shadow: 0 10px 24px -2px rgba(37, 99, 217, 0.22), inset 0 1px 1px #ffffff; }
-}
-.office-jelly-avatar-wrap { position: relative; display: inline-flex; align-items: center; justify-content: center; }
-.office-jelly-pulse-ring { position: absolute; inset: -3px; border-radius: 50%; border: 2px solid rgba(37, 99, 217, 0.65); animation: office-jelly-ring 2s cubic-bezier(0.24, 0, 0.38, 1) infinite; pointer-events: none; }
-@keyframes office-jelly-ring { 0% { transform: scale(0.92); opacity: 0.9; } 50% { transform: scale(1.15); opacity: 0.2; } 100% { transform: scale(0.92); opacity: 0.9; } }
-.office-jelly-details { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.office-jelly-lead { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; }
-.office-jelly-lead strong { color: var(--office-ink); font-weight: 650; }
-.office-jelly-tuning { display: inline-block; padding: 1px 6px; border-radius: 9999px; background: #eef4ff; color: var(--office-accent); font-size: 10px; font-weight: 500; }
-.office-jelly-status-text { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--office-muted); }
-.office-jelly-status-text .office-composer-spin { color: var(--office-accent); }
-.office-jelly-actions { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; }
-.office-root .office-jelly-btn { padding: 3px 9px; min-height: 26px; border-radius: 9999px; font-size: 11px; font-weight: 550; cursor: pointer; border: 0; transition: all 0.15s ease; }
-.office-root .office-jelly-btn.stop { background: #fee2e2; color: #b91c1c; }
-.office-root .office-jelly-btn.stop:hover { background: #fecaca; }
-.office-root .office-jelly-btn.action { background: var(--office-accent); color: #ffffff; }
-
-/* Role Kind Pills in chat message headers */
-.office-role-kind-pill { display: inline-flex; align-items: center; gap: 3px; padding: 1px 7px; border-radius: 9999px; font-size: 10px; font-weight: 600; line-height: 1.5; white-space: nowrap; }
-.office-role-kind-pill.user { background: #dbeafe; color: #1e40af; }
-.office-role-kind-pill.boss { background: #fef3c7; color: #92400e; }
-.office-role-kind-pill.dev { background: #e0f2fe; color: #0369a1; }
-.office-role-kind-pill.test { background: #d1fae5; color: #065f46; }
-.office-role-kind-pill.review { background: #ede9fe; color: #5b21b6; }
-.office-role-kind-pill.worker { background: #f1f5f9; color: #475569; }
-
-/* Differentiated Chat Bubble Styles by role kind */
-.office-chat-bubble { border: 1px solid var(--office-line); border-radius: 14px; padding: 12px 14px; background: #ffffff; transition: box-shadow 0.2s ease, border-color 0.2s ease; }
-/* User / Boss owner instruction message */
-.office-chat-row.user .office-chat-bubble { background: linear-gradient(135deg, #2563eb, #1d4ed8); color: #ffffff; border-color: #1d4ed8; border-radius: 16px 16px 4px 16px; box-shadow: 0 4px 14px rgba(37, 99, 235, 0.22); }
-.office-chat-row.user .office-chat-bubble .prose { color: #ffffff; }
-.office-chat-row.user .office-chat-bubble .prose * { color: inherit; }
-
-/* Boss Agent Planning / Dispatch message */
-.office-chat-row[data-role-kind="boss"] .office-chat-bubble { border-left: 3.5px solid #d97706; background: linear-gradient(135deg, #fffdf8 0%, #ffffff 100%); border-top-color: #fef3c7; border-right-color: #fde68a; border-bottom-color: #fde68a; box-shadow: 0 2px 10px rgba(217, 119, 6, 0.05); }
-
-/* Developer Worker Employee message */
-.office-chat-row[data-role-kind="dev"] .office-chat-bubble { border-left: 3.5px solid #2563eb; background: linear-gradient(135deg, #f8faff 0%, #ffffff 100%); border-top-color: #dbeafe; border-right-color: #dbeafe; border-bottom-color: #bfdbfe; box-shadow: 0 2px 10px rgba(37, 99, 235, 0.05); }
-
-/* Tester Worker Employee message */
-.office-chat-row[data-role-kind="test"] .office-chat-bubble { border-left: 3.5px solid #059669; background: linear-gradient(135deg, #f6fdf9 0%, #ffffff 100%); border-top-color: #d1fae5; border-right-color: #d1fae5; border-bottom-color: #a7f3d0; box-shadow: 0 2px 10px rgba(5, 150, 105, 0.05); }
-
-/* Reviewer Worker Employee message */
-.office-chat-row[data-role-kind="review"] .office-chat-bubble { border-left: 3.5px solid #7c3aed; background: linear-gradient(135deg, #faf7ff 0%, #ffffff 100%); border-top-color: #ede9fe; border-right-color: #ede9fe; border-bottom-color: #ddd6fe; box-shadow: 0 2px 10px rgba(124, 58, 237, 0.05); }
-
-/* General Worker message */
-.office-chat-row[data-role-kind="worker"] .office-chat-bubble { border-left: 3.5px solid #64748b; background: #ffffff; border-top-color: #e2e8f0; border-right-color: #e2e8f0; border-bottom-color: #cbd5e1; }
-
-/* Team Delegation Board (Boss dispatch message card) */
+/* Dispatches stay inline with the conversation. */
 .office-delegation-content { display: flex; flex-direction: column; gap: 8px; width: 100%; }
-.office-delegation-board {
-  margin: 6px 0;
-  border: 1px solid #e0e7ff;
-  border-radius: 12px;
-  background: linear-gradient(135deg, #f8faff 0%, #ffffff 100%);
-  overflow: hidden;
-  box-shadow: 0 1px 4px rgba(37, 99, 235, 0.05);
-}
-.office-delegation-header {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  padding: 8px 12px;
-  background: #eef2ff;
-  border-bottom: 1px solid #e0e7ff;
-  font-size: 12px;
-  color: #3730a3;
-}
-.office-delegation-header strong {
-  font-weight: 650;
-  color: #312e81;
-}
-.office-delegation-icon { font-size: 14px; }
-.office-delegation-count {
-  margin-left: auto;
-  padding: 1px 8px;
-  border-radius: 9999px;
-  background: rgba(255, 255, 255, 0.9);
-  border: 1px solid #c7d2fe;
-  font-size: 11px;
-  font-weight: 600;
-  color: #4338ca;
-}
-.office-delegation-grid {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 8px 10px;
-}
-.office-delegation-item {
-  display: block;
-  padding: 8px 12px;
-  border-radius: 8px;
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
-  font-size: 13px;
-  line-height: 1.6;
-  color: #334155;
-  transition: all 0.15s ease;
-}
-.office-delegation-item:hover {
-  background: #f8faff;
-  border-color: #cbd5e1;
-  box-shadow: 0 1px 4px rgba(37, 99, 235, 0.06);
-}
-.office-delegation-item .office-mention {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  vertical-align: middle;
-  margin-right: 4px;
-}
-.office-mention-at {
-  font-weight: 700;
-  color: var(--office-accent, #2563eb);
-}
-.office-delegation-duty-text {
-  vertical-align: middle;
-  font-size: 13px;
-  color: #334155;
-  line-height: 1.6;
-}
-
-/* Enterprise WeChat Group Chat Welcome Card */
-.office-welcome-card { margin: 18px auto; max-width: 600px; padding: 22px; border: 1px solid var(--office-line); border-radius: 16px; background: #ffffff; box-shadow: 0 4px 18px rgba(0, 0, 0, 0.04); text-align: center; }
-.office-welcome-avatars { display: flex; justify-content: center; align-items: center; gap: 8px; margin-bottom: 12px; }
-.office-welcome-card h3 { margin: 0 0 6px; font-size: 16px; font-weight: 650; color: var(--office-ink); }
-.office-welcome-desc { margin: 0 0 14px; color: var(--office-muted); font-size: 13px; line-height: 1.6; }
-.office-welcome-features { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-bottom: 16px; }
-.office-feature-pill { padding: 4px 10px; border-radius: 999px; background: #f8fafc; border: 1px solid #e2e8f0; color: #334155; font-size: 11px; font-weight: 500; }
-.office-welcome-suggestions { margin-top: 14px; padding-top: 14px; border-top: 1px dashed var(--office-line); text-align: left; }
-.office-welcome-suggestions small { display: block; margin-bottom: 8px; color: var(--office-muted); font-size: 11px; }
-.office-suggestion-chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.office-root .office-suggestion-chips button { padding: 5px 11px; min-height: 32px; border: 1px solid #e2e8f0; border-radius: 8px; background: #f8fafc; color: var(--office-ink); font-size: 12px; cursor: pointer; text-align: left; transition: all 0.15s; }
-.office-root .office-suggestion-chips button:hover { background: #eef4ff; border-color: #b8d2f0; color: var(--office-accent); }
-
-/* Multi-project bar in new task room */
-.office-new-task-project-bar {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 10px 18px;
-  background: #ffffff;
-  border-bottom: 1px solid var(--office-line);
-}
-.office-new-task-project-header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-.office-new-task-project-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-  color: var(--office-ink);
-}
-.office-new-task-badge {
-  font-size: 11px;
-  padding: 2px 7px;
-  border-radius: 9999px;
-  background: #f1f5f9;
-  color: #475569;
-}
-.office-new-task-badge.is-multi {
-  background: rgba(37, 99, 217, 0.1);
-  color: var(--office-accent);
-  font-weight: 550;
-}
-.office-new-task-tip {
-  font-size: 12px;
-  color: #94a3b8;
-}
-.office-new-task-pills {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  align-items: center;
-}
-.office-pill-check {
-  font-size: 11px;
-  font-weight: bold;
-  margin-right: 3px;
-}
-.office-multi-mode-hint {
-  font-size: 12px;
-  color: var(--office-accent);
-  font-weight: 400;
-  margin-left: 6px;
-}
-.office-multi-project-tag {
-  display: inline-flex;
-  align-items: center;
-  font-size: 11px;
-  font-weight: 500;
-  padding: 1px 6px;
-  border-radius: 4px;
-  background: rgba(37, 99, 217, 0.08);
-  color: var(--office-accent);
-  margin-left: 6px;
-  vertical-align: middle;
-}
-
-/* Conversation Controls & Toolbar */
-.office-controls-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px;
-  min-height: 32px;
-}
-.office-team-bar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.office-conversation-options,
-.office-team-multi-projects {
-  position: relative;
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  margin: 0 !important;
-}
-.office-root .office-conversation-options > summary,
-.office-root .office-team-summary > summary,
-.office-root .office-add-role > summary,
-.office-root .office-team-multi-projects > summary,
-.office-root .office-team-config {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  height: 32px !important;
-  min-height: 32px !important;
-  max-height: 32px !important;
-  box-sizing: border-box !important;
-  padding: 0 10px;
-  border: 1px solid var(--office-line);
-  border-radius: 8px;
-  background: var(--office-surface);
-  color: var(--office-muted);
-  font-size: 12px;
-  font-weight: 550;
-  cursor: pointer;
-  list-style: none;
-  transition: all 0.15s ease;
-  line-height: 1;
-}
-.office-conversation-options > summary::-webkit-details-marker,
-.office-team-summary > summary::-webkit-details-marker,
-.office-add-role > summary::-webkit-details-marker,
-.office-team-multi-projects > summary::-webkit-details-marker {
-  display: none;
-}
-.office-conversation-options[open] > summary,
-.office-add-role[open] > summary,
-.office-team-multi-projects[open] > summary {
-  border-color: #b8d2f0;
-  background: var(--office-soft);
-  color: var(--office-accent);
-}
-.office-team-multi-projects[open] .office-summary-chevron,
-.office-team-multi-projects[open] .office-team-multi-chevron {
-  transform: rotate(180deg);
-}
-.office-summary-chevron,
-.office-team-multi-chevron {
-  transition: transform 0.15s ease;
-}
-.office-team-multi-icon {
-  color: var(--office-accent);
-  flex-shrink: 0;
-}
-.office-conversation-options-popover {
-  position: absolute;
-  top: calc(100% + 4px);
-  right: 0;
-  z-index: 30;
-  width: min(320px, 86vw);
-  padding: 10px;
-  border: 1px solid var(--office-line);
-  border-radius: 12px;
-  background: var(--office-paper);
-  box-shadow: var(--office-menu-shadow);
-}
-.office-conversation-options:not([open]) > .office-conversation-options-popover {
-  display: none;
-}
-
-.office-team-multi-popover {
-  position: absolute;
-  top: calc(100% + 4px);
-  right: 0;
-  z-index: 30;
-  width: min(340px, 86vw);
-  padding: 10px;
-  border: 1px solid var(--office-line);
-  border-radius: 12px;
-  background: var(--office-paper);
-  box-shadow: var(--office-menu-shadow);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.office-team-multi-projects:not([open]) > .office-team-multi-popover {
-  display: none;
-}
-.office-team-multi-header,
-.office-team-multi-popover-header {
-  font-size: 11px;
-  font-weight: 650;
-  color: var(--office-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-  padding-bottom: 4px;
-  border-bottom: 1px solid var(--office-line);
-}
-.office-team-multi-list,
-.office-team-multi-popover-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  max-height: 240px;
-  overflow-y: auto;
-}
-.office-team-multi-item,
-.office-team-multi-popover-item {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-  font-size: 12px;
-  line-height: 1.4;
-  overflow: hidden;
-}
-.office-team-multi-name,
-.office-team-multi-popover-name {
-  font-weight: 600;
-  color: var(--office-text);
-  flex-shrink: 0;
-}
-.office-team-multi-sep,
-.office-team-multi-popover-sep {
-  color: var(--office-muted);
-  flex-shrink: 0;
-}
-.office-team-multi-path,
-.office-team-multi-popover-code {
-  color: var(--office-muted);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 11px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  min-width: 0;
-  flex: 1;
-}
-
+.office-delegation-board { margin: 14px 0; padding-left: 12px; border-left: 2px solid var(--office-line); }
+.office-delegation-header { display: flex; align-items: center; gap: 7px; padding-bottom: 8px; color: var(--office-muted); font-size: 12px; }
+.office-delegation-header strong { font-weight: 550; }
+.office-delegation-icon { display: none; }
+.office-delegation-count { margin-left: auto; font-size: 11px; }
+.office-delegation-grid { display: grid; gap: 0; }
+.office-delegation-item { display: block; padding: 8px 0; color: var(--office-ink); font-size: 13px; line-height: 1.8; }
+.office-delegation-item .office-mention { margin-right: 4px; }
+.office-mention-at { color: var(--office-accent); }
+.office-delegation-duty-text { vertical-align: middle; color: var(--office-ink); }

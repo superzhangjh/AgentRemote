@@ -272,17 +272,27 @@ test('OpenCode reports the server catalog separately from the curated fallback',
       const url = input instanceof Request ? input.url : String(input);
       assert.ok(url.endsWith('/config/providers'));
       return new Response(JSON.stringify({
-        providers: [{
-          id: 'opencode-go',
-          name: 'OpenCode Go',
-          models: { 'newly-released': { id: 'newly-released' } },
-        }],
+        providers: [
+          {
+            id: 'opencode-go',
+            name: 'OpenCode Go',
+            models: { 'newly-released': { id: 'newly-released' } },
+          },
+          {
+            id: 'opencode',
+            name: 'OpenCode',
+            models: { 'zen-model': { id: 'zen-model' } },
+          },
+        ],
       }), { status: 200, headers: { 'content-type': 'application/json' } });
     }) as typeof fetch;
     try {
       // The runtime validates a stored model against this set, so it must come
       // from the live server rather than the smaller curated fallback.
-      assert.deepEqual([...(await adapter.getServerModelValues()) ?? []], ['opencode-go/newly-released']);
+      assert.deepEqual(
+        [...(await adapter.getServerModelValues()) ?? []].sort(),
+        ['opencode-go/newly-released', 'opencode/zen-model'],
+      );
     } finally {
       globalThis.fetch = originalFetch;
     }
@@ -293,6 +303,34 @@ test('OpenCode reports the server catalog separately from the curated fallback',
     try {
       // Unreadable catalog is not proof the model is gone: the caller skips the
       // hard failure and lets the prompt request report the real error.
+      assert.equal(await adapter.getServerModelValues(), null);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+});
+
+test('OpenCode restores a remote gateway the live catalog dropped', async () => {
+  await withOpenCodeHome(async (adapter) => {
+    const originalFetch = globalThis.fetch;
+    process.env.OPENCODE_SERVER_URL = 'http://127.0.0.1:4096';
+    // The shape OpenCode returns while opencode.ai is unreachable: the built-in
+    // Zen gateway answers, the remote-backed Go gateway is gone.
+    globalThis.fetch = (async () => new Response(JSON.stringify({
+      providers: [{
+        id: 'opencode',
+        name: 'OpenCode',
+        models: { 'deepseek-v4.1-flash-free': { id: 'deepseek-v4.1-flash-free' } },
+      }],
+    }), { status: 200, headers: { 'content-type': 'application/json' } })) as typeof fetch;
+    try {
+      const models = await adapter.getSupportedModels();
+      // Live entries keep their order and variants; the curated Go catalog is
+      // appended so a stored Go session is still selectable.
+      assert.equal(models.OPTIONS[0].value, 'opencode/deepseek-v4.1-flash-free');
+      assert.ok(models.OPTIONS.some((option) => option.value === 'opencode-go/deepseek-v4.1-flash'));
+      assert.ok(models.OPTIONS.some((option) => option.value === 'opencode-go/deepseek-v4-pro'));
+      // A partial catalog cannot prove a stored model was removed.
       assert.equal(await adapter.getServerModelValues(), null);
     } finally {
       globalThis.fetch = originalFetch;

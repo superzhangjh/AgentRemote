@@ -42,7 +42,7 @@ test('QA: work-memory drawer uses product language instead of storage implementa
   const { container } = render(<OfficeWorkRecords taskId="task-a" open onClose={() => {}} onQuoteTag={() => {}} />);
 
   expect(await screen.findByText('本机工作记忆')).toBeTruthy();
-  expect(screen.getByText('员工工作志')).toBeTruthy();
+  expect(screen.getByText('共享工作记录')).toBeTruthy();
   expect(screen.getByText('登录接口')).toBeTruthy();
   expect(screen.getByRole('button', { name: /引用 登录流程 方案到输入框/ })).toBeTruthy();
   expect(container.textContent).not.toMatch(/obsidian|vault|ai-memory/i);

@@ -131,6 +131,25 @@ test('maps a generic tool call and its PascalCase arguments', () => {
   assert.equal(parsed.tool.result, 'file contents');
 });
 
+test('exposes API failure steps so the runtime can report the real error', () => {
+  const apiFailure = parseAntigravityStep(step(9, 'ERROR_MESSAGE', {
+    error: 'API error: Post "https://oauth2.googleapis.com/token": EOF',
+  }), 9);
+  assert.equal(apiFailure?.error, 'API error: Post "https://oauth2.googleapis.com/token": EOF');
+
+  const details = parseAntigravityStep(step(10, 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', {
+    errorDetails: { message: 'quota exhausted' },
+    plannerResponse: {},
+  }), 10);
+  assert.equal(details?.error, 'quota exhausted');
+
+  const benign = parseAntigravityStep(step(11, 'CORTEX_STEP_TYPE_GENERIC', {
+    message: 'ordinary tool output',
+    generic: { name: 'read_file', result: { result: 'ok' } },
+  }), 11);
+  assert.equal(benign?.error, undefined);
+});
+
 test('falls back to the array position when a step has no index', () => {
   const raw = { type: 'CORTEX_STEP_TYPE_USER_INPUT', metadata: {}, userInput: { userResponse: 'hi' } };
   assert.equal(readAntigravityStepIndex(raw, 12), 12);

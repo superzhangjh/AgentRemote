@@ -238,6 +238,13 @@ async function pollAntigravityTurn(input: {
   let reportedStartFailure = false;
   let accumulatedInput = 0;
   let accumulatedOutput = 0;
+  // A turn can "settle" while every model call failed (for example an OAuth
+  // EOF or a blocked network). Antigravity records those attempts as error
+  // steps with no assistant prose; treating that as success leaves the caller
+  // with an empty reply it cannot parse. Remember both so the settle path can
+  // report the underlying failure instead.
+  let sawAssistantText = false;
+  let lastStepError = '';
 
   const emittedText = new Set<number>();
   const emittedThinking = new Set<number>();
@@ -277,6 +284,13 @@ async function pollAntigravityTurn(input: {
         turnSeen = true;
       }
       signatureParts.push(`${index}:${parsed.status}`);
+
+      if (parsed.assistantText) {
+        sawAssistantText = true;
+      }
+      if (parsed.error) {
+        lastStepError = parsed.error;
+      }
 
       emitLiveStep(parsed, {
         emit,
@@ -323,6 +337,12 @@ async function pollAntigravityTurn(input: {
     const settled = turnSeen && idle && quietRounds >= 2;
     const fastRunSettled = turnSeen && idle && !sawBusy && Date.now() - startedAt > 4_000 && quietRounds >= 1;
     if (settled || fastRunSettled) {
+      // Only error steps and no assistant prose means the provider never
+      // produced a reply. Surface the real message so callers (office planning,
+      // workers) do not parse an empty transcript as an unreadable plan.
+      if (!sawAssistantText && lastStepError) {
+        throw new Error(`Antigravity 执行失败：${lastStepError}`);
+      }
       return;
     }
 

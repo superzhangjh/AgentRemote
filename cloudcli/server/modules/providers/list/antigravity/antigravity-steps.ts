@@ -92,6 +92,13 @@ export function parseAntigravityStep(step: unknown, fallbackIndex: number): Anti
   const terminal = TERMINAL_STEP_STATUSES.has(status);
   const type = typeof record.type === 'string' ? record.type : '';
   const parsed: AntigravityParsedStep = { index, timestamp, status };
+  // System/API failures are stored as their own steps. Attaching the text to
+  // every parsed step lets the live runtime report the real provider error
+  // instead of ending an empty turn as success.
+  const errorText = readStepErrorText(record, type, status);
+  if (errorText) {
+    parsed.error = errorText;
+  }
 
   if (type === 'CORTEX_STEP_TYPE_USER_INPUT') {
     const userInput = readObjectRecord(record.userInput);
@@ -155,13 +162,31 @@ export function parseAntigravityStep(step: unknown, fallbackIndex: number): Anti
   if (metadata?.toolCall) {
     parsed.tool = parseGenericTool(record, metadata, index, terminal);
   }
-  const errorDetails = readObjectRecord(record.errorDetails);
-  const errorMessage = typeof errorDetails?.message === 'string' ? errorDetails.message : '';
-  if (errorMessage) {
-    parsed.error = errorMessage;
-  }
 
   return parsed;
+}
+
+/**
+ * Reads the failure text a step carries.
+ *
+ * Antigravity records API failures as `ERROR_MESSAGE` steps (the transcript
+ * stores the message under `error`) and some tool/planner steps under
+ * `errorDetails`. Only a step that is explicitly an error may fall back to the
+ * generic `message` field, so ordinary user/system text is never mistaken for
+ * a failure.
+ */
+function readStepErrorText(record: AnyRecord, type: string, status: string): string | undefined {
+  const details = readObjectRecord(record.errorDetails);
+  const explicit = [details?.message, details?.error, record.error, record.errorMessage];
+  for (const candidate of explicit) {
+    if (typeof candidate === 'string' && candidate.trim()) {
+      return candidate.trim();
+    }
+  }
+  if ((type.includes('ERROR') || status.includes('ERROR')) && typeof record.message === 'string' && record.message.trim()) {
+    return record.message.trim();
+  }
+  return undefined;
 }
 
 /** Splits attachment path blocks out of a user prompt and keeps them renderable. */

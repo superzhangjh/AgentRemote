@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
-import { AlertTriangle, ArrowUp, Bot, ClipboardList, FileText, Hand, ImagePlus, LoaderCircle, Mic, Paperclip, RotateCcw, RotateCw, ShieldQuestion, Smile, Square, X } from 'lucide-react';
+import { AlertTriangle, ArrowUp, Bot, ClipboardList, FileText, Hand, ImagePlus, LoaderCircle, Mic, Paperclip, Plus, RotateCcw, ShieldQuestion, Smile, Square, X } from 'lucide-react';
 
 import { useVoiceInput } from '@/modules/chat';
 import type { AgentKind } from '@/modules/agent-office/modals/AgentIcon';
@@ -8,6 +8,7 @@ import { AnimalAvatar } from '@/modules/agent-office/modals/AnimalAvatar';
 import { api } from '@/shared/api';
 import { hasNativeVoice } from '@/shared/nativeVoice';
 import type { ChatAttachment, PermissionMode, TaskRoleTemplate } from '@/shared/types';
+import { registerNativeBackHandler } from '@/shared/utils';
 import '@/modules/agent-office/office-composer.css';
 
 /** A selectable agent in the office composer's @ mention list; resolved from the task's lead and workers. */
@@ -30,6 +31,8 @@ type OfficeComposerProps = {
   sendDisabled?: boolean;
   busy?: boolean;
   runningLabel?: string;
+  runningTargets?: OfficeMentionOption[];
+  onStopTarget?: (workItemId?: string) => void;
   onStop?: () => void;
   placeholder?: string;
   submitLabel?: string;
@@ -88,7 +91,7 @@ function ComposerPermissionPicker({ permissionMode, permissionModes, providerLab
 }
 
 /** Used by the office project and task screens for durable uploads and explicit dictation. */
-export function OfficeComposer({ value, onChange, onSend, disabled = false, active = true, sendDisabled = false, busy = false, runningLabel, onStop, placeholder = '输入要求，或添加图片和文件…', submitLabel = '发送', options, toolbarOptions, mentions = [], onConfigureRoles, permissionMode = 'default', permissionModes = [], providerLabel = 'Agent', onPermissionModeChange, attachmentMode = 'enabled', isFailedOrInterrupted = false, onRetry }: OfficeComposerProps) {
+export function OfficeComposer({ value, onChange, onSend, disabled = false, active = true, sendDisabled = false, busy = false, runningLabel, runningTargets, onStopTarget, onStop, placeholder = '输入要求，或添加图片和文件…', submitLabel = '发送', options, toolbarOptions, mentions = [], onConfigureRoles, permissionMode = 'default', permissionModes = [], providerLabel = 'Agent', onPermissionModeChange, attachmentMode = 'enabled', isFailedOrInterrupted = false, onRetry }: OfficeComposerProps) {
   // Retains successful uploads across failed sends so retries never upload them twice.
   const [attachments, setAttachments] = useState<DraftAttachment[]>([]);
   // Reports upload, recording and send failures within the composer, preserving the draft.
@@ -101,6 +104,7 @@ export function OfficeComposer({ value, onChange, onSend, disabled = false, acti
   const [mentionQuery, setMentionQuery] = useState('');
   // The highlighted mention row, always clamped to the filtered list when used.
   const [mentionIndex, setMentionIndex] = useState(0);
+  const composer = useRef<HTMLFormElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const imageInput = useRef<HTMLInputElement>(null);
   const textarea = useRef<HTMLTextAreaElement>(null);
@@ -120,8 +124,35 @@ export function OfficeComposer({ value, onChange, onSend, disabled = false, acti
   const cancelVoice = voice.cancel;
 
   useEffect(() => {
-    if (!active) cancelVoice();
+    if (!active) {
+      cancelVoice();
+      composer.current?.querySelectorAll<HTMLDetailsElement>('details[open]').forEach((details) => { details.open = false; });
+    }
   }, [active, cancelVoice]);
+
+  useEffect(() => {
+    const closeMenus = () => {
+      const opened = composer.current?.querySelectorAll<HTMLDetailsElement>('details[open]');
+      opened?.forEach((details) => { details.open = false; });
+      return Boolean(opened?.length);
+    };
+    const onPointer = (event: PointerEvent) => {
+      composer.current?.querySelectorAll<HTMLDetailsElement>('details[open]').forEach((details) => {
+        if (event.target instanceof Node && !details.contains(event.target)) details.open = false;
+      });
+    };
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape' && closeMenus()) event.preventDefault();
+    };
+    document.addEventListener('pointerdown', onPointer);
+    document.addEventListener('keydown', onKey);
+    const unregisterBack = registerNativeBackHandler(closeMenus, 2);
+    return () => {
+      document.removeEventListener('pointerdown', onPointer);
+      document.removeEventListener('keydown', onKey);
+      unregisterBack();
+    };
+  }, []);
 
   useEffect(() => {
     mounted.current = true;
@@ -242,7 +273,7 @@ export function OfficeComposer({ value, onChange, onSend, disabled = false, acti
     }
   };
 
-  return <form className="office-composer" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
+  return <form ref={composer} className="office-composer" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
     {options && <div className="office-composer-options">{options}</div>}
     {attachments.length > 0 && <ul className="office-composer-attachments" aria-label="待发送附件">
       {attachments.map((attachment) => <li key={attachment.id} className={`office-composer-attachment ${attachment.status === 'failed' ? 'is-failed' : ''}`}>
@@ -252,6 +283,32 @@ export function OfficeComposer({ value, onChange, onSend, disabled = false, acti
         <button type="button" aria-label={`移除 ${attachment.file.name}`} disabled={locked} onClick={() => remove(attachment)}><X size={15} /></button>
       </li>)}
     </ul>}
+    {runningTargets && runningTargets.length > 0 && (
+      <div className="office-composer-running" aria-label="正在运行的 Agent">
+        {runningTargets.map((target) => (
+          <div key={target.id} className="office-running-capsule">
+            <span className="office-running-capsule-avatar">
+              <AnimalAvatar animalId={target.animalId} role={target.role} size={24} agent={target.agent} />
+            </span>
+            <span className="office-running-capsule-status">
+              <strong>{target.label}</strong>
+              <span> · 正在执行</span>
+            </span>
+            {runningTargets.length > 1 && onStopTarget && (
+              <button
+                type="button"
+                className="office-running-capsule-stop"
+                aria-label={`停止 ${target.label}`}
+                title={`停止 ${target.label}`}
+                onClick={() => onStopTarget(target.workItemId ?? undefined)}
+              >
+                <Square size={11} />
+              </button>
+            )}
+          </div>
+        ))}
+      </div>
+    )}
     <div className="office-composer-mention-wrap">
       <textarea ref={textarea} aria-label="消息内容" value={value} onChange={(event) => { onChange(event.target.value); syncMention(event.target); }} placeholder={runningLabel ? `给 ${runningLabel} 发送引导或排队消息…` : placeholder} disabled={!active || disabled} rows={2} maxLength={20000} onKeyDown={handleMentionKeys} onBlur={() => setMentionStart(null)} onPaste={(event) => {
         const files = Array.from(event.clipboardData.files);
@@ -265,17 +322,24 @@ export function OfficeComposer({ value, onChange, onSend, disabled = false, acti
         {attachmentMode === 'enabled' && <>
           <input ref={imageInput} aria-label="选择图片" type="file" accept="image/*" multiple hidden onChange={(event) => { addFiles(Array.from(event.target.files ?? [])); event.target.value = ''; }} />
           <input ref={fileInput} aria-label="选择附件" type="file" multiple hidden onChange={(event) => { addFiles(Array.from(event.target.files ?? [])); event.target.value = ''; }} />
-          <button type="button" aria-label="添加图片" title="添加图片" disabled={locked} onClick={() => imageInput.current?.click()}><ImagePlus size={19} /></button>
-          <button type="button" aria-label="添加附件" title="添加附件" disabled={locked} onClick={() => fileInput.current?.click()}><Paperclip size={19} /></button>
         </>}
+        {(attachmentMode === 'enabled' || toolbarOptions || onConfigureRoles) && <details className="office-composer-add" onToggle={(event) => { if (event.currentTarget.open) cancelVoice(); }}>
+          <summary aria-label="添加内容与选项" title="添加内容与选项"><Plus size={21} aria-hidden /></summary>
+          <div className="office-composer-add-options">
+            {attachmentMode === 'enabled' && <>
+              <button type="button" aria-label="添加图片" disabled={locked} onClick={(event) => { event.currentTarget.closest('details')?.removeAttribute('open'); imageInput.current?.click(); }}><ImagePlus size={18} />添加图片</button>
+              <button type="button" aria-label="添加附件" disabled={locked} onClick={(event) => { event.currentTarget.closest('details')?.removeAttribute('open'); fileInput.current?.click(); }}><Paperclip size={18} />添加附件</button>
+            </>}
+            {onConfigureRoles && <button type="button" disabled={locked} onClick={onConfigureRoles}>配置角色</button>}
+            {toolbarOptions && <div className="office-composer-toolbar-options">{toolbarOptions}</div>}
+          </div>
+        </details>}
         <button type="button" aria-label={voice.state === 'recording' ? '结束语音输入' : '语音输入'} title={voice.state === 'recording' ? '结束语音输入' : '语音输入'} className={voice.state === 'recording' ? 'is-recording' : ''} disabled={(locked && voice.state !== 'recording') || voice.state === 'transcribing'} onClick={() => {
           if (!hasNativeVoice() && !navigator.mediaDevices?.getUserMedia) { setError('当前浏览器无法访问麦克风，请使用 HTTPS 或在 Android 测试版内使用语音输入。'); return; }
           setError(null); voice.toggle();
         }}>{voice.state === 'transcribing' ? <LoaderCircle size={19} className="office-composer-spin" /> : voice.state === 'recording' ? <Square size={17} /> : <Mic size={19} />}</button>
-        {onConfigureRoles && <button type="button" className="office-composer-configure" disabled={locked} onClick={onConfigureRoles}>角色</button>}
         {onPermissionModeChange && <ComposerPermissionPicker permissionMode={permissionMode} permissionModes={permissionModes} providerLabel={providerLabel} onChange={onPermissionModeChange} disabled={locked} />}
       </div>
-      {toolbarOptions && <div className="office-composer-toolbar-options">{toolbarOptions}</div>}
       <div className="office-composer-submit-actions">{showStop
         ? <button type="button" className="office-composer-send office-composer-stop" aria-label="停止当前角色" title="停止当前角色" disabled={!active || disabled} onClick={onStop}><Square size={18} /></button>
         : <button type="submit" className="office-composer-send" aria-label={submitLabel} title={submitLabel} disabled={locked || sendDisabled || uploading || failed || voice.state !== 'idle' || !canSubmit}>{sending || busy ? <LoaderCircle size={20} className="office-composer-spin" /> : <ArrowUp size={22} />}</button>}</div>

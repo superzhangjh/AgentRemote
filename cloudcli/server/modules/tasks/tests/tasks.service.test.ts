@@ -488,6 +488,40 @@ test('another active project session queues a new office command without replayi
   });
 });
 
+test('a project-blocked office command can be released manually without touching the blocker', async () => {
+  await withIsolatedDatabase(async (projectPath) => {
+    sessionsDb.createAppSession('release-boss', 'opencode', projectPath, '在吗');
+    tasksDb.createTask({ taskId: 'release-task', origin: 'office', projectPath, primarySessionId: 'release-boss', provider: 'opencode' });
+    tasksDb.assignSessionToTask('release-boss', 'release-task', 'main');
+    sessionsDb.createAppSession('release-blocker', 'opencode', projectPath, '卡住的会话');
+    setExternalSessionActivity('release-blocker', 'opencode', true, '等待回答');
+    const service = createTasksService({ memory: noopOfficeMemoryService, fetchHistory: async () => ({ messages: [] }) as never });
+    const commands: string[] = [];
+    const runtime = { ...fakeRuntime, run: async (_provider: string, content: string) => { commands.push(content); } };
+    try {
+      assert.deepEqual(await service.sendMessage('release-task', { content: '立即执行这条', userId: 1 }, runtime), {
+        started: false,
+        queued: true,
+        queueReason: 'project_busy',
+        blockedBy: [{ sessionId: 'release-blocker', title: '卡住的会话', provider: 'opencode' }],
+      });
+      const queuedEvent = tasksDb.listEvents('release-task').find((event) => event.type === 'message_queued')!;
+      assert.deepEqual(await service.releaseQueuedMessage('release-task', 1, runtime, queuedEvent.event_id), { started: true });
+      for (let attempt = 0; attempt < 100 && !commands.length; attempt++) await new Promise((resolve) => setImmediate(resolve));
+      assert.deepEqual(commands, ['立即执行这条']);
+      assert.equal(tasksDb.listEvents('release-task').filter((event) => event.type === 'message_dequeued').length, 1);
+      for (let attempt = 0; attempt < 100 && chatRunRegistry.isProcessing('release-boss'); attempt++) await new Promise((resolve) => setImmediate(resolve));
+      await assert.rejects(
+        () => service.releaseQueuedMessage('release-task', 1, runtime, queuedEvent.event_id),
+        (error: unknown) => error instanceof AppError && error.code === 'QUEUE_MESSAGE_NOT_FOUND',
+      );
+    } finally {
+      setExternalSessionActivity('release-blocker', 'opencode', false);
+      chatRunRegistry.completeRun('release-boss', { exitCode: 0 });
+    }
+  });
+});
+
 test('native guidance preserves the current run and stopping cancels queued office messages', async () => {
   await withIsolatedDatabase(async (projectPath) => {
     sessionsDb.createAppSession('steer-boss', 'opencode', projectPath, '引导');

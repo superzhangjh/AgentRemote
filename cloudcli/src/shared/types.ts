@@ -1788,6 +1788,41 @@ export type TaskCostView = {
   anyUsageUnknown: boolean;
 };
 
+//----------------- DELIVERY SUMMARY ------------
+
+/** One command executed during final integration validation, with its raw pass/fail result. */
+export type OfficeDeliveryGate = {
+  command: string;
+  result: string;
+};
+
+/** One delivered work item inside the final report card: who delivered what, plus its changed files and tests. */
+export type OfficeDeliveryMember = {
+  workItemId: string | null;
+  roleId: string | null;
+  roleName: string | null;
+  title: string;
+  goal: string | null;
+  status: string;
+  summary: string | null;
+  /** Delivery file rows split one per line, in the same format the worker reported them. */
+  files: string[];
+  tests: string | null;
+};
+
+/** Structured final delivery report rendered as a scannable card; markdown content stays as the export fallback. */
+export type OfficeDeliverySummary = {
+  goal: string | null;
+  validation: {
+    status: string;
+    summary: string;
+    gates: OfficeDeliveryGate[];
+  };
+  members: OfficeDeliveryMember[];
+};
+
+// ---------------------------
+
 /** Persisted history row retaining the execution and role that originally authored it. */
 export type TaskHistoryMessage = NormalizedMessage & { executionId: string; roleInTask: string; authorName?: string; authorRoleId?: string | null; authorAnimalId?: string | null; authorNote?: string; workItemId?: string | null;
   /** Model and reasoning settings recorded for the original turn, independent of current role edits. */
@@ -1798,6 +1833,8 @@ export type TaskHistoryMessage = NormalizedMessage & { executionId: string; role
   credentialKind?: CredentialProfileKind | null;
   /** Real delegated work from planning output or persisted work items; never inferred reasoning. */
   delegations?: Array<{ roleId: string | null; animalId: string | null; name: string; note: string; workItemId: string | null; goal: string }>;
+  /** Structured final report attached to the boss delivery row, so the office can render result modules instead of a wall of markdown. */
+  deliverySummary?: OfficeDeliverySummary;
 };
 
 /** Unified history response; unavailable executions are reported without losing loaded history. */

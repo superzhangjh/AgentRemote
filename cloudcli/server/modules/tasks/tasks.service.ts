@@ -15,6 +15,8 @@ import {
 import type { ProviderRuntimeGateway } from '@/modules/websocket/index.js';
 import type { AgentRequirement, CredentialProfileKind, LLMProvider, NormalizedMessage, PermissionMode, RoleAgentConfig, TaskCostView, TaskDiscipline, TaskRoleDetail, TaskPipelineView, TaskRoleTemplate, TaskDefaultAgent, WorkItemView } from '@/shared/types.js';
 import { taskSkillService } from '@/modules/tasks/services/task-skill.service.js';
+import { buildTaskDeliverySummary, buildTaskDeliverySummaryView } from '@/modules/tasks/services/task-delivery-summary.js';
+import type { DeliverySummaryView } from '@/modules/tasks/services/task-delivery-summary.js';
 // Office memory mirrors agent handoffs into the vault/wiki; imported through its barrel.
 import type { OfficeMemoryService } from '@/modules/office-memory/index.js';
 import { officeMemoryService } from '@/modules/office-memory/index.js';
@@ -111,6 +113,12 @@ type TaskMessageInput = {
   /** Permission mode to persist and apply to this and following boss/worker turns. */
   permissionMode?: PermissionMode;
   queuedEventId?: number;
+  /**
+   * Dispatches a queued command even while another session in the same project
+   * is still running. Only the explicit "立即执行" release action sets this;
+   * HTTP sends may not, because the shared checkout is otherwise unprotected.
+   */
+  force?: boolean;
   envelope?: GatewayEnvelope;
 };
 
@@ -405,6 +413,8 @@ type TaskHistoryMessage = NormalizedMessage & {
   effort: string | null;
   fastMode: boolean | null;
   delegations?: TaskHistoryDelegation[];
+  /** Structured final report for the delivery row; markdown content stays available for fallback rendering. */
+  deliverySummary?: DeliverySummaryView;
 };
 
 /** SQLite CURRENT_TIMESTAMP stores UTC without a zone, unlike provider ISO timestamps. */
@@ -1548,6 +1558,62 @@ export function createTasksService(overrides: { prepareTarget?: typeof sessionsS
         model: null, effort: null, fastMode: null,
       });
     }
+    const completedEvent = [...task.timeline].reverse().find((entry) => entry.type === 'integration_completed');
+    if (completedEvent) {
+      const bossSessionId = task.primarySessionId ?? executions.find((e) => e.role === 'planner' || e.isPrimary)?.sessionId ?? executions[0]?.sessionId;
+      if (bossSessionId && (!executionId || executionId === bossSessionId)) {
+        const deliveryId = `office-task-delivery-${completedEvent.eventId}`;
+        if (!messages.some((message) => message.id === deliveryId)) {
+          const bossExecution = executions.find((entry) => entry.sessionId === bossSessionId);
+          const catalog = readTaskRoleSnapshot(JSON.stringify(task.timeline.find((entry) => entry.type === 'auto_task_created')?.payload.roles ?? []));
+          const bossRole = leadRole(task.selectedRoles) ?? catalog.find((role) => role.kind === 'boss');
+          const payload = (completedEvent.payload ?? {}) as {
+            deliverySummary?: string;
+            summary?: string;
+            status?: string;
+            tests?: Array<{ command: string; result: string }>;
+          };
+          const summaryInput = {
+            goal: task.goal,
+            title: task.title,
+            workItems: task.workItems.map((item) => {
+              const role = task.selectedRoles.find((r) => r.roleId === item.roleId);
+              return {
+                workItemId: item.workItemId,
+                roleId: item.roleId,
+                title: item.title,
+                goal: item.goal,
+                status: item.status,
+                roleName: role?.name ?? null,
+                delivery: item.delivery,
+              };
+            }),
+            report: payload,
+          };
+          const content = typeof payload.deliverySummary === 'string' && payload.deliverySummary.trim()
+            ? payload.deliverySummary.trim()
+            : buildTaskDeliverySummary(summaryInput);
+          messages.push({
+            id: deliveryId,
+            sessionId: bossSessionId,
+            executionId: bossSessionId,
+            kind: 'text',
+            role: 'assistant',
+            content,
+            deliverySummary: buildTaskDeliverySummaryView(summaryInput),
+            timestamp: taskTimestamp(completedEvent.createdAt),
+            provider: bossExecution?.provider ?? bossRole?.provider ?? task.provider ?? 'claude',
+            roleInTask: bossExecution?.role ?? 'main',
+            workItemId: null,
+            authorRoleId: bossRole?.roleId ?? null,
+            authorAnimalId: bossRole?.animalId ?? 'cat',
+            authorNote: bossRole?.note ?? '',
+            authorName: bossRole?.name ?? '负责人',
+            ...(bossExecution ? executionSettings(bossExecution, task.timeline, completedEvent.createdAt) : { model: null, effort: null, fastMode: null }),
+          });
+        }
+      }
+    }
     messages.sort((a, b) => (Date.parse(a.timestamp) || 0) - (Date.parse(b.timestamp) || 0));
     return { messages, errors };
   },
@@ -1614,7 +1680,9 @@ export function createTasksService(overrides: { prepareTarget?: typeof sessionsS
     }
     const queueMessage = (reason: Pick<TaskMessageResult, 'queueReason' | 'blockedBy'> = {}): TaskMessageResult => {
       if (task.status === 'completed') tasksDb.setTaskStatus(taskId, 'active');
-      tasksDb.recordEvent({ taskId, executionId: targetSessionId, workItemId: worker?.workItemId, type: 'message_queued', payload: { content: cleanContent, attachments, userId: input.userId, sessionId: input.sessionId ?? null, mode: input.mode, autoAssignRoles: input.autoAssignRoles === true, ...(input.decisionEventId !== undefined ? { decisionEventId: input.decisionEventId } : {}), envelope: normalized.envelope, ...reason } });
+      // `queuedAt` drives the UI's wait notice; a command stuck behind a hung
+      // session can then be released manually instead of waiting indefinitely.
+      tasksDb.recordEvent({ taskId, executionId: targetSessionId, workItemId: worker?.workItemId, type: 'message_queued', payload: { content: cleanContent, attachments, userId: input.userId, sessionId: input.sessionId ?? null, mode: input.mode, autoAssignRoles: input.autoAssignRoles === true, ...(input.decisionEventId !== undefined ? { decisionEventId: input.decisionEventId } : {}), envelope: normalized.envelope, queuedAt: new Date().toISOString(), ...reason } });
       void this.dispatchQueuedMessages(runtime);
       return { started: false, queued: true, ...reason };
     };
@@ -1654,7 +1722,7 @@ export function createTasksService(overrides: { prepareTarget?: typeof sessionsS
     for (const session of related) {
       if (chatRunRegistry.isProcessing(session.session_id) || isExternalSessionBusy(session.session_id) || await sessionsService.isExternalCodexSessionRunning(session.session_id)) blockers.push(session);
     }
-    if (blockers.length) {
+    if (blockers.length && !input.force) {
       // Keep the shared checkout protected, but accept a new command durably
       // while another session owns it. Queue retries must never enqueue again.
       if (input.queuedEventId !== undefined || blockers.some((session) => session.session_id === sessionId)) throw new AppError('项目工作区仍有 Agent 执行，请先停止或等待完成。', { code: 'TASK_AGENT_BUSY', statusCode: 409 });
@@ -1748,6 +1816,45 @@ export function createTasksService(overrides: { prepareTarget?: typeof sessionsS
         }
       }
       return sent;
+    } finally { drainingQueue = false; }
+  },
+
+  /**
+   * Dispatches an office command that is queued behind another session in the
+   * same project, even though that session still reports as running.
+   *
+   * The queue protects the shared checkout, but a session that hangs for hours
+   * (a stalled network, an unreachable provider) must not trap the user's
+   * command forever. The office UI exposes this as an explicit "立即执行"
+   * action once a command has waited long enough, so the user knowingly
+   * accepts the checkout-contention risk.
+   */
+  async releaseQueuedMessage(taskId: string, userId: number, runtime: ProviderRuntimeGateway, queuedEventId?: number): Promise<TaskMessageResult> {
+    const task = this.getTaskView(taskId);
+    if (task.status === 'archived') throw new AppError('请先恢复归档任务。', { code: 'TASK_ARCHIVED', statusCode: 409 });
+    if (scheduler.isTaskBusy(taskId) || task.bossStatus !== 'idle') throw new AppError('Agent 正在执行，请等待当前回合完成。', { code: 'TASK_AGENT_BUSY', statusCode: 409 });
+    if (drainingQueue) throw new AppError('正在处理排队消息，请稍后重试。', { code: 'QUEUE_BUSY', statusCode: 409 });
+    const events = tasksDb.listEvents(taskId);
+    const consumed = new Set(events.filter((event) => ['message_dequeued', 'message_queue_failed', 'message_queue_cancelled', 'user_message', 'work_item_retried'].includes(event.type)).map((event) => (JSON.parse(event.payload) as { queuedEventId?: number }).queuedEventId));
+    const queued = events.find((event) => event.type === 'message_queued'
+      && !consumed.has(event.event_id)
+      && (queuedEventId === undefined || event.event_id === queuedEventId));
+    if (!queued) throw new AppError('排队消息已处理或不存在。', { code: 'QUEUE_MESSAGE_NOT_FOUND', statusCode: 404 });
+    const payload = JSON.parse(queued.payload) as TaskMessageInput;
+    const worker = queued.work_item_id ? scheduler.getWorkItem(queued.work_item_id) : null;
+    if (worker && (worker.isRunning || worker.status === 'interrupted')) throw new AppError('员工仍在执行或已中断，请先处理该工作单。', { code: 'WORK_ITEM_STILL_RUNNING', statusCode: 409 });
+    drainingQueue = true;
+    try {
+      if (worker) {
+        await scheduler.retryWorkItem(worker.workItemId, { feedback: payload.content, attachments: payload.attachments, queuedEventId: queued.event_id });
+      } else {
+        await this.sendMessage(taskId, { ...payload, sessionId: payload.sessionId ?? undefined, userId, mode: 'send', queuedEventId: queued.event_id, force: true }, runtime);
+      }
+      tasksDb.recordEvent({ taskId, workItemId: queued.work_item_id, type: 'message_dequeued', payload: { queuedEventId: queued.event_id } });
+      return { started: true };
+    } catch (error) {
+      tasksDb.recordEvent({ taskId, workItemId: queued.work_item_id, type: 'message_queue_failed', payload: { queuedEventId: queued.event_id, error: error instanceof Error ? error.message : String(error) } });
+      throw error;
     } finally { drainingQueue = false; }
   },
 

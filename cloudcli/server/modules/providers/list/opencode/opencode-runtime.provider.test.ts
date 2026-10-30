@@ -10,6 +10,7 @@ import { getGlobalImageAssetsDir } from '@/shared/image-attachments.js';
 
 import {
   isOpenCodeQuestionAllowed,
+  isStoredOpenCodeModelRejectedByCatalog,
   opencodeRuntime,
   monitorOpenCodeDesktopTurn,
   resolveOpenCodeDesktopPermissionRuleset,
@@ -494,6 +495,30 @@ test('opencode runtime refuses an instance that is no longer available', async (
   } finally {
     await stub.close();
   }
+});
+
+test('stored OpenCode model survives a partial catalog that lost its whole provider', () => {
+  // When opencode.ai is unreachable OpenCode still answers /api/model, but only
+  // with the built-in `opencode` models. A stored Go model must not be rejected.
+  const partial = new Set(['opencode/big-pickle', 'opencode/deepseek-v4.1-flash-free']);
+  assert.equal(isStoredOpenCodeModelRejectedByCatalog(partial, 'opencode-go/deepseek-v4.1-flash'), false);
+  assert.equal(isStoredOpenCodeModelRejectedByCatalog(partial, 'opencode-go/nemotron-3.5-super-vl-free'), false);
+});
+
+test('stored OpenCode model is rejected only when the catalog knows its provider', () => {
+  const complete = new Set(['anthropic/claude-opus-5', 'opencode/big-pickle']);
+  assert.equal(isStoredOpenCodeModelRejectedByCatalog(complete, 'anthropic/claude-opus-6'), true);
+  assert.equal(isStoredOpenCodeModelRejectedByCatalog(complete, 'anthropic/claude-opus-5'), false);
+  // An unreadable catalog (null) never rejects; the prompt call reports the real failure.
+  assert.equal(isStoredOpenCodeModelRejectedByCatalog(null, 'anthropic/claude-opus-6'), false);
+});
+
+test('stored remote-gateway model is never rejected by a possibly partial catalog', () => {
+  // The console-config fetch that fills the gateways can keep `opencode-go`
+  // while dropping its newest models, so the catalog cannot prove removal.
+  const gateway = new Set(['opencode-go/deepseek-v4-pro', 'opencode/big-pickle']);
+  assert.equal(isStoredOpenCodeModelRejectedByCatalog(gateway, 'opencode-go/deepseek-v4.1-flash'), false);
+  assert.equal(isStoredOpenCodeModelRejectedByCatalog(gateway, 'opencode/claude-opus-5'), false);
 });
 
 test('opencode runtime resumes an imported session on its owning server', async () => {

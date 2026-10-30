@@ -1,63 +1,117 @@
-/* Collaboration workspace: a discussion document beside a real team overview. */
-.office-root { --office-bg: #f1f4f9; --office-paper: #fff; --office-surface: #f5f7fb; --office-line: #e3e8f0; --office-ink: #25324a; --office-muted: #75829a; --office-accent: #3066db; }
-.office-root .office-task-workspace { width: 100%; max-width: 1440px; padding: 20px; gap: 0; background: var(--office-bg); }
-.office-root .office-header { min-height: 72px; padding: 14px 24px; background: var(--office-paper); box-shadow: none; border-bottom: 1px solid var(--office-line); }
-.office-root .office-header h1 { font-size: 18px; }
-.office-root .office-work-content[data-view=conversation] { position: relative; background: var(--office-paper); border: 1px solid var(--office-line); border-radius: 16px 16px 0 0; }
-.office-root .office-discussion-workspace { padding-right: 278px; }
-.office-root .office-conversation-controls { flex: none; padding: 0 22px; min-height: 60px; border-bottom: 1px solid var(--office-line); background: var(--office-paper); box-shadow: none; }
-.office-root .office-controls-toolbar { min-height: 60px; gap: 10px; }
-.office-root .office-team-bar { flex: 1; gap: 6px; }
-.office-workspace-tabs { display: flex; align-self: stretch; gap: 20px; margin-right: auto; }
-.office-root .office-workspace-tabs > button { position: relative; min-height: 60px; padding: 0 2px; gap: 6px; border: 0; border-radius: 0; background: transparent; color: var(--office-muted); font-size: 13px; }
-.office-root .office-workspace-tabs > button[aria-current=page] { color: var(--office-accent); font-weight: 700; }
-.office-workspace-tabs > button[aria-current=page]::after { content: ''; position: absolute; height: 3px; bottom: 0; left: 0; right: 0; background: var(--office-accent); border-radius: 3px 3px 0 0; }
-.office-workspace-tabs > button > span { padding: 1px 5px; border-radius: 5px; background: var(--office-surface); font-size: 10px; }
-.office-root .office-workspace-tabs .office-team-tab { display: none; }
-.office-root .office-add-role > summary, .office-root .office-team-config, .office-root .office-conversation-options > summary, .office-root .office-team-multi-projects > summary { min-height: 30px; height: 30px; padding: 0 7px; border: 0; border-radius: 6px; background: transparent; color: var(--office-muted); font-size: 11px; }
-.office-root .office-team-multi-projects { max-width: 145px; }
-.office-root .office-team-workspace { position: absolute; inset: 0 0 0 auto; z-index: 1; display: flex; flex-direction: column; width: 278px; min-height: 0; padding: 22px 18px; overflow: auto; border-left: 1px solid var(--office-line); border-radius: 0 16px 0 0; background: var(--office-surface); }
-.office-team-workspace-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 26px; font-size: 12px; color: var(--office-muted); }
-.office-team-workspace-heading > strong { font-size: 10px; padding: 3px 7px; border-radius: 4px; background: var(--office-soft); color: var(--office-accent); }
-.office-root .office-team-workspace h2 { font-size: 12px; font-weight: 650; }
-.office-root .office-task-objective { margin: 10px 0 20px; font-size: 13px; line-height: 1.8; overflow-wrap: anywhere; white-space: pre-wrap; }
-.office-work-summary { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; padding-bottom: 22px; border-bottom: 1px solid var(--office-line); }
-.office-work-summary > span { display: flex; flex-direction: column; gap: 4px; color: var(--office-muted); font-size: 10px; }
-.office-work-summary strong { color: var(--office-ink); font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
-.office-team-section-heading { display: flex; justify-content: space-between; align-items: center; margin: 22px 0 12px; }
-.office-team-section-heading > span, .office-root .office-team-help { color: var(--office-muted); font-size: 10px; }
-.office-root .office-team-help { margin: 18px 0 0; line-height: 1.8; }
-.office-root .office-collaborators { display: flex; flex-direction: column; gap: 0; overflow: visible; padding: 0; }
-.office-root .office-collaborators .office-team-row { flex: none; justify-content: flex-start; width: 100%; min-height: 64px; padding: 10px 0; gap: 10px; border: 0; border-bottom: 1px solid var(--office-line); border-radius: 0; background: transparent; text-align: left; }
-.office-root .office-collaborators .office-team-row:hover { background: var(--office-soft); }
-.office-collaborators .office-team-row-name { display: grid; flex: 1; gap: 5px; min-width: 0; }
-.office-collaborators .office-team-row-name strong { font-size: 12px; }
-.office-collaborators .office-team-row-name small { font-size: 10px; line-height: 1.5; white-space: normal; overflow-wrap: anywhere; }
-.office-collaborators .office-fatigue { font-size: 10px; }
-.office-root .office-conversation-content > .office-chat-room { padding: 12px 30px 28px; gap: 0; background: var(--office-paper); scroll-padding-bottom: 24px; }
-.office-root .office-chat-row { flex: none; gap: 12px; width: 100%; padding: 18px 0; border: 0; }
-.office-root .office-chat-row:last-child { border-bottom: 0; }
-.office-root .office-chat-row .office-chat-body, .office-root .office-chat-row.user > .office-chat-body { flex: 1; max-width: calc(100% - 44px); margin: 0; }
-.office-root .office-chat-row.user { justify-content: flex-start; }
-.office-root .office-chat-author, .office-root .office-chat-row.user .office-chat-author { justify-content: flex-start; text-align: left; gap: 6px 8px; margin: 0 0 10px; }
-.office-root .office-chat-author > strong { font-size: 13px; font-weight: 650; }
-.office-root .office-chat-author time { margin-left: auto; font-size: 10px; }
-.office-root .office-role-kind-pill { border: 0; border-radius: 4px; padding: 1px 5px; color: var(--office-muted); background: var(--office-surface); font-size: 10px; }
-.office-root .office-role-kind-pill.boss { color: var(--office-accent); background: var(--office-soft); }
-.office-root .office-chat-config { max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; }
+/* Conversation-first layout: one scroll area and a persistent composer. */
+.dark .office-root {
+  --office-paper: #171717; --office-bg: #171717; --office-surface: #222222; --office-soft: #2c2c2c;
+  --office-line: #383838; --office-ink: #eeeeee; --office-muted: #a0a0a0; --office-accent: #f2f2f2; --office-accent-foreground: #171717;
+  --background: 0 0% 9%; --foreground: 0 0% 93%; --card: 0 0% 9%; --card-foreground: 0 0% 93%;
+  --popover: 0 0% 13%; --popover-foreground: 0 0% 93%; --muted: 0 0% 17%; --muted-foreground: 0 0% 63%;
+  --secondary: 0 0% 17%; --secondary-foreground: 0 0% 93%; --accent: 0 0% 17%; --accent-foreground: 0 0% 93%;
+  --border: 0 0% 22%; --input: 0 0% 22%; --primary: 0 0% 95%; --primary-foreground: 0 0% 9%; --ring: 0 0% 80%;
+  color-scheme: dark;
+}
+.office-root .office-header { min-height: 60px; padding: 8px 20px; border: 0; background: var(--office-paper); box-shadow: none; backdrop-filter: none; }
+.office-root .office-header h1 { font-size: 17px; font-weight: 600; letter-spacing: -.015em; }
+.office-header-title small { margin-top: 2px; font-size: 11px; }
+.office-new-chat { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 38px; padding: 6px 9px; border-radius: 10px; text-decoration: none; font-size: 12px; color: var(--office-ink); }
+.office-new-chat:hover, .office-more-menu a:hover, .office-more-menu button:hover { background: var(--office-surface); }
+.office-more:not([open]) > .office-more-menu { display: none; }
+.office-more-menu nav { display: flex; gap: 3px; padding-bottom: 5px; border-bottom: 1px solid var(--office-line); }
+.office-root .office-more-menu nav button { flex: 1; justify-content: center; padding-inline: 5px; }
+.office-more-menu nav button[aria-current=page] { background: var(--office-soft); }
+.office-root .office-task-workspace { width: 100%; max-width: none; padding: 0; gap: 0; background: var(--office-paper); }
+.office-root .office-work-content[data-view=conversation] { background: var(--office-paper); border: 0; border-radius: 0; }
+.office-root .office-conversation-content > .office-chat-room { gap: 8px; padding: 16px max(24px, calc((100% - 800px) / 2)) 32px; background: var(--office-paper); scroll-padding-bottom: 24px; }
+.office-root .office-conversation-notices { padding-inline: max(24px, calc((100% - 800px) / 2)); }
+.office-root .office-conversation-notices:empty { display: none; }
+.office-root .office-chat-row { flex: none; align-items: flex-start; gap: 10px; width: 100%; padding: 14px 0; border: 0; background: transparent; }
+.office-root .office-chat-row .office-chat-body { flex: 1; max-width: calc(100% - 38px); min-width: 0; margin: 0; }
+.office-root .office-chat-avatar { flex: none; margin-top: 0; }
+.office-root .office-chat-author { align-items: center; gap: 4px 7px; margin: 0 0 9px; }
+.office-root .office-chat-author > strong { font-size: 12px; font-weight: 600; }
+.office-root .office-chat-author time { margin-left: auto; font-size: 10px; opacity: .7; }
+.office-root .office-role-kind-pill { padding: 0; border: 0; background: transparent; color: var(--office-muted); font-size: 10px; }
+.office-root .office-chat-config { max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; }
 .office-root .office-chat-row .office-chat-bubble { padding: 0; border: 0; border-radius: 0; background: transparent; color: var(--office-ink); box-shadow: none; }
-.office-root .office-chat-row.user .office-chat-bubble { padding: 12px 14px; border: 0; border-radius: 8px; background: var(--office-soft); color: var(--office-ink); box-shadow: none; }
-/* Old office.css used !important on user descendants; reset it for document-style requests. */
-.office-root .office-chat-row.user .office-chat-bubble * { color: inherit !important; }
-.office-root .office-chat-row.user .office-chat-bubble .prose { color: var(--office-ink) !important; }
-.office-human-avatar { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 8px; background: var(--office-soft); color: var(--office-accent); font-size: 11px; font-weight: 650; }
-.office-root .office-chat-bubble .prose { font-size: 14px; line-height: 1.85; }
-.office-root .office-delegation-board { margin: 14px 0; padding: 0 0 0 12px; border: 0; border-left: 2px solid var(--office-line); border-radius: 0; background: transparent; box-shadow: none; }
-.office-root .office-delegation-header { padding: 0 0 8px; border: 0; background: transparent; }
-.office-root .office-delegation-icon { display: none; }
-.office-root .office-delegation-grid { display: grid; grid-template-columns: 1fr; gap: 0; padding: 0; }
-.office-root .office-delegation-item { display: block; padding: 8px 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
-.office-root .office-delegation-duty-text { font-size: 13px; line-height: 1.8; color: var(--office-ink); }
+.office-root .office-chat-row.user { justify-content: flex-end; }
+.office-root .office-chat-row.user > .office-chat-avatar, .office-root .office-chat-row.user .office-chat-author { display: none; }
+.office-root .office-chat-row.user > .office-chat-body { flex: 0 1 auto; max-width: 85%; margin-left: auto; }
+.office-root .office-chat-row.user .office-chat-bubble { padding: 12px 16px; border-radius: 20px; background: var(--office-soft); }
+.office-root .office-chat-bubble .prose { color: var(--office-ink); font-size: 15px; line-height: 1.8; }
+.office-root .office-chat-row.user .office-chat-bubble * { color: inherit; }
+.office-root .office-chat-row.user .office-chat-bubble .prose { color: var(--office-ink); }
+.office-root .office-human-avatar { display: none; }
+.office-root .office-composer-container { flex: none; width: 100%; max-width: 848px; margin: 0 auto; padding: 0 24px max(14px, env(safe-area-inset-bottom)); border: 0; background: var(--office-paper); }
+.office-root .office-task-error-bottom { margin: 12px 0; border-radius: 10px; box-shadow: none; }
+.office-root .office-chat-list-page { max-width: 860px; padding: 18px 24px 32px; }
+.office-project-filter, .office-new-context { position: relative; flex: none; z-index: 8; }
+.office-project-filter { margin-bottom: 18px; }
+.office-project-picker { position: relative; width: fit-content; max-width: 100%; }
+.office-root .office-project-picker > summary { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; min-height: 36px; padding: 5px 8px; border-radius: 9px; color: var(--office-muted); font-size: 13px; list-style: none; }
+.office-project-picker > summary::-webkit-details-marker { display: none; }
+.office-project-picker > summary > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.office-project-picker[open] > summary, .office-project-picker > summary:hover { background: var(--office-surface); color: var(--office-ink); }
+.office-project-options { position: absolute; top: calc(100% + 6px); left: 0; display: flex; flex-direction: column; width: min(360px, calc(100vw - 40px)); max-height: min(420px, calc(var(--office-visual-height, 100dvh) - 160px)); padding: 6px; overflow-y: auto; background: var(--office-paper); border: 1px solid var(--office-line); border-radius: 14px; box-shadow: var(--office-menu-shadow); }
+.office-project-picker:not([open]) > .office-project-options { display: none; }
+.office-root .office-project-options > button { justify-content: space-between; min-height: 44px; padding: 9px 10px; border: 0; background: transparent; text-align: left; font-size: 13px; }
+.office-project-options button > span { min-width: 0; overflow: hidden; }
+.office-project-options small { display: block; overflow: hidden; color: var(--office-muted); font-size: 11px; font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
+.office-project-options button[aria-pressed=true], .office-project-options button:hover { background: var(--office-soft); }
+.office-project-picker-actions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; padding-top: 5px; border-top: 1px solid var(--office-line); }
+.office-root .office-project-picker-actions button { flex: 1; border: 0; background: transparent; }
+.office-list-toolbar { display: flex; align-items: center; gap: 10px; margin-bottom: 16px; }
+.office-root .office-list-search { display: flex; flex: 1; flex-direction: row; align-items: center; gap: 9px; min-width: 0; padding: 0 12px; border-radius: 12px; background: var(--office-surface); color: var(--office-muted); }
+.office-root .office-list-search input { min-height: 42px; padding: 8px 0; border: 0; outline: none; background: transparent; font-size: 14px; }
+.office-root .office-attention-filter { flex: none; border: 0; background: var(--office-surface); color: var(--office-muted); font-size: 11px; }
+.office-root .office-attention-filter[aria-pressed=true] { color: var(--office-ink); background: var(--office-soft); }
+.office-conversation-list { display: flex; flex-direction: column; }
+.office-chat-list-row { display: flex; align-items: center; gap: 5px; min-width: 0; border-bottom: 1px solid var(--office-line); }
+.office-chat-list-row:last-child { border-bottom: 0; }
+.office-chat-list-link { display: block; flex: 1; min-width: 0; padding: 19px 6px; border-radius: 8px; color: var(--office-ink); text-decoration: none; }
+.office-chat-list-link:hover { background: var(--office-surface); }
+.office-chat-list-heading, .office-chat-list-meta { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.office-chat-list-heading strong { flex: 1; overflow: hidden; font-size: 15px; font-weight: 550; text-overflow: ellipsis; white-space: nowrap; }
+.office-chat-list-heading time { color: var(--office-muted); font-size: 11px; }
+.office-chat-list-meta { margin-top: 7px; color: var(--office-muted); font-size: 12px; }
+.office-chat-list-meta > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.office-root .office-task-status-tag { flex: none; padding: 0; border-radius: 0; background: transparent; color: var(--office-muted); font-size: 11px; }
+.office-root .office-task-status-attention, .office-root .office-task-status-review { color: #a56e25; }
+.office-root .office-task-status-failed { color: #c0453f; }
+.office-task-row-menu { flex: none; }
+.office-root .office-task-card-more { border: 0; background: transparent; color: var(--office-muted); }
+.office-task-menu-surface { background: var(--office-paper); }
+.office-root.office-task-menu-surface button { justify-content: flex-start; border: 0; background: transparent; }
+.office-root.office-task-menu-surface button:hover { background: var(--office-soft); }
+.office-list-empty { padding-top: 18vh; }
+.office-list-empty > svg { margin: 0 auto 16px; opacity: .65; }
+.office-root .office-list-empty h2 { font-size: 19px; font-weight: 550; }
+.office-list-empty p { margin-top: 8px; font-size: 13px; }
+.office-root .office-new-context { display: flex; align-items: center; gap: 10px; padding: 4px max(24px, calc((100% - 800px) / 2)); }
+.office-new-context > small { min-width: 0; overflow: hidden; color: var(--office-muted); text-overflow: ellipsis; white-space: nowrap; }
+.office-root .office-welcome-card { width: 100%; max-width: 620px; margin: auto; padding: 36px 0; background: transparent; text-align: center; }
+.office-root .office-welcome-card h2 { font-size: 28px; font-weight: 550; letter-spacing: -.035em; }
+.office-welcome-card > p { margin: 12px 0 24px; color: var(--office-muted); font-size: 14px; }
+.office-suggestion-chips { display: flex; justify-content: center; flex-wrap: wrap; gap: 8px; }
+.office-root .office-suggestion-chips button { min-height: 38px; padding: 8px 12px; border-color: var(--office-line); border-radius: 20px; background: transparent; color: var(--office-muted); font-size: 12px; font-weight: 400; }
+.office-root .office-secondary-heading { display: flex; align-items: center; gap: 20px; min-height: 50px; padding: 4px max(24px, calc((100% - 800px) / 2)); border-bottom: 1px solid var(--office-line); }
+.office-root .office-secondary-heading button { border: 0; background: transparent; padding-left: 0; color: var(--office-muted); }
+.office-secondary-heading strong { font-size: 13px; font-weight: 550; }
+.office-root .office-team-workspace { flex: 1; min-height: 0; width: 100%; padding: 24px max(24px, calc((100% - 800px) / 2)); overflow-y: auto; background: var(--office-paper); }
+.office-task-details { display: grid; gap: 12px; padding-bottom: 24px; border-bottom: 1px solid var(--office-line); }
+.office-root .office-team-workspace h2 { font-size: 13px; font-weight: 600; }
+.office-context-path { display: grid; gap: 4px; }
+.office-context-path > span { font-size: 12px; }
+.office-context-path > code { color: var(--office-muted); font-size: 11px; overflow-wrap: anywhere; }
+.office-task-objective { margin: 0; font-size: 13px; line-height: 1.8; overflow-wrap: anywhere; white-space: pre-wrap; }
+.office-team-section-heading { display: flex; justify-content: space-between; align-items: center; margin: 22px 0 10px; }
+.office-team-section-heading > span { color: var(--office-muted); font-size: 11px; }
+.office-root .office-collaborators { display: flex; flex-direction: column; gap: 0; padding: 0; }
+.office-root .office-collaborators .office-team-row { min-height: 66px; padding: 12px 0; gap: 10px; border: 0; border-bottom: 1px solid var(--office-line); border-radius: 0; background: transparent; text-align: left; }
+.office-root .office-collaborators .office-team-row:hover { background: var(--office-surface); }
+.office-collaborators .office-team-row-name { display: grid; flex: 1; min-width: 0; gap: 5px; }
+.office-collaborators .office-team-row-name strong { font-size: 12px; }
+.office-collaborators .office-team-row-name small { color: var(--office-muted); font-size: 11px; line-height: 1.5; white-space: normal; overflow-wrap: anywhere; }
+.office-root .office-team-management { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 18px; }
+.office-root .office-team-management > button, .office-root .office-add-role > summary { background: transparent; color: var(--office-muted); font-size: 12px; }
+.office-team-help { margin-top: 16px; color: var(--office-muted); font-size: 11px; }
 /* Every event owns its inline label; no detached timeline dots or center-aligned pills. */
 .office-root .office-event-card { padding: 14px 0; margin: 0; border-bottom: 1px solid var(--office-line); }
 .office-root .office-event-body { flex: 1; min-width: 0; margin: 0; padding: 10px 12px; border: 0; border-radius: 7px; background: var(--office-surface); box-shadow: none; }
@@ -103,7 +157,7 @@
 .office-root .office-decision-pager-footer .office-decision-actions { display: flex; align-items: center; gap: 7px; margin-left: auto; }
 .office-root .office-decision-pager-footer .office-btn-ignore { border-color: var(--office-line); background: var(--office-paper); color: var(--office-muted); }
 .office-root .office-decision-pager-footer .office-btn-ignore:hover:not(:disabled) { border-color: var(--office-line); color: var(--office-ink); background: var(--office-surface); }
-.office-root .office-decision-pager-footer .office-btn-primary { border-color: var(--office-accent); background: var(--office-accent); color: white; }
+.office-root .office-decision-pager-footer .office-btn-primary { border-color: var(--office-accent); background: var(--office-accent); color: var(--office-accent-foreground); }
 .office-root .office-pending-decisions button:disabled { cursor: default; opacity: .55; }
 .office-root .office-pending-decisions button:focus-visible, .office-root .office-decision-answers textarea:focus-visible { outline: 2px solid var(--office-accent); outline-offset: 2px; }
 .office-root .office-event-goal { margin: 5px 0 0; font-size: 12px; color: var(--office-muted); }
@@ -121,64 +175,27 @@
 .office-root .office-message-activity > summary, .office-root .office-work-record > summary { min-height: 32px; height: auto; }
 .office-root .office-message-activity[open], .office-root .office-message-activity[open] > summary, .office-root .office-work-record-title small, .office-root .office-work-record pre { background: var(--office-surface); color: var(--office-muted); }
 .office-root .office-work-record-title strong { color: var(--office-ink); }
-.office-root .office-composer-container { padding: 0 278px 0 0; border: 1px solid var(--office-line); border-top: 0; border-radius: 0 0 16px 16px; background: var(--office-paper); }
-.office-root .office-composer { margin: 0; padding: 14px 22px; border: 0; border-radius: 0 0 0 16px; background: var(--office-paper); box-shadow: none; }
-.office-root .office-composer textarea { border: 1px solid var(--office-line); border-radius: 10px; background: var(--office-surface); color: var(--office-ink); font-size: 14px; }
-.office-root .office-composer textarea:focus { border-color: var(--office-accent); box-shadow: 0 0 0 2px var(--office-soft); background: var(--office-paper); }
-.office-root .office-auto-assign-switch { background: var(--office-surface); color: var(--office-ink); }
-.office-root .office-task-error-bottom { margin: 12px 0; border-radius: 8px; box-shadow: none; }
-.office-root .office-welcome-card { width: 100%; max-width: 620px; margin: auto; padding: 24px 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; text-align: left; }
-.office-root .office-welcome-avatars, .office-root .office-welcome-features { justify-content: flex-start; }
-.office-root .office-welcome-card h3 { font-size: 22px; margin-bottom: 12px; }
-.office-root .office-feature-pill, .office-root .office-suggestion-chips button { background: var(--office-surface); color: var(--office-ink); border-color: var(--office-line); box-shadow: none; }
-.office-root .office-new-task-workspace .office-composer-container { padding-right: 0; }
-.dark .office-root { --office-paper: #172030; --office-bg: #101724; --office-surface: #1e2a3c; --office-line: #2d3b50; --office-ink: #e1e9f5; --office-muted: #99abc3; --office-soft: #203956; --office-accent: #68a4ff; color-scheme: dark; }
-@media (max-width: 900px) {
-  .office-root .office-task-workspace { padding: 0; background: var(--office-paper); }
-  .office-root .office-work-content[data-view=conversation] { border: 0; border-radius: 0; }
-  .office-root .office-discussion-workspace { padding-right: 0; }
-  .office-root .office-header { min-height: 58px; padding: 10px 14px; }
-  .office-root .office-header h1 { font-size: 16px; }
-  .office-root .office-conversation-controls { padding: 0 14px; }
-  .office-root .office-controls-toolbar { min-height: 48px; flex-wrap: wrap; padding: 0; gap: 0; }
-  .office-root .office-team-bar { min-height: 48px; flex-wrap: nowrap; }
-  .office-root .office-workspace-tabs { gap: 20px; }
-  .office-root .office-workspace-tabs > button { min-height: 48px; }
-  .office-root .office-workspace-tabs .office-team-tab { display: inline-flex; }
-  .office-root .office-team-config, .office-root .office-add-role { display: none; }
-  .office-root .office-team-workspace { display: none; position: static; width: auto; border: 0; border-radius: 0; padding: 20px; }
-  .office-root .office-discussion-workspace[data-panel=team] > .office-team-workspace { display: flex; flex: 1; }
-  .office-root .office-discussion-workspace[data-panel=team] > .office-chat-room { display: none; }
-  .office-root .office-conversation-content > .office-chat-room { padding: 0 16px 20px; }
-  .office-root .office-chat-row { padding: 20px 0; gap: 10px; }
-  .office-root .office-chat-bubble .prose { font-size: 13px; }
-  .office-root .office-chat-config { max-width: 42%; }
-  .office-root .office-composer-container { padding: 0; border: 0; border-top: 1px solid var(--office-line); border-radius: 0; }
-  .office-root .office-composer { padding: 10px 12px max(10px, env(safe-area-inset-bottom)); border-radius: 0; }
-}
+
 @media (max-width: 600px) {
-  .office-root .office-workspace-tabs { gap: 16px; }
-  .office-root .office-team-multi-projects > summary { max-width: 92px; font-size: 10px; }
-  .office-root .office-conversation-options > summary > span { display: none; }
-  .office-root .office-conversation-options > summary { padding: 6px; }
-  .office-root .office-permission-menu > summary > span { display: none; }
-  .office-root .office-composer-toolbar { gap: 4px; }
+  .office-root .office-header { min-height: 56px; padding: 7px 14px; }
+  .office-root .office-header h1 { font-size: 16px; }
+  .office-root .office-chat-list-page { padding: 12px 18px 28px; }
+  .office-root .office-conversation-content > .office-chat-room { padding: 12px 18px 24px; }
+  .office-root .office-conversation-notices { padding-inline: 18px; }
+  .office-root .office-composer-container { padding: 0 12px max(10px, env(safe-area-inset-bottom)); }
+  .office-root .office-chat-row { gap: 8px; padding: 12px 0; }
+  .office-root .office-chat-row .office-chat-body { max-width: calc(100% - 34px); }
+  .office-root .office-chat-row.user > .office-chat-body { max-width: 88%; }
+  .office-root .office-chat-config { max-width: 35%; }
+  .office-root .office-chat-bubble .prose { font-size: 14px; }
+  .office-root .office-team-workspace { padding: 20px 18px; }
+  .office-root .office-secondary-heading { padding-inline: 18px; }
+  .office-root .office-new-context { padding: 2px 16px; }
+  .office-root .office-welcome-card h2 { font-size: 26px; }
 }
-@media (max-height: 520px) { .office-root .office-header { min-height: 44px; padding-block: 5px; } }
-@media (prefers-reduced-motion: reduce) { .office-root *, .office-root *::before, .office-root *::after { animation: none !important; transition: none !important; } }
-.office-team-management { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
-.office-root .office-team-workspace .office-add-role { display: block; }
-.office-root .office-team-workspace .office-team-config { display: inline-flex; }
-.office-root .office-team-workspace .office-add-role > summary, .office-root .office-team-workspace .office-team-config { background: var(--office-paper); min-height: 34px; }
-/* Compact context bar; team details open in the content region. */
-.office-root .office-discussion-workspace { padding-right: 0; }
-.office-root .office-conversation-controls { min-height: 36px; padding-inline: 14px; }
-.office-root .office-controls-toolbar, .office-root .office-team-bar { min-height: 36px; flex-wrap: nowrap; }
-.office-root .office-workspace-tabs { gap: 16px; }
-.office-root .office-workspace-tabs > button { min-height: 36px; height: 36px; padding-block: 0; }
-.office-root .office-workspace-tabs .office-team-tab { display: inline-flex; }
-.office-root .office-team-workspace { display: none; position: static; width: auto; border: 0; border-radius: 0; padding: 14px; }
-.office-root .office-discussion-workspace[data-panel=team] > .office-team-workspace { display: flex; flex: 1; }
-.office-root .office-discussion-workspace[data-panel=team] > .office-chat-room { display: none; }
-.office-root .office-team-section-heading { margin-top: 0; }
-.office-root .office-conversation-notices:empty { display: none; }
+@media (max-height: 540px) {
+  .office-root .office-header { min-height: 44px; padding-block: 3px; }
+  .office-root .office-new-context { padding-block: 0; }
+  .office-root .office-welcome-card { padding-block: 12px; }
+  .office-welcome-card > p { margin-block: 8px 12px; }
+}

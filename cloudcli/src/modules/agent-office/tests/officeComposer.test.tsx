@@ -137,10 +137,22 @@ test('a running role keeps sending and stopping available while retaining its dr
   expect(stop).toHaveBeenCalledOnce();
 });
 
-test('the icon-only send button retains its accessible action and routing options sit beside the tools', () => {
+test('the send action stays visible while optional tools stay in the add menu', () => {
   render(<OfficeComposer value="执行任务" onChange={() => {}} onSend={vi.fn()} toolbarOptions={<span>自动分工</span>} />);
   const send = screen.getByRole('button', { name: '发送' });
   expect(send.textContent).toBe('');
   expect(send.querySelector('svg')).not.toBeNull();
-  expect(screen.getByText('自动分工').closest('.office-composer-toolbar')).not.toBeNull();
+  expect(screen.getByLabelText('添加内容与选项').closest('details')?.open).toBe(false);
+  fireEvent.click(screen.getByLabelText('添加内容与选项'));
+  expect(screen.getByRole('button', { name: '添加附件' })).toBeTruthy();
+  expect(screen.getByText('自动分工').closest('.office-composer-add-options')).not.toBeNull();
+  fireEvent.keyDown(document, { key: 'Escape' });
+  expect(screen.getByLabelText('添加内容与选项').closest('details')?.open).toBe(false);
+  fireEvent.click(screen.getByLabelText('添加内容与选项'));
+  fireEvent.pointerDown(document.body);
+  expect(screen.getByLabelText('添加内容与选项').closest('details')?.open).toBe(false);
+  fireEvent.click(screen.getByLabelText('添加内容与选项'));
+  const bridge = (window as Window & { AgentRemoteBackBridge?: { handleBack: () => boolean } }).AgentRemoteBackBridge;
+  expect(bridge?.handleBack()).toBe(true);
+  expect(screen.getByLabelText('添加内容与选项').closest('details')?.open).toBe(false);
 });

@@ -598,3 +598,18 @@ test('work-record and memory-settings routes expose the office memory service wi
     assert.equal(((await cleared.json()) as { data: { vaultConfigured: boolean } }).data.vaultConfigured, false);
   }, tasksService, memoryStub);
 });
+
+test('queue release rejects a malformed queue event id', async () => {
+  await withTasksServer(async (baseUrl) => {
+    sessionsDb.createAppSession('queue-release-session', 'codex', '/tmp/queue-release', '队列释放');
+    const task = tasksService.ensureTaskForSession('queue-release-session');
+    const response = await fetch(`${baseUrl}/api/tasks/${task.task_id}/queue/release`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-test-user': 'yes' },
+      body: JSON.stringify({ queuedEventId: 'not-a-number' }),
+    });
+    assert.equal(response.status, 400);
+    const body = (await response.json()) as { error?: { code?: string } };
+    assert.equal(body.error?.code, 'INVALID_QUEUE_EVENT');
+  });
+});

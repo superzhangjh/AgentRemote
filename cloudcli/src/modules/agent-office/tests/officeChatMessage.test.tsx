@@ -85,6 +85,14 @@ test('delegation metadata never renders a detached card even when the body has n
   expect(container.querySelector('details.office-message-delegation')).toBeNull();
 });
 
+test('a final delivery message renders the structured report instead of raw markdown', () => {
+  const { container } = render(<OfficeChatMessage {...props} entry={{ ...message, content: '### 🎉 任务已完成，成果交付汇总', deliverySummary: { goal: '支持导出报表', validation: { status: 'passed', summary: '全部门禁通过', gates: [] }, members: [] } }} />);
+  expect(screen.getByLabelText('成果交付汇总')).toBeTruthy();
+  expect(screen.getByText('全部门禁通过')).toBeTruthy();
+  expect(screen.queryByText('### 🎉 任务已完成，成果交付汇总')).toBeNull();
+  expect(container.querySelector('.office-delivery-report')).not.toBeNull();
+});
+
 test('a long press selects the exact reply while a short press and scrolling do not', () => {
   vi.useFakeTimers();
   vi.stubGlobal('PointerEvent', MouseEvent);

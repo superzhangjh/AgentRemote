@@ -934,6 +934,29 @@ export function readJsonRecord(value: unknown): AnyRecord | null {
 // ---------------------------
 //----------------- OPENCODE SERVER UTILITIES ------------
 /**
+ * The OpenCode gateways whose catalog OpenCode loads from its remote console
+ * config (`opencode.ai/console/api/v2/config`) at runtime.
+ *
+ * A failed fetch makes OpenCode answer with a catalog that keeps the locally
+ * known gateway and silently drops the other one - most often `opencode-go`.
+ * Consumers: the OpenCode model catalog, which keeps a vanished gateway in the
+ * picker, and the OpenCode runtime, which must not reject a stored gateway
+ * model against a catalog that can be partial.
+ */
+export const OPENCODE_REMOTE_GATEWAY_IDS = ['opencode', 'opencode-go'] as const;
+
+/**
+ * Reports whether a provider id belongs to an OpenCode remote gateway.
+ *
+ * Used by the OpenCode model catalog and runtime to treat these providers as a
+ * remote-fed pair: if one of them is missing from a live catalog, the catalog
+ * is partial rather than proof that the models were removed.
+ */
+export function isOpenCodeRemoteGatewayProvider(providerId: string): boolean {
+  return (OPENCODE_REMOTE_GATEWAY_IDS as readonly string[]).includes(providerId);
+}
+
+/**
  * Resolves the descriptor file the AgentRemote macOS console writes when it
  * starts a long-lived `opencode serve` instance.
  *

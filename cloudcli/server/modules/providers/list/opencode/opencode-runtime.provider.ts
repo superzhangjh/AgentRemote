@@ -16,7 +16,7 @@ import type {
   ProviderRuntimePermissionGateway,
   ProviderRuntimeWriter,
 } from '@/shared/types.js';
-import { createCompleteMessage, createNormalizedMessage, readOpenCodeContextUsage } from '@/shared/utils.js';
+import { createCompleteMessage, createNormalizedMessage, isOpenCodeRemoteGatewayProvider, readOpenCodeContextUsage } from '@/shared/utils.js';
 
 type OpenCodeClient = ReturnType<typeof createOpencodeClient>;
 
@@ -384,6 +384,33 @@ export function isOpenCodeQuestionAllowed(permission: unknown): boolean {
   }
 
   return true;
+}
+
+/**
+ * Whether a live server catalog proves a stored model is gone.
+ *
+ * The runtime uses this before a desktop turn. A reachable server can still
+ * publish a partial catalog: when its own remote provider config cannot be
+ * fetched (for example opencode.ai is unreachable), the whole `opencode-go`
+ * provider disappears even though the stored model is valid. Only a catalog
+ * that knows the provider but not the model rejects the selection — a vanished
+ * provider means the catalog is incomplete, and the prompt call reports the
+ * real failure. Exported for the runtime's tests, which cover both shapes.
+ *
+ * Models on a remote gateway never reject: the same failed fetch can keep the
+ * provider while dropping its newest models, so the prompt call is the only
+ * authority that can tell a deprecated model from an incomplete catalog.
+ */
+export function isStoredOpenCodeModelRejectedByCatalog(
+  catalog: Set<string> | null,
+  model: string | null | undefined,
+): boolean {
+  const ref = parseOpenCodeModelRef(model);
+  if (!ref || !catalog || !model || isOpenCodeRemoteGatewayProvider(ref.providerID)) {
+    return false;
+  }
+  const providerPresent = [...catalog].some((value) => value.startsWith(`${ref.providerID}/`));
+  return providerPresent && !catalog.has(model);
 }
 
 /**
@@ -861,7 +888,7 @@ async function runOpenCodeSession(
       const availableModels = modelRef && serverId
         ? await new OpenCodeProviderModels().getServerModelValues(serverId)
         : null;
-      if (modelRef && resolvedModel && availableModels && !availableModels.has(resolvedModel)) {
+      if (isStoredOpenCodeModelRejectedByCatalog(availableModels, resolvedModel)) {
         throw new Error(`The selected OpenCode model is unavailable: ${resolvedModel}. Choose a model from this client's current model list.`);
       }
       // The v2 service keeps its own permission prompts unless the turn's mode

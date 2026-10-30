@@ -12,6 +12,7 @@ For AgentRemote UI design or visual changes, use `$motionsites-agentremote-ui` f
 
 ## Deployment
 
-- User policy (2026-10-26): deploy all AgentRemote web and API updates to the single service on port 3001. The separate port 3002 preview service is retired; do not recreate it.
+- User policy (2026-10-31): port 3001 remains the production service. Port 3002 is a backup endpoint that runs only the current deployed build, with an isolated fresh database; do not add version archives or point it at the production database.
 - Build frontend assets into an isolated staging directory, then publish to cloudcli/dist with index.html copied last. Backend updates use the existing dev.agentremote.cloudcli LaunchAgent on port 3001.
-- Preserve the production database and existing user data. Retired preview data is archived separately and must not overwrite production data.
+- Preserve the production database and existing user data. Keep backup data isolated and never overwrite production data.
+- The 3002 backup is served by `dev.agentremote.cloudcli.backup` from `~/.agent-remote/backup-runtime` (port 3002, database `~/.cloudcli/backup.db`). Its wrapper preserves the production `~/.cloudcli/local-server.json` marker after startup so the 3001 watchdog keeps probing production.

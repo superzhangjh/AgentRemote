@@ -433,6 +433,9 @@ export const api = {
     saveSkill: (taskId: string, body: { name?: string } = {}) => post(`/api/tasks/${encodeURIComponent(taskId)}/skill`, body),
     message: (taskId: string, body: { content: string; attachments?: ChatAttachment[]; sessionId?: string; autoAssignRoles?: boolean; decisionEventId?: number; mode?: 'send' | 'steer' | 'queue'; permissionMode?: PermissionMode }) =>
       post(`/api/tasks/${encodeURIComponent(taskId)}/message`, body),
+    // Dispatches a project-blocked queue entry now; the user accepts checkout contention.
+    releaseQueuedMessage: (taskId: string, queuedEventId?: number) =>
+      post(`/api/tasks/${encodeURIComponent(taskId)}/queue/release`, queuedEventId === undefined ? {} : { queuedEventId }),
     stop: (taskId: string) => post(`/api/tasks/${encodeURIComponent(taskId)}/stop`),
     stopBoss: (taskId: string, sessionId: string) => post(`/api/tasks/${encodeURIComponent(taskId)}/stop`, { sessionId }),
     history: (taskId: string, executionId?: string) =>
@@ -447,9 +450,9 @@ export const api = {
       get(`/api/tasks/by-session/${encodeURIComponent(sessionId)}`),
     detail: (taskId: string) => get(`/api/tasks/${encodeURIComponent(taskId)}`),
     // 员工工作志：delivered work records with auto-derived tags for reuse.
-    workRecords: (filters: { taskId?: string | null; tag?: string | null; limit?: number } = {}) =>
+    workRecords: (filters: { taskId?: string | null; projectPath?: string | null; tag?: string | null; limit?: number } = {}) =>
       get(`/api/tasks/work-records${query({ ...filters })}`),
-    workRecordTags: (filters: { taskId?: string | null } = {}) =>
+    workRecordTags: (filters: { taskId?: string | null; projectPath?: string | null } = {}) =>
       get(`/api/tasks/work-records/tags${query({ ...filters })}`),
     // Obsidian vault / ai-memory configuration shown and edited in the office UI.
     memorySettings: () => get('/api/tasks/memory-settings'),
