@@ -786,6 +786,9 @@ test('integration coordination keeps writable work in a private worktree instead
   await withFixture(async ({ taskId, projectPath, service }) => {
     const item = service.createWorkItem(taskId, { title: '整合隔离', canModifyRepo: true });
     await service.dispatchTask(taskId);
+    // Pause before delivery so the automatic integration path cannot take the
+    // lock; this test exercises the owner coordination path in isolation.
+    tasksDb.recordEvent({ taskId, executionId: 'boss-session', type: 'scheduler_paused', payload: {} });
     finishTurn(service.getWorkItem(item.workItemId).assigneeSessionId!);
     await settle();
 
