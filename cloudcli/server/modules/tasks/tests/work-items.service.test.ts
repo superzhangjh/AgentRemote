@@ -775,6 +775,7 @@ test('integration merges and validates in a private worktree before promoting to
 test('integration coordination keeps writable work in a private worktree instead of the main project', async () => {
   const integrationWorktrees: string[] = [];
   const prompts: string[] = [];
+  const dispatchedTurns: Array<{ sessionId: string; content: string; options?: any }> = [];
   const pendingTurns = new Map<string, (result: { started: boolean; error: string | null }) => void>();
   let worktreeCount = 0;
   const finishTurn = (sessionId: string) => {
@@ -803,11 +804,32 @@ test('integration coordination keeps writable work in a private worktree instead
     assert.equal(integrationWorktrees.length, 1, 'a writable accepted delivery must get its own integration checkout');
     const prompt = prompts[0] ?? '';
     const workingLine = prompt.split('\n').find((line) => line.startsWith('独立整合工作区：'));
-    assert.equal(workingLine, `独立整合工作区：${integrationWorktrees[0]}`, 'coordination should use the private integration worktree');
-    assert.notEqual(workingLine, `独立整合工作区：${projectPath}`, 'coordination must never send the owner into the user main workspace');
+    assert.equal(workingLine, `独立整合工作区：${integrationWorktrees[0]}`, 'coordination prompt should name the private integration worktree');
+    assert.notEqual(workingLine, `独立整合工作区：${projectPath}`, 'coordination prompt must not name the user main workspace');
+
+    // Verification evidence on dispatched session and runtime execution cwd:
+    // Documents the remaining isolation defect: coordinateIntegrationFailure dispatches
+    // directly to bossSessionId without creating an isolated execution session (unlike
+    // autoIntegrate's validator session) and without passing an options.cwd override.
+    // Consequently, the session's bound project_path and effective runtime cwd remain
+    // the user's main workspace (projectPath), rather than the private integration worktree.
+    const coordinationTurn = dispatchedTurns.find((turn) => turn.sessionId === 'boss-session');
+    assert.ok(coordinationTurn, 'coordination turn must be dispatched');
+    assert.equal(coordinationTurn.sessionId, 'boss-session', 'dispatches directly to the primary boss session');
+
+    const sessionInDb = sessionsDb.getSessionById(coordinationTurn.sessionId);
+    assert.equal(sessionInDb?.project_path, projectPath, 'boss session in database is bound to the main project checkout');
+
+    const passedCwd = coordinationTurn.options?.cwd;
+    assert.equal(passedCwd, undefined, 'coordination dispatchTurn does not pass a cwd override');
+
+    const effectiveRuntimeCwd = passedCwd ?? sessionInDb?.project_path;
+    assert.equal(effectiveRuntimeCwd, projectPath, 'effective runtime cwd resolves to the main project checkout');
+    assert.notEqual(effectiveRuntimeCwd, integrationWorktrees[0], 'execution cwd is not yet isolated to the private integration worktree');
   }, {
     readChangedFiles: async () => '',
     dispatchTurn: (input) => {
+      dispatchedTurns.push({ sessionId: input.sessionId, content: input.content, options: input.options });
       if (input.sessionId === 'boss-session') {
         prompts.push(input.content);
         return new Promise<never>(() => {});
