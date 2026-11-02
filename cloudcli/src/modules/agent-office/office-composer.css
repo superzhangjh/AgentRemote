@@ -119,30 +119,44 @@
 /* ==========================================================================
    Running Capsule Dock Styles
    ========================================================================== */
-.office-composer-running {
+.office-composer-shell {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  position: relative;
+  gap: 8px;
+}
+.office-composer-running,
+.office-composer-running-dock {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  padding: 0 0 8px;
+  padding: 0 4px;
 }
 .office-running-capsule {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  height: 36px;
-  min-height: 36px;
-  padding: 4px 10px 4px 5px;
-  border-radius: 999px;
-  background: var(--office-surface);
-  border: 1px solid var(--office-line);
+  gap: 7px;
+  height: 32px;
+  min-height: 32px;
+  padding: 3px 12px 3px 5px;
+  border-radius: 9999px;
+  background: var(--office-surface, #f7f7f7);
+  border: 1px solid var(--office-line, #e7e7e7);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
   font-size: 11px;
+  backdrop-filter: blur(8px);
+  transition: all 0.18s ease;
+}
+.office-running-capsule:hover {
+  border-color: var(--office-accent, #222);
 }
 .office-running-capsule-avatar {
   position: relative;
   display: inline-flex;
-  width: 24px;
-  height: 24px;
+  width: 22px;
+  height: 22px;
   flex: none;
 }
 .office-running-capsule-avatar::after {
@@ -183,6 +197,34 @@
 .office-running-capsule-stop:hover {
   background: #fee2e2;
   color: #b91c1c;
+}
+.office-composer-queue-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 36px;
+  min-height: 36px;
+  padding: 0 13px;
+  border-radius: 18px;
+  border: 1px solid var(--office-line, #e7e7e7);
+  background: var(--office-surface, #f7f7f7);
+  color: var(--office-ink, #222);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  box-shadow: none;
+  transition: all 0.15s ease;
+}
+.office-composer-queue-btn:hover:not(:disabled) {
+  background: var(--office-soft, #ececec);
+  border-color: var(--office-accent, #222);
+  color: var(--office-ink, #222);
+}
+.office-composer-queue-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 @media (prefers-reduced-motion: reduce) {
   .office-running-capsule-avatar::after {
