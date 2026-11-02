@@ -14,6 +14,7 @@ import { OfficeAgentWorkspace, type OfficeWorkspaceTab } from '@/modules/agent-o
 import { OfficeInspectorPanel, type InspectorTab } from '@/modules/agent-office/inspector';
 import { ParticipantPanel } from '@/modules/agent-office/ParticipantPanel';
 import { OfficeSidebar } from '@/modules/agent-office/OfficeSidebar';
+import { cleanCollabTitle, eventTime, pendingDecisionEvents, primaryIsRunning, taskIsRunning, taskListState, type OfficeTaskListState } from '@/modules/agent-office/officeTaskHelpers';
 import { TaskEditDialog } from '@/modules/agent-office/modals/TaskEditDialog';
 import { OfficeForms } from '@/modules/agent-office/modals/OfficeForms';
 import { agentKindFor } from '@/modules/agent-office/modals/AgentIcon';
@@ -73,89 +74,6 @@ function storedPermissionMode(scope: string): PermissionMode | null {
   } catch {
     return null;
   }
-}
-function primaryIsRunning(task: TaskView) {
-  const execution = task.executions.find((entry) => entry.isPrimary);
-  // Runtime reconciliation distinguishes a disconnected monitor from a new live turn.
-  if (execution?.status) return execution.status === 'running' || execution.status === 'waiting_approval';
-  return task.bossStatus === 'running' || task.bossStatus === 'waiting_approval' || task.autoConfiguration?.status === 'planning';
-}
-
-function taskIsRunning(task: TaskView) {
-  const integration = [...task.timeline].reverse().find((entry) => entry.type.startsWith('integration_') && !entry.type.startsWith('integration_coordination_'));
-  const primary = task.executions.find((entry) => entry.isPrimary);
-  const integrationRunning = Boolean(integration && ['integration_reviewing', 'integration_merging', 'integration_verifying'].includes(integration.type) && !pendingDecisionEvents(task).some((event) => !event.workItemId));
-  if (primary?.status) return primaryIsRunning(task) || task.workItems.some((item) => item.isRunning) || integrationRunning && task.isRunning !== false;
-  if (typeof task.isRunning === 'boolean') return task.isRunning;
-  return primaryIsRunning(task) || task.workItems.some((item) => item.isRunning) || integrationRunning;
-}
-
-/** Ordinary chat does not resolve a decision; only explicit recovery or a newer plan supersedes it. */
-function pendingDecisionEvents(task: TaskView): TaskTimelineEntry[] {
-  if (task.status === 'completed' || task.status === 'archived') return [];
-  return task.timeline.filter((event) => {
-    if (event.payload?.superseded === true) return false;
-    if (!event.type.endsWith('_coordination_blocked') && event.payload?.requiresDecision !== true) return false;
-    if (event.workItemId && !task.workItems.some((item) => item.workItemId === event.workItemId)) return false;
-    const answered = task.timeline.some((later) =>
-      later.eventId > event.eventId &&
-      (
-        (['message_queued', 'user_message', 'work_item_coordination_started', 'work_item_coordination_completed', 'integration_coordination_started', 'integration_coordination_completed'].includes(later.type) &&
-         Number(later.payload?.decisionEventId) === event.eventId)
-      )
-    );
-    if (answered) return false;
-    // A delayed report belongs to its original failure, even if a new run started before the report was saved.
-    const failure = typeof event.payload.failureEventId === 'number' ? task.timeline.find((entry) => entry.eventId === event.payload.failureEventId && entry.eventId < event.eventId) : undefined;
-    const sameScope = (entry: TaskTimelineEntry) => event.workItemId ? entry.workItemId === event.workItemId : !entry.workItemId;
-    return !task.timeline.some((later) => {
-      if (later.eventId <= (failure?.eventId ?? event.eventId) || later.eventId === event.eventId) return false;
-      if (['work_plan_created', 'auto_configuration_started'].includes(later.type)) return true;
-      if (sameScope(later)) {
-        if (later.type === 'agent_switch') return true;
-        if (later.type === 'execution_started' && (event.workItemId || later.executionId === task.primarySessionId)) {
-          const coordination = [...task.timeline].reverse().find((entry) => sameScope(entry) && entry.eventId > (failure?.eventId ?? event.eventId) && entry.eventId < later.eventId && entry.type.includes('_coordination_'));
-          // A coordinator's own recovery attempt can end in this decision; it does not supersede it.
-          if (!coordination?.type.endsWith('_coordination_started')) return true;
-        }
-        if (!event.workItemId && ['integration_started', 'integration_reviewing', 'integration_merging', 'integration_verifying', 'integration_completed', 'integration_cancelled'].includes(later.type)) return true;
-      }
-      if (later.eventId <= event.eventId) return false;
-      if (event.workItemId) return later.workItemId === event.workItemId && ['work_item_retried', 'work_item_started', 'work_item_delivered', 'work_item_accepted', 'work_item_cancelled', 'work_item_coordination_started', 'work_item_coordination_completed', 'work_item_coordination_blocked'].includes(later.type);
-      return ['integration_started', 'integration_reviewing', 'integration_merging', 'integration_verifying', 'integration_completed', 'integration_cancelled', 'integration_coordination_started', 'integration_coordination_completed', 'integration_coordination_blocked'].includes(later.type);
-    });
-  }).sort((left, right) => right.eventId - left.eventId);
-}
-
-type OfficeTaskListState = { label: string; tone: 'attention' | 'failed' | 'running' | 'review' | 'complete' | 'idle'; needsAttention: boolean };
-
-function taskListState(task: TaskView): OfficeTaskListState {
-  if (task.status === 'archived') return { label: '已归档', tone: 'idle', needsAttention: false };
-  if (task.status === 'completed') return { label: '已完成', tone: 'complete', needsAttention: false };
-  if (pendingDecisionEvents(task).length) return { label: '等待你处理', tone: 'attention', needsAttention: true };
-  if (task.executions.some((entry) => entry.isPrimary && entry.status === 'monitoring_disconnected')) return { label: '验证连接中断', tone: 'attention', needsAttention: true };
-  if (task.autoConfiguration?.status === 'needs_configuration') return { label: '等待角色配置', tone: 'attention', needsAttention: true };
-  if (task.autoConfiguration?.status === 'planning') return { label: '正在规划', tone: 'running', needsAttention: false };
-  if (task.bossStatus === 'waiting_approval' || task.executions.some((entry) => entry.status === 'waiting_approval')) return { label: '等待审批', tone: 'attention', needsAttention: true };
-  if (taskIsRunning(task)) return { label: '执行中', tone: 'running', needsAttention: false };
-  if (task.autoConfiguration?.status === 'failed') return { label: task.autoConfiguration.mode === 'team' ? '执行失败' : '规划失败', tone: 'failed', needsAttention: true };
-
-  const integration = [...task.timeline].reverse().find((entry) => entry.type.startsWith('integration_') && !entry.type.startsWith('integration_coordination_'));
-  if (integration?.type === 'integration_failed') return { label: '整合失败', tone: 'failed', needsAttention: true };
-  if (integration?.type === 'integration_rework_required') return { label: '需要返工', tone: 'attention', needsAttention: true };
-  if (task.workItems.some((item) => item.status === 'failed')) return { label: '执行失败', tone: 'failed', needsAttention: true };
-  if (task.workItems.some((item) => item.status === 'delivered')) return { label: '待验收', tone: 'review', needsAttention: true };
-  if (task.workItems.length && task.workItems.every((item) => item.status === 'accepted')) return { label: '待整合与验证', tone: 'attention', needsAttention: true };
-  if (task.workItems.some((item) => item.status === 'interrupted')) return { label: '执行中断', tone: 'attention', needsAttention: true };
-  if (task.workItems.some((item) => item.status === 'pending' && item.dependencies.some((id) => !task.workItems.some((dependency) => dependency.workItemId === id && ['delivered', 'accepted'].includes(dependency.status))))) return { label: '等待依赖', tone: 'idle', needsAttention: false };
-  if (task.workItems.some((item) => item.status === 'pending')) return { label: '等待安排', tone: 'idle', needsAttention: false };
-  return { label: '可继续', tone: 'idle', needsAttention: false };
-}
-
-function eventTime(timestamp: string | null | undefined) {
-  if (!timestamp) return NaN;
-  // Persisted SQLite times are UTC even when they omit the timezone suffix.
-  return Date.parse(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(timestamp) ? `${timestamp.replace(' ', 'T')}Z` : timestamp);
 }
 
 function messageWasConfirmed(entry: TaskHistoryMessage, previousIds: string[], messages: TaskHistoryMessage[]) {
@@ -950,9 +868,9 @@ function OfficeWorkspace() {
               aria-label="返回对话列表"
               className="office-header-back"
               onClick={(e) => {
-                if (isNewTask && window.history.length > 1) {
+                if (isNewTask && visibleTasks.length > 0) {
                   e.preventDefault();
-                  navigate(-1);
+                  navigate(`/office/${encodeURIComponent(visibleTasks[0].taskId)}`);
                 }
               }}
             >
@@ -1021,6 +939,7 @@ function OfficeWorkspace() {
               ) : (
                 <>
                   <button onClick={() => setProjectCreateOpen(true)}><FolderPlus size={15} />添加项目</button>
+                  <button onClick={handleOpenRecords}><NotebookText size={15} />共享工作记录</button>
                   <button onClick={toggleArchive}><Archive size={15} />{archive ? '查看进行中对话' : '查看归档对话'}</button>
                 </>
               )}
@@ -1056,33 +975,6 @@ function OfficeWorkspace() {
             {!archive && <Link to={newChatUrl} className="office-home-new"><Plus size={16} />新对话</Link>}
           </section>
 
-          <section className="office-project-hero" aria-label="当前项目">
-            <div className="office-project-hero-copy">
-              <h2>{activeProject?.displayName ?? (contextProjectIds.length > 1 ? `${contextProjectIds.length} 个项目` : '全部项目')}</h2>
-              <code>{projectVoice}</code>
-            </div>
-            <div className="office-project-hero-stats">
-              <div><strong>{baseTasks.length}</strong><span>对话</span></div>
-              <div><strong>{projectRunningAgents}</strong><span>并发 Agent</span></div>
-              <div><strong>{projectRecords.length}</strong><span>最近记录</span></div>
-            </div>
-          </section>
-
-          <section className="office-shared-preview" aria-label="共享工作记录">
-            <header>
-              <div><strong>工作记录</strong></div>
-              <button type="button" onClick={() => setRecordsOpen(true)}>全部</button>
-            </header>
-            {projectRecords.length
-              ? <div className="office-shared-records">
-                {projectRecords.slice(0, 2).map((record) => <button type="button" key={record.recordId} onClick={() => setRecordsOpen(true)}>
-                  <span className="office-shared-record-dot" aria-hidden />
-                  <span><strong>{record.title}</strong><small>{record.employeeName ?? 'Agent'}{record.summary ? ` · ${recordExcerpt(record.summary).slice(0, 56)}` : ''}</small></span>
-                </button>)}
-              </div>
-              : <button type="button" className="office-shared-empty" onClick={() => setRecordsOpen(true)}><NotebookText size={17} /><span>Agent 交付后会在这里沉淀结论、改动和验证结果。</span></button>}
-          </section>
-
           <div className="office-list-heading"><h2>最近对话</h2><span>{visibleTasks.length}</span></div>
           <div className="office-list-toolbar">
             <label className="office-list-search"><Search size={17} aria-hidden /><input aria-label="搜索任务对话" placeholder="搜索对话" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
@@ -1100,19 +992,10 @@ function OfficeWorkspace() {
               const title = cleanCollabTitle(entry.title, entry.goal ?? undefined);
               const state = taskListState(entry);
               const project = entry.projectPaths && entry.projectPaths.length > 1 ? `${entry.projectPaths.length} 个项目` : entry.projectName ?? userProjects.find((candidate) => belongsToProject(entry, candidate.projectId))?.displayName ?? '项目';
-              const lead = entry.selectedRoles?.find((role) => role.kind !== 'worker');
-              const rowWorkers = entry.workItems.slice(0, 2);
               return <Link key={entry.taskId} to={`/office/${encodeURIComponent(entry.taskId)}`} className="office-chat-list-link" aria-label={`打开任务对话：${title}`}>
                 <div className="office-chat-list-heading"><strong>{title}</strong><time dateTime={entry.updatedAt ?? entry.createdAt ?? undefined}>{new Date(eventTime(entry.updatedAt ?? entry.createdAt) || queueClock).toLocaleDateString([], { month: 'numeric', day: 'numeric' })}</time></div>
                 <div className="office-chat-list-meta">
                   <span className="office-chat-project"><span className={`office-live-dot office-live-dot-${state.tone}`} aria-hidden />{project}</span>
-                  <span className="office-row-agent-stack" aria-label={`${1 + rowWorkers.length} 个 Agent`}>
-                    {lead && <AnimalAvatar animalId={lead.animalId ?? 'lion'} role={lead} size={18} agent={agentKindFor({ provider: lead.provider, credentialId: lead.credentialId, credentials: office.credentials })} />}
-                    {rowWorkers.map((item) => {
-                      const role = entry.selectedRoles?.find((candidate) => item.roleId ? candidate.roleId === item.roleId : candidate.kind === 'worker' && candidate.name === item.title);
-                      return <AnimalAvatar key={item.workItemId} animalId={role?.animalId ?? 'cat'} role={role} size={18} agent={agentKindFor({ provider: item.provider, credentialId: item.credentialId, credentials: office.credentials })} />;
-                    })}
-                  </span>
                   <span className={`office-task-status-tag office-task-status-${state.tone}`}>{state.label}</span>
                 </div>
               </Link>;
@@ -1149,7 +1032,7 @@ function OfficeWorkspace() {
             onClose={() => setSidebarOpen(false)}
             isMobile={isMobile}
           />
-          <main className="office-task-workspace office-new-task-workspace office-chat-column">
+          <main className="office-task-workspace office-new-task-workspace office-chat-column" aria-label="工作区">
             <section className="office-new-context" aria-label="当前项目">
               <details className="office-project-picker" onToggle={(event) => setProjectPickerOpen(event.currentTarget.open)}>
                 <summary aria-label="选择对话项目"><Folder size={16} aria-hidden /><span>{newTaskProjectIds.length > 1 ? `${newTaskProjectIds.length} 个项目` : userProjects.find((project) => project.projectId === newTaskProjectIds[0])?.displayName ?? '选择项目'}</span><ChevronDown size={14} aria-hidden /></summary>
@@ -1159,6 +1042,7 @@ function OfficeWorkspace() {
                 </div>
               </details>
               <span className="office-new-context-note">{newTaskProjectIds.length > 1 ? `${newTaskProjectIds.length} 个项目共享本次工作区` : '对话与工作记录归入当前项目'}</span>
+              {!archive && !taskId && <Link to={newChatUrl} className="office-home-new" aria-label="新对话"><Plus size={15} /><span>新对话</span></Link>}
             </section>
             <div className="office-work-content" data-view="conversation"><section className="office-conversation-content"><div ref={conversationRef} className="office-messages office-chat-room" aria-label="新任务聊天室">
               <div className="office-welcome-card"><div className="office-welcome-icon"><Bot size={24} /></div><h2>交给我来做</h2><p>{userProjects.length ? '描述目标。系统会自动安排合适的 Agent，并发处理并共享项目记录。' : '先添加一个项目，开始你的第一个对话。'}</p>
@@ -1403,8 +1287,13 @@ function OfficeWorkspace() {
           }}
           onConfirm={(ids) => {
             setMultiProjectDialogOpen(false);
-            if (isNewTask) setNewTaskProjectIds(ids);
-            else navigate(`/office/new?project=${encodeURIComponent(ids.join(','))}`);
+            if (isNewTask) {
+              setNewTaskProjectIds(ids);
+            } else {
+              const params = new URLSearchParams(search);
+              params.set('project', ids.join(','));
+              setSearch(params);
+            }
           }}
           onTaskCreated={() => {
             void office.refresh();

@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { Archive, ChevronDown, ChevronRight, Folder, FolderPlus, Plus, Search, Settings2, X } from 'lucide-react';
 
 import type { CredentialProfile, TaskView } from '@/shared/types';
+import { cleanCollabTitle, eventTime, taskListState } from '@/modules/agent-office/officeTaskHelpers';
 import '@/modules/agent-office/office.css';
 
 interface OfficeSidebarProps {
@@ -29,40 +30,6 @@ interface OfficeSidebarProps {
   isMobile?: boolean;
 }
 
-function cleanCollabTitle(title?: string, goal?: string): string {
-  const strip = (s?: string) => {
-    if (!s) return '';
-    return s
-      .replace(/(?:【多项目协同路径】|【多项目协作路径】)[\s\S]*?(?:\n\n|$)/g, '')
-      .replace(/^协同项目路径列表：[\s\S]*?(?:\n\n|$)/g, '')
-      .replace(/^主项目路径：.*?(?:\n|$)/g, '')
-      .replace(/^(?:【多项目协同路径】|【多项目协作路径】).*/g, '')
-      .trim();
-  };
-  const fromTitle = strip(title);
-  if (fromTitle) return fromTitle;
-  const fromGoal = strip(goal);
-  if (fromGoal) return fromGoal.slice(0, 80);
-  return '对话任务';
-}
-
-function eventTime(timestamp: string | null | undefined) {
-  if (!timestamp) return 0;
-  return Date.parse(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(timestamp) ? `${timestamp.replace(' ', 'T')}Z` : timestamp);
-}
-
-function taskListState(task: TaskView): { label: string; tone: 'attention' | 'failed' | 'running' | 'review' | 'complete' | 'idle' } {
-  if (task.status === 'archived') return { label: '已归档', tone: 'idle' };
-  if (task.status === 'completed') return { label: '已完成', tone: 'complete' };
-  if (task.bossStatus === 'waiting_approval' || task.executions.some((e) => e.status === 'waiting_approval')) {
-    return { label: '等待审批', tone: 'attention' };
-  }
-  const isRunning = task.isRunning || task.bossStatus === 'running' || task.workItems.some((w) => w.isRunning);
-  if (isRunning) return { label: '执行中', tone: 'running' };
-  if (task.workItems.some((w) => w.status === 'failed')) return { label: '执行失败', tone: 'failed' };
-  if (task.workItems.some((w) => w.status === 'delivered')) return { label: '待验收', tone: 'review' };
-  return { label: '可继续', tone: 'idle' };
-}
 
 export function OfficeSidebar({
   tasks,
@@ -223,7 +190,7 @@ export function OfficeSidebar({
               placeholder="搜索对话…"
               value={query}
               onChange={(e) => onQueryChange(e.target.value)}
-              aria-label="搜索对话"
+              aria-label="搜索任务对话"
             />
             {query && (
               <button
@@ -253,7 +220,18 @@ export function OfficeSidebar({
       <nav className="office-sidebar-list" aria-label="对话列表">
         {projectGroups.length === 0 || tasks.length === 0 ? (
           <div className="office-sidebar-empty">
-            <p>{query ? '无匹配会话' : attentionOnly ? '暂无待处理' : '暂无会话'}</p>
+            {query ? (
+              <h3 className="office-sidebar-empty-title">没有匹配的对话</h3>
+            ) : null}
+            <p className="office-sidebar-empty-text">
+              {query
+                ? '试试其他名称或目标。'
+                : archive
+                ? '没有归档对话'
+                : attentionOnly
+                ? '暂时没有待处理事项'
+                : '开始一个对话'}
+            </p>
             <Link to="/office/new" className="office-sidebar-empty-cta" onClick={() => isMobile && onClose?.()}>
               发起新对话
             </Link>
@@ -296,7 +274,7 @@ export function OfficeSidebar({
                 {!isCollapsed && (
                   <div className="office-sidebar-project-items">
                     {group.tasks.length === 0 ? (
-                      <div className="office-sidebar-project-empty">暂无对话</div>
+                      <div className="office-sidebar-project-empty">（暂无会话）</div>
                     ) : (
                       group.tasks.map((entry) => {
                         const title = cleanCollabTitle(entry.title, entry.goal ?? undefined);
@@ -309,6 +287,7 @@ export function OfficeSidebar({
                             to={`/office/${encodeURIComponent(entry.taskId)}`}
                             className={`office-sidebar-item ${isCurrent ? 'is-selected' : ''}`}
                             aria-current={isCurrent ? 'page' : undefined}
+                            aria-label={`打开任务对话：${title}`}
                             onClick={() => isMobile && onClose?.()}
                           >
                             <div className="office-sidebar-item-header">
@@ -350,10 +329,11 @@ export function OfficeSidebar({
           type="button"
           className="office-sidebar-footer-btn"
           onClick={onOpenSettings}
-          title="设置与账户"
+          title="系统设置"
+          aria-label="系统设置"
         >
           <Settings2 size={14} />
-          <span>设置与账户</span>
+          <span>设置</span>
         </button>
       </div>
     </aside>

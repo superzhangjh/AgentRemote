@@ -1406,11 +1406,12 @@ test('an internal office placeholder cannot implicitly create a conversation wit
 test('the project workspace shows shared work records and opens them in project scope', async () => {
   const records = vi.spyOn(api.tasks, 'workRecords').mockImplementation(() => ok({ records: [{ ...archivedRecord(''), projectPath: '/repo/a', summary: '统一了登录校验和错误提示' }] }));
   open('/office?project=project-a');
+  openMore();
+  fireEvent.click(within(screen.getByLabelText('更多操作').closest('details')!).getByRole('button', { name: '共享工作记录' }));
+  expect(await screen.findByRole('dialog', { name: '共享工作记录' })).toBeTruthy();
   expect(await screen.findByText('登录接口交付')).toBeTruthy();
   expect(await screen.findByText(/统一了登录校验和错误提示/)).toBeTruthy();
   await waitFor(() => expect(records).toHaveBeenCalledWith(expect.objectContaining({ projectPath: '/repo/a', limit: 5 })));
-  fireEvent.click(screen.getByRole('button', { name: '全部' }));
-  expect(await screen.findByRole('dialog', { name: '共享工作记录' })).toBeTruthy();
 });
 
 test('Agent switching opens the real handoff checkpoint instead of replaying the whole transcript', async () => {
