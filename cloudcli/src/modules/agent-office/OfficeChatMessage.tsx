@@ -132,9 +132,23 @@ export function OfficeChatMessage({ entry, task, credentials, fallbackName, onSe
 
   return <><article className={`office-chat-row ${isUser ? 'user' : ''}${isActuallyExecuting ? ' is-executing' : ''}`} data-message-id={entry.id} data-role-kind={roleKind} data-is-executing={isActuallyExecuting ? 'true' : undefined}>
     {isUser && <span className="office-human-avatar" aria-hidden="true">你</span>}
-    {!isUser && <button type="button" className="office-chat-avatar" aria-label={`查看员工：${roleDisplayName({ name: entry.authorName, note }, fallbackName)}`} onClick={() => onSelect(worker?.workItemId ?? 'boss')}><AnimalAvatar role={author} animalId={entry.authorAnimalId ?? author?.animalId ?? animal} size={28} agent={brand} /></button>}
+    {!isUser && (
+      <button
+        type="button"
+        className="office-chat-avatar"
+        aria-label={`查看员工：${roleDisplayName({ name: entry.authorName, note }, fallbackName)}`}
+        onClick={() => onSelect(worker?.workItemId ?? 'boss')}
+      >
+        <AnimalAvatar role={author} animalId={entry.authorAnimalId ?? author?.animalId ?? animal} size={24} agent={brand} />
+      </button>
+    )}
     <div className="office-chat-body">
-      <header className="office-chat-author"><strong>{isUser ? '我' : roleDisplayName({ name: entry.authorName, note }, fallbackName)}</strong>{!isUser && <span className={`office-role-kind-pill ${roleKind}`} title={roleKindLabel}>{roleKindLabel}</span>}{!isUser && <><span>{getAgentDisplayName(brand)}</span><span className="office-chat-config" title="执行时配置">{formatAgentTuning(model, effort, fastMode)}</span></>}<time dateTime={String(entry.timestamp)}>{formatEventTime(entry.timestamp)}</time></header>
+      <header className="office-chat-author">
+        <strong>{isUser ? '我' : roleDisplayName({ name: entry.authorName, note }, fallbackName)}</strong>
+        {!isUser && <span className={`office-role-kind-pill ${roleKind}`} title={roleKindLabel}>{roleKindLabel}</span>}
+        {!isUser && <><span>{getAgentDisplayName(brand)}</span><span className="office-chat-config" title="执行时配置">{formatAgentTuning(model, effort, fastMode)}</span></>}
+        <time dateTime={String(entry.timestamp)}>{formatEventTime(entry.timestamp)}</time>
+      </header>
       <div className={`office-message office-chat-bubble ${isActuallyExecuting ? 'is-executing' : ''}`} tabIndex={onReply ? 0 : undefined} title={onReply ? '长按回复' : undefined} onKeyDown={(event) => { if (onReply && event.target === event.currentTarget && (event.key === 'ContextMenu' || event.key === 'F10' && event.shiftKey)) { event.preventDefault(); onReply(entry); } }} onPointerDown={(event) => {
         cancelPress(); press.current.triggered = false;
         if (!onReply || event.button > 0 || (event.target as Element).closest('a, button, input, textarea, select, summary')) return;

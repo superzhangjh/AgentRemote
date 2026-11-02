@@ -1211,100 +1211,115 @@
 }
 
 /* ==========================================================================
-   Agent Office Sidebar Styles (Collapsible Left Column)
+   Agent Office Sidebar Styles (Popup Slide-Out Drawer)
    ========================================================================== */
 .office-sidebar-column {
-  width: 275px;
-  min-width: 250px;
-  height: 100%;
+  position: fixed;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  width: 290px;
+  max-width: 85vw;
+  height: 100vh;
+  height: 100dvh;
   flex: none;
   display: flex;
   flex-direction: column;
   background: var(--office-paper);
   border-right: 1px solid var(--office-line);
-  transition: width 0.2s cubic-bezier(0.16, 1, 0.3, 1), transform 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  box-shadow: 4px 0 24px rgba(0, 0, 0, 0.16);
+  z-index: 1000;
+  transform: translateX(-100%);
+  transition: transform 0.24s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.24s ease;
   overflow: hidden;
-  z-index: 20;
+}
+
+.office-sidebar-column.is-open {
+  transform: translateX(0);
 }
 
 .office-sidebar-column.is-collapsed {
-  display: none;
+  transform: translateX(-100%);
+  pointer-events: none;
+}
+
+.office-sidebar-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.32);
+  backdrop-filter: blur(2px);
+  z-index: 999;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s ease;
+}
+
+.office-sidebar-overlay.is-open {
+  opacity: 1;
+  pointer-events: auto;
 }
 
 .office-sidebar-header {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 12px 14px;
-  min-height: 52px;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 14px 10px;
   border-bottom: 1px solid var(--office-line);
+  background: var(--office-paper);
 }
 
-.office-sidebar-brand {
+.office-sidebar-top-bar {
   display: flex;
   align-items: center;
   gap: 8px;
+  width: 100%;
 }
 
-.office-sidebar-title {
-  font-size: 14px;
-  font-weight: 700;
-  color: var(--office-ink);
-  letter-spacing: -0.01em;
+.office-sidebar-project-picker {
+  flex: 1;
+  min-width: 0;
 }
 
-.office-sidebar-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.office-sidebar-new-btn {
+.office-sidebar-new-project-btn {
+  flex: none;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 4px 10px;
-  border-radius: 999px;
-  background: var(--office-focus);
-  color: var(--office-focus-ink);
-  font-size: 11px;
-  font-weight: 600;
-  text-decoration: none;
-  transition: opacity 0.15s ease;
+  gap: 5px;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--office-card-line);
+  background: var(--office-surface);
+  color: var(--office-ink);
+  font-size: 12px;
+  font-weight: 550;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.15s ease;
 }
 
-.office-sidebar-new-btn:hover {
-  opacity: 0.88;
+.office-sidebar-new-project-btn:hover {
+  background: var(--office-soft);
+  border-color: var(--office-muted);
 }
 
 .office-sidebar-close-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 30px;
-  height: 30px;
+  width: 32px;
+  height: 32px;
   border-radius: 8px;
   border: 0;
   background: transparent;
   color: var(--office-muted);
   cursor: pointer;
+  flex: none;
 }
 
 .office-sidebar-close-btn:hover {
   color: var(--office-ink);
   background: var(--office-surface);
-}
-
-.office-sidebar-filter-section {
-  padding: 10px 12px 8px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  border-bottom: 1px solid var(--office-line);
-}
-
-.office-sidebar-project-picker {
-  width: 100%;
 }
 
 .office-sidebar-project-picker > summary {
@@ -1334,30 +1349,42 @@
   display: flex;
   align-items: center;
   gap: 6px;
+  width: 100%;
 }
 
-.office-sidebar-search-label {
+.office-root .office-sidebar-search-label {
   flex: 1;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 32px;
-  padding: 0 8px;
-  border-radius: 8px;
-  border: 1px solid var(--office-card-line);
-  background: var(--office-surface);
-  font-size: 12px;
-  color: var(--office-muted);
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: center !important;
+  gap: 8px !important;
+  min-height: 32px !important;
+  height: 32px !important;
+  padding: 0 10px !important;
+  border-radius: 8px !important;
+  border: 1px solid var(--office-card-line) !important;
+  background: var(--office-surface) !important;
+  box-sizing: border-box !important;
 }
 
-.office-sidebar-search-label input {
-  flex: 1;
-  border: 0;
-  background: transparent;
-  outline: none;
-  font-size: 12px;
-  color: var(--office-ink);
-  min-width: 0;
+.office-root .office-sidebar-search-label svg {
+  flex: none !important;
+  display: block !important;
+  vertical-align: middle !important;
+  color: var(--office-muted) !important;
+}
+
+.office-root .office-sidebar-search-label input {
+  flex: 1 !important;
+  height: 100% !important;
+  border: none !important;
+  background: transparent !important;
+  outline: none !important;
+  font-size: 12px !important;
+  color: var(--office-ink) !important;
+  line-height: 32px !important;
+  padding: 0 !important;
+  margin: 0 !important;
 }
 
 .office-sidebar-search-clear {
@@ -1389,18 +1416,119 @@
 .office-sidebar-list {
   flex: 1;
   overflow-y: auto;
-  padding: 6px 8px;
+  padding: 8px;
   display: flex;
   flex-direction: column;
+  gap: 4px;
+}
+
+/* Project Group Directory Accordion */
+.office-sidebar-project-group {
+  margin-bottom: 8px;
+}
+
+.office-sidebar-project-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 6px;
+  border-radius: 6px;
+  gap: 6px;
+  transition: background 0.12s ease;
+}
+
+.office-sidebar-project-header:hover {
+  background: var(--office-surface);
+}
+
+.office-sidebar-project-toggle {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  cursor: pointer;
+  min-width: 0;
+  text-align: left;
+}
+
+.office-project-chevron {
+  flex: none;
+  color: var(--office-muted);
+  transition: transform 0.18s ease;
+}
+
+.office-project-chevron.is-expanded {
+  transform: rotate(90deg);
+}
+
+.office-project-folder-icon {
+  flex: none;
+  color: var(--office-muted);
+}
+
+.office-project-group-title {
+  flex: 1;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--office-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.office-project-group-count {
+  flex: none;
+  font-size: 10.5px;
+  color: var(--office-muted);
+  padding: 0 4px;
+}
+
+.office-sidebar-project-new-btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
   gap: 3px;
+  padding: 2px 7px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--office-muted);
+  text-decoration: none;
+  border: 1px solid transparent;
+  transition: all 0.12s ease;
+}
+
+.office-sidebar-project-new-btn:hover {
+  color: var(--office-ink);
+  background: var(--office-soft);
+  border-color: var(--office-card-line);
+}
+
+.office-sidebar-project-items {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-left: 8px;
+  margin-top: 3px;
+  border-left: 1.5px solid var(--office-line);
+  margin-left: 10px;
+}
+
+.office-sidebar-project-empty {
+  padding: 6px 8px;
+  font-size: 11px;
+  color: var(--office-muted);
 }
 
 .office-sidebar-item {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  padding: 9px 10px;
-  border-radius: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
   text-decoration: none;
   border: 1px solid transparent;
   transition: all 0.12s ease;
@@ -1454,27 +1582,6 @@
   gap: 6px;
   font-size: 10.5px;
   color: var(--office-muted);
-}
-
-.office-sidebar-item-project {
-  max-width: 80px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.office-sidebar-item-agents {
-  display: flex;
-  align-items: center;
-  margin-left: auto;
-}
-
-.office-sidebar-item-agents > * {
-  margin-left: -4px;
-}
-
-.office-sidebar-item-agents > *:first-child {
-  margin-left: 0;
 }
 
 .office-sidebar-item-badge {
@@ -1571,24 +1678,6 @@
 .office-sidebar-toggle-btn:hover {
   background: var(--office-paper);
   border-color: var(--office-focus);
-}
-
-/* Mobile Drawer Behavior */
-@media (max-width: 768px) {
-  .office-sidebar-column.is-mobile-drawer {
-    position: fixed;
-    top: 0;
-    left: 0;
-    bottom: 0;
-    width: 280px;
-    box-shadow: 8px 0 24px rgba(0,0,0,0.2);
-    z-index: 1000;
-    transform: translateX(-100%);
-  }
-  .office-sidebar-column.is-mobile-drawer.is-open {
-    display: flex;
-    transform: translateX(0);
-  }
 }
 
 /* Header adjustments for agent office route */

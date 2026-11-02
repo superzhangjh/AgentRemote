@@ -133,6 +133,15 @@ export function useAgentOffice(taskId: string | undefined, archive: boolean) {
           setExternalExecutions(result.data.externalExecutions);
         }, snapshotFailed),
         credentialRead,
+        read('list', async () => Promise.all([
+          api.tasks.list({ status: archive ? 'archived' : 'active' }).then(readApiJson<{ data: TaskView[] }>),
+          api.projects().then(readApiJson<Project[] | { projects?: Project[]; data?: { projects?: Project[] } }>),
+        ]), (results) => {
+          setTasks(results[0].data);
+          writeCachedTaskList(archive ? 'archived' : 'active', results[0].data);
+          const projectResult = results[1];
+          setProjects(Array.isArray(projectResult) ? projectResult : projectResult.projects ?? projectResult.data?.projects ?? []);
+        }, () => { /* Keep cached list on failure */ }),
       ];
       // Accepted mutations need fresh status; transcript reads continue without holding the action lock.
       if (snapshotOnly) { void Promise.all(reads.slice(1)); await reads[0]; } else await Promise.all(reads);

@@ -1,9 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Archive, ChevronDown, Filter, Folder, FolderPlus, MessageSquare, MessageSquarePlus, Plus, Search, Settings2, X } from 'lucide-react';
+import { Archive, ChevronDown, ChevronRight, Folder, FolderPlus, Plus, Search, Settings2, X } from 'lucide-react';
 
-import { AnimalAvatar } from '@/modules/agent-office/modals/AnimalAvatar';
-import { agentKindFor } from '@/modules/agent-office/modals/AgentIcon';
 import type { CredentialProfile, TaskView } from '@/shared/types';
 import '@/modules/agent-office/office.css';
 
@@ -90,6 +88,11 @@ export function OfficeSidebar({
   isMobile = false,
 }: OfficeSidebarProps) {
   const [projectPickerOpen, setProjectPickerOpen] = useState(false);
+  const [collapsedProjects, setCollapsedProjects] = useState<Record<string, boolean>>({});
+
+  const toggleProjectGroup = (id: string) => {
+    setCollapsedProjects((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
 
   const activeProjectLabel = selectedProjectIds.includes('multi-project')
     ? '多项目协同'
@@ -97,110 +100,119 @@ export function OfficeSidebar({
     ? projects.find((p) => p.projectId === selectedProjectIds[0])?.displayName ?? '选择项目'
     : '全部项目';
 
+  const projectGroups = useMemo(() => {
+    const groups: Array<{
+      projectId: string;
+      displayName: string;
+      tasks: TaskView[];
+    }> = [];
+
+    const matchedTaskIds = new Set<string>();
+
+    for (const project of projects) {
+      const projTasks = tasks.filter((t) => {
+        if (t.projectId === project.projectId) return true;
+        if (project.fullPath && t.projectPath === project.fullPath) return true;
+        if (t.projectPaths?.includes(project.fullPath ?? project.path ?? '')) return true;
+        return false;
+      });
+      projTasks.forEach((t) => matchedTaskIds.add(t.taskId));
+      groups.push({
+        projectId: project.projectId,
+        displayName: project.displayName,
+        tasks: projTasks,
+      });
+    }
+
+    const unassignedTasks = tasks.filter((t) => !matchedTaskIds.has(t.taskId));
+    if (unassignedTasks.length > 0) {
+      groups.push({
+        projectId: 'multi-or-other',
+        displayName: '多项目 / 其他',
+        tasks: unassignedTasks,
+      });
+    }
+
+    return groups;
+  }, [tasks, projects]);
+
   return (
     <aside
       className={`office-sidebar-column ${isOpen ? 'is-open' : 'is-collapsed'} ${isMobile ? 'is-mobile-drawer' : ''}`}
       aria-label="对话导航侧边栏"
     >
       <div className="office-sidebar-header">
-        <div className="office-sidebar-brand">
-          <span className="office-brand-mark" aria-hidden>
-            <MessageSquare size={17} />
-          </span>
-          <span className="office-sidebar-title">Agent 对话</span>
-        </div>
-        <div className="office-sidebar-actions">
-          <Link
-            to="/office/new"
-            className="office-sidebar-new-btn"
-            title="发起新对话"
-            aria-label="发起新对话"
-            onClick={() => isMobile && onClose?.()}
+        <div className="office-sidebar-top-bar">
+          <details
+            className="office-project-picker office-sidebar-project-picker"
+            open={projectPickerOpen}
+            onToggle={(e) => setProjectPickerOpen(e.currentTarget.open)}
           >
-            <Plus size={16} />
-            <span>新对话</span>
-          </Link>
-          {isMobile && (
+            <summary aria-label="筛选项目">
+              <Folder size={14} aria-hidden />
+              <span className="office-sidebar-project-name">{activeProjectLabel}</span>
+              <ChevronDown size={13} aria-hidden />
+            </summary>
+            <div className="office-project-options">
+              <button
+                type="button"
+                aria-pressed={!selectedProjectIds.length}
+                onClick={() => {
+                  onClearProject();
+                  setProjectPickerOpen(false);
+                }}
+              >
+                <span>全部项目</span>
+                <small>{tasks.length}</small>
+              </button>
+              {projects.map((project) => (
+                <button
+                  type="button"
+                  key={project.projectId}
+                  className={selectedProjectIds.includes(project.projectId) ? 'is-active' : undefined}
+                  aria-pressed={selectedProjectIds.includes(project.projectId)}
+                  onClick={() => {
+                    onSelectProject(project.projectId);
+                    setProjectPickerOpen(false);
+                  }}
+                >
+                  <span>
+                    {project.displayName}
+                    <small>{project.fullPath ?? project.path}</small>
+                  </span>
+                  <small>{taskCountByProject[project.projectId] ?? 0}</small>
+                </button>
+              ))}
+            </div>
+          </details>
+
+          <button
+            type="button"
+            className="office-sidebar-new-project-btn"
+            onClick={() => {
+              setProjectPickerOpen(false);
+              onOpenProjectCreate();
+              if (isMobile) onClose?.();
+            }}
+            title="新建项目"
+            aria-label="新建项目"
+          >
+            <FolderPlus size={14} />
+            <span>新建项目</span>
+          </button>
+
+          {onClose && (
             <button
               type="button"
               className="office-sidebar-close-btn"
               onClick={onClose}
               aria-label="关闭侧边栏"
+              title="关闭侧边栏"
             >
-              <X size={18} />
+              <X size={16} />
             </button>
           )}
         </div>
-      </div>
-
-      <div className="office-sidebar-filter-section">
-        {/* Project Picker dropdown */}
-        <details
-          className="office-project-picker office-sidebar-project-picker"
-          open={projectPickerOpen}
-          onToggle={(e) => setProjectPickerOpen(e.currentTarget.open)}
-        >
-          <summary aria-label="筛选项目">
-            <Folder size={14} aria-hidden />
-            <span className="office-sidebar-project-name">{activeProjectLabel}</span>
-            <ChevronDown size={13} aria-hidden />
-          </summary>
-          <div className="office-project-options">
-            <button
-              type="button"
-              aria-pressed={!selectedProjectIds.length}
-              onClick={(e) => {
-                onClearProject();
-                setProjectPickerOpen(false);
-              }}
-            >
-              <span>全部项目</span>
-              <small>{tasks.length}</small>
-            </button>
-            {projects.map((project) => (
-              <button
-                type="button"
-                key={project.projectId}
-                className={selectedProjectIds.includes(project.projectId) ? 'is-active' : undefined}
-                aria-pressed={selectedProjectIds.includes(project.projectId)}
-                title={project.fullPath ?? project.path}
-                onClick={() => {
-                  onSelectProject(project.projectId);
-                  setProjectPickerOpen(false);
-                }}
-              >
-                <span>
-                  {project.displayName}
-                  <small>{project.fullPath ?? project.path}</small>
-                </span>
-                <small>{taskCountByProject[project.projectId] ?? 0}</small>
-              </button>
-            ))}
-            <div className="office-project-picker-actions">
-              <button
-                type="button"
-                onClick={() => {
-                  setProjectPickerOpen(false);
-                  onOpenProjectCreate();
-                }}
-              >
-                <FolderPlus size={14} />
-                添加项目
-              </button>
-              {projects.length > 1 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setProjectPickerOpen(false);
-                    onOpenMultiProject();
-                  }}
-                >
-                  多项目协同
-                </button>
-              )}
-            </div>
-          </div>
-        </details>
 
         {/* Search & Attention Tag */}
         <div className="office-sidebar-search-row">
@@ -237,9 +249,9 @@ export function OfficeSidebar({
         </div>
       </div>
 
-      {/* Task List */}
+      {/* Task List Grouped by Project */}
       <nav className="office-sidebar-list" aria-label="对话列表">
-        {tasks.length === 0 ? (
+        {projectGroups.length === 0 || tasks.length === 0 ? (
           <div className="office-sidebar-empty">
             <p>{query ? '无匹配会话' : attentionOnly ? '暂无待处理' : '暂无会话'}</p>
             <Link to="/office/new" className="office-sidebar-empty-cta" onClick={() => isMobile && onClose?.()}>
@@ -247,61 +259,77 @@ export function OfficeSidebar({
             </Link>
           </div>
         ) : (
-          tasks.map((entry) => {
-            const title = cleanCollabTitle(entry.title, entry.goal ?? undefined);
-            const state = taskListState(entry);
-            const isCurrent = entry.taskId === activeTaskId;
-            const lead = entry.selectedRoles?.find((r) => r.kind !== 'worker');
-            const rowWorkers = entry.workItems.slice(0, 2);
+          projectGroups.map((group) => {
+            const isCollapsed = Boolean(collapsedProjects[group.projectId]);
+            if (group.tasks.length === 0 && (query || attentionOnly)) return null;
 
             return (
-              <Link
-                key={entry.taskId}
-                to={`/office/${encodeURIComponent(entry.taskId)}`}
-                className={`office-sidebar-item ${isCurrent ? 'is-selected' : ''}`}
-                aria-current={isCurrent ? 'page' : undefined}
-                onClick={() => isMobile && onClose?.()}
-              >
-                <div className="office-sidebar-item-header">
-                  <span className={`office-sidebar-dot office-live-dot-${state.tone}`} aria-hidden />
-                  <strong className="office-sidebar-item-title" title={title}>
-                    {title}
-                  </strong>
-                  <time className="office-sidebar-item-time" dateTime={entry.updatedAt ?? entry.createdAt ?? undefined}>
-                    {new Date(eventTime(entry.updatedAt ?? entry.createdAt)).toLocaleDateString([], { month: 'numeric', day: 'numeric' })}
-                  </time>
+              <div className="office-sidebar-project-group" key={group.projectId}>
+                <div className="office-sidebar-project-header">
+                  <button
+                    type="button"
+                    className="office-sidebar-project-toggle"
+                    onClick={() => toggleProjectGroup(group.projectId)}
+                    aria-expanded={!isCollapsed}
+                    title={isCollapsed ? '展开目录' : '折叠目录'}
+                  >
+                    <ChevronRight
+                      size={13}
+                      className={`office-project-chevron ${!isCollapsed ? 'is-expanded' : ''}`}
+                    />
+                    <Folder size={13} className="office-project-folder-icon" />
+                    <span className="office-project-group-title">{group.displayName}</span>
+                    <span className="office-project-group-count">{group.tasks.length}</span>
+                  </button>
+                  <Link
+                    to={group.projectId === 'multi-or-other' ? '/office/new' : `/office/new?project=${encodeURIComponent(group.projectId)}`}
+                    className="office-sidebar-project-new-btn"
+                    title={`在「${group.displayName}」中新建对话`}
+                    aria-label={`在「${group.displayName}」中新建对话`}
+                    onClick={() => isMobile && onClose?.()}
+                  >
+                    <Plus size={12} />
+                    <span>新对话</span>
+                  </Link>
                 </div>
-                <div className="office-sidebar-item-footer">
-                  <span className="office-sidebar-item-project" title={entry.projectName ?? entry.projectPath ?? ''}>
-                    {entry.projectName ?? '项目'}
-                  </span>
-                  <div className="office-sidebar-item-agents">
-                    {lead && (
-                      <AnimalAvatar
-                        animalId={lead.animalId ?? 'lion'}
-                        role={lead}
-                        size={16}
-                        agent={agentKindFor({ provider: lead.provider, credentialId: lead.credentialId, credentials })}
-                      />
+
+                {!isCollapsed && (
+                  <div className="office-sidebar-project-items">
+                    {group.tasks.length === 0 ? (
+                      <div className="office-sidebar-project-empty">暂无对话</div>
+                    ) : (
+                      group.tasks.map((entry) => {
+                        const title = cleanCollabTitle(entry.title, entry.goal ?? undefined);
+                        const state = taskListState(entry);
+                        const isCurrent = entry.taskId === activeTaskId;
+
+                        return (
+                          <Link
+                            key={entry.taskId}
+                            to={`/office/${encodeURIComponent(entry.taskId)}`}
+                            className={`office-sidebar-item ${isCurrent ? 'is-selected' : ''}`}
+                            aria-current={isCurrent ? 'page' : undefined}
+                            onClick={() => isMobile && onClose?.()}
+                          >
+                            <div className="office-sidebar-item-header">
+                              <span className={`office-sidebar-dot office-live-dot-${state.tone}`} aria-hidden />
+                              <strong className="office-sidebar-item-title" title={title}>
+                                {title}
+                              </strong>
+                              <time className="office-sidebar-item-time" dateTime={entry.updatedAt ?? entry.createdAt ?? undefined}>
+                                {new Date(eventTime(entry.updatedAt ?? entry.createdAt)).toLocaleDateString([], { month: 'numeric', day: 'numeric' })}
+                              </time>
+                            </div>
+                            <div className="office-sidebar-item-footer">
+                              <span className={`office-sidebar-item-badge tone-${state.tone}`}>{state.label}</span>
+                            </div>
+                          </Link>
+                        );
+                      })
                     )}
-                    {rowWorkers.map((item) => {
-                      const role = entry.selectedRoles?.find((cand) =>
-                        item.roleId ? cand.roleId === item.roleId : cand.kind === 'worker' && cand.name === item.title
-                      );
-                      return (
-                        <AnimalAvatar
-                          key={item.workItemId}
-                          animalId={role?.animalId ?? 'cat'}
-                          role={role}
-                          size={16}
-                          agent={agentKindFor({ provider: item.provider, credentialId: item.credentialId, credentials })}
-                        />
-                      );
-                    })}
                   </div>
-                  <span className={`office-sidebar-item-badge tone-${state.tone}`}>{state.label}</span>
-                </div>
-              </Link>
+                )}
+              </div>
             );
           })
         )}

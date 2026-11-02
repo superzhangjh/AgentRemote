@@ -285,7 +285,7 @@ function OfficeWorkspace() {
   // Search is user intent and stays available while server snapshots refresh.
   const [query, setQuery] = useState('');
   const [attentionOnly, setAttentionOnly] = useState(false);
-  const [sidebarOpen, setSidebarOpen] = useState(() => (typeof window !== 'undefined' ? window.innerWidth > 900 : true));
+  const [sidebarOpen, setSidebarOpen] = useState(false);
   const [isMobile, setIsMobile] = useState(() => (typeof window !== 'undefined' ? window.innerWidth <= 768 : false));
   useEffect(() => {
     const handleResize = () => setIsMobile(window.innerWidth <= 768);
@@ -938,14 +938,24 @@ function OfficeWorkspace() {
           <button
             type="button"
             className="office-sidebar-toggle-btn"
-            aria-label={sidebarOpen ? '收起侧边栏' : '展开侧边栏'}
-            title={sidebarOpen ? '收起侧边栏' : '展开侧边栏'}
+            aria-label={sidebarOpen ? '收起会话列表' : '展开会话列表'}
+            title={sidebarOpen ? '收起会话列表' : '展开会话列表'}
             onClick={() => setSidebarOpen((prev) => !prev)}
           >
             {sidebarOpen ? <PanelLeftClose size={16} /> : <PanelLeftOpen size={16} />}
           </button>
           {taskId && (
-            <Link to={listUrl} aria-label="返回对话列表" className="office-header-back">
+            <Link
+              to={isNewTask && visibleTasks.length > 0 ? `/office/${encodeURIComponent(visibleTasks[0].taskId)}` : listUrl}
+              aria-label="返回对话列表"
+              className="office-header-back"
+              onClick={(e) => {
+                if (isNewTask && window.history.length > 1) {
+                  e.preventDefault();
+                  navigate(-1);
+                }
+              }}
+            >
               <ArrowLeft size={18} />
             </Link>
           )}
@@ -1110,26 +1120,61 @@ function OfficeWorkspace() {
           </div>
         </main>
       ) : isNewTask ? (
-        <main className="office-task-workspace office-new-task-workspace">
-          <section className="office-new-context" aria-label="当前项目">
-            <details className="office-project-picker" onToggle={(event) => setProjectPickerOpen(event.currentTarget.open)}>
-              <summary aria-label="选择对话项目"><Folder size={16} aria-hidden /><span>{newTaskProjectIds.length > 1 ? `${newTaskProjectIds.length} 个项目` : userProjects.find((project) => project.projectId === newTaskProjectIds[0])?.displayName ?? '选择项目'}</span><ChevronDown size={14} aria-hidden /></summary>
-              <div className="office-project-options">
-                {userProjects.map((project) => <button type="button" key={project.projectId} title={project.fullPath ?? project.path} aria-pressed={newTaskProjectIds.length === 1 && newTaskProjectIds[0] === project.projectId} onClick={(event) => { setNewTaskProjectIds([project.projectId]); event.currentTarget.closest('details')?.removeAttribute('open'); }}><span>{project.displayName}<small>{project.fullPath ?? project.path}</small></span></button>)}
-                <div className="office-project-picker-actions"><button type="button" onClick={(event) => { event.currentTarget.closest('details')?.removeAttribute('open'); setProjectCreateOpen(true); }}><Plus size={15} />添加项目</button>{userProjects.length > 1 && <button type="button" onClick={(event) => { event.currentTarget.closest('details')?.removeAttribute('open'); setMultiProjectDialogOpen(true); }}>多项目协同</button>}</div>
+        <div className="office-split-shell" data-inspector-open={false} data-sidebar-open={sidebarOpen}>
+          <div
+            className={`office-sidebar-overlay ${sidebarOpen ? 'is-open' : ''}`}
+            onClick={() => setSidebarOpen(false)}
+            aria-hidden="true"
+          />
+          <OfficeSidebar
+            tasks={visibleTasks}
+            activeTaskId={taskId}
+            projects={userProjects}
+            selectedProjectIds={selectedProjectIds}
+            onSelectProject={toggleProject}
+            onClearProject={clearProjectFilter}
+            taskCountByProject={taskCountByProject}
+            query={query}
+            onQueryChange={setQuery}
+            attentionOnly={attentionOnly}
+            onToggleAttention={() => setAttentionOnly((value) => !value)}
+            attentionCount={attentionTaskCount}
+            archive={archive}
+            onToggleArchive={toggleArchive}
+            onOpenSettings={() => setSettingsTab('agents')}
+            onOpenProjectCreate={() => setProjectCreateOpen(true)}
+            onOpenMultiProject={() => setMultiProjectDialogOpen(true)}
+            credentials={office.credentials}
+            isOpen={sidebarOpen}
+            onClose={() => setSidebarOpen(false)}
+            isMobile={isMobile}
+          />
+          <main className="office-task-workspace office-new-task-workspace office-chat-column">
+            <section className="office-new-context" aria-label="当前项目">
+              <details className="office-project-picker" onToggle={(event) => setProjectPickerOpen(event.currentTarget.open)}>
+                <summary aria-label="选择对话项目"><Folder size={16} aria-hidden /><span>{newTaskProjectIds.length > 1 ? `${newTaskProjectIds.length} 个项目` : userProjects.find((project) => project.projectId === newTaskProjectIds[0])?.displayName ?? '选择项目'}</span><ChevronDown size={14} aria-hidden /></summary>
+                <div className="office-project-options">
+                  {userProjects.map((project) => <button type="button" key={project.projectId} title={project.fullPath ?? project.path} aria-pressed={newTaskProjectIds.length === 1 && newTaskProjectIds[0] === project.projectId} onClick={(event) => { setNewTaskProjectIds([project.projectId]); event.currentTarget.closest('details')?.removeAttribute('open'); }}><span>{project.displayName}<small>{project.fullPath ?? project.path}</small></span></button>)}
+                  <div className="office-project-picker-actions"><button type="button" onClick={(event) => { event.currentTarget.closest('details')?.removeAttribute('open'); setProjectCreateOpen(true); }}><Plus size={15} />添加项目</button>{userProjects.length > 1 && <button type="button" onClick={(event) => { event.currentTarget.closest('details')?.removeAttribute('open'); setMultiProjectDialogOpen(true); }}>多项目协同</button>}</div>
+                </div>
+              </details>
+              <span className="office-new-context-note">{newTaskProjectIds.length > 1 ? `${newTaskProjectIds.length} 个项目共享本次工作区` : '对话与工作记录归入当前项目'}</span>
+            </section>
+            <div className="office-work-content" data-view="conversation"><section className="office-conversation-content"><div ref={conversationRef} className="office-messages office-chat-room" aria-label="新任务聊天室">
+              <div className="office-welcome-card"><div className="office-welcome-icon"><Bot size={24} /></div><h2>交给我来做</h2><p>{userProjects.length ? '描述目标。系统会自动安排合适的 Agent，并发处理并共享项目记录。' : '先添加一个项目，开始你的第一个对话。'}</p>
+                {userProjects.length ? <div className="office-suggestion-chips"><button type="button" onClick={() => setMessage('请分析当前项目的架构与依赖，并梳理出优化建议')}>了解这个项目</button><button type="button" onClick={() => setMessage('请为核心模块补充单元测试并验证执行')}>补充测试</button><button type="button" onClick={() => setMessage('请根据最新需求重构功能模块，保证既有逻辑稳定')}>改进一项功能</button></div> : <button type="button" onClick={() => setProjectCreateOpen(true)}>添加项目</button>}
               </div>
-            </details>
-            <span className="office-new-context-note">{newTaskProjectIds.length > 1 ? `${newTaskProjectIds.length} 个项目共享本次工作区` : '对话与工作记录归入当前项目'}</span>
-          </section>
-          <div className="office-work-content" data-view="conversation"><section className="office-conversation-content"><div ref={conversationRef} className="office-messages office-chat-room" aria-label="新任务聊天室">
-            <div className="office-welcome-card"><div className="office-welcome-icon"><Bot size={24} /></div><h2>交给我来做</h2><p>{userProjects.length ? '描述目标。系统会自动安排合适的 Agent，并发处理并共享项目记录。' : '先添加一个项目，开始你的第一个对话。'}</p>
-              {userProjects.length ? <div className="office-suggestion-chips"><button type="button" onClick={() => setMessage('请分析当前项目的架构与依赖，并梳理出优化建议')}>了解这个项目</button><button type="button" onClick={() => setMessage('请为核心模块补充单元测试并验证执行')}>补充测试</button><button type="button" onClick={() => setMessage('请根据最新需求重构功能模块，保证既有逻辑稳定')}>改进一项功能</button></div> : <button type="button" onClick={() => setProjectCreateOpen(true)}>添加项目</button>}
-            </div>
-          </div></section></div>
-          <div className="office-composer-container"><OfficeComposer active={composerActive} value={message} onChange={setMessage} onSend={sendNewTask} disabled={Boolean(connectionError) || !newTaskProjectIds.length || !userProjects.length} busy={busy} placeholder={userProjects.length ? '描述任务，或 @Agent 指定执行者…' : '请先添加项目…'} submitLabel="发送" permissionMode={permissionMode} permissionModes={availablePermissionModes} providerLabel={getAgentDisplayName(agentKindFor({ provider: activeProvider, credentials: office.credentials }))} onPermissionModeChange={changePermissionMode} /></div>
-        </main>
+            </div></section></div>
+            <div className="office-composer-container"><OfficeComposer active={composerActive} value={message} onChange={setMessage} onSend={sendNewTask} disabled={Boolean(connectionError) || !newTaskProjectIds.length || !userProjects.length} busy={busy} placeholder={userProjects.length ? '描述任务，或 @Agent 指定执行者…' : '请先添加项目…'} submitLabel="发送" permissionMode={permissionMode} permissionModes={availablePermissionModes} providerLabel={getAgentDisplayName(agentKindFor({ provider: activeProvider, credentials: office.credentials }))} onPermissionModeChange={changePermissionMode} /></div>
+          </main>
+        </div>
       ) : (
         <div className="office-split-shell" data-inspector-open={inspectorOpen} data-sidebar-open={sidebarOpen}>
+          <div
+            className={`office-sidebar-overlay ${sidebarOpen ? 'is-open' : ''}`}
+            onClick={() => setSidebarOpen(false)}
+            aria-hidden="true"
+          />
           <OfficeSidebar
             tasks={visibleTasks}
             activeTaskId={taskId}

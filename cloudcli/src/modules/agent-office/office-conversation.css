@@ -22,20 +22,78 @@
 .office-root .office-conversation-content > .office-chat-room { gap: 8px; padding: 16px max(24px, calc((100% - 800px) / 2)) 32px; background: var(--office-paper); scroll-padding-bottom: 24px; }
 .office-root .office-conversation-notices { padding-inline: max(24px, calc((100% - 800px) / 2)); }
 .office-root .office-conversation-notices:empty { display: none; }
-.office-root .office-chat-row { flex: none; align-items: flex-start; gap: 14px; width: 100%; padding: 12px 0; border: 0; background: transparent; }
-.office-root .office-chat-row .office-chat-body { flex: 1; max-width: calc(100% - 42px); min-width: 0; margin: 0; }
-.office-root .office-chat-avatar { flex: none; margin: 0 !important; margin-left: 0 !important; padding: 0; }
-.office-root .office-chat-author { display: flex; align-items: center; gap: 6px; margin: 0 0 8px; }
-.office-root .office-chat-author > strong { font-size: 13px; font-weight: 600; color: var(--office-ink); }
+.office-root .office-chat-row {
+  width: 100%;
+  padding: 16px 0;
+  border: 0;
+  background: transparent;
+  animation: office-message-fade-in 0.22s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+@keyframes office-message-fade-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.office-root .office-chat-row:not(.user) {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  column-gap: 8px;
+  row-gap: 8px;
+  align-items: center;
+}
+.office-root .office-chat-row:not(.user) > .office-chat-avatar {
+  grid-column: 1;
+  grid-row: 1;
+  flex: none;
+  margin: 0 !important;
+  margin-left: 0 !important;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.office-root .office-chat-row:not(.user) > .office-chat-body {
+  grid-column: 1 / -1;
+  grid-row: 1 / span 2;
+  display: contents;
+}
+.office-root .office-chat-author {
+  grid-column: 2;
+  grid-row: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  width: 100%;
+  min-width: 0;
+}
+.office-root .office-chat-author > strong { font-size: 13.5px; font-weight: 600; color: var(--office-ink); }
 .office-root .office-chat-author time { margin-left: auto; font-size: 11px; opacity: .65; color: var(--office-muted); }
 .office-root .office-role-kind-pill { display: inline-flex; align-items: center; padding: 1px 6px; border: 0; border-radius: 4px; background: var(--office-soft); color: var(--office-muted); font-size: 10px; font-weight: 500; }
 .office-root .office-chat-author > span:not(.office-role-kind-pill) { font-size: 11px; color: var(--office-muted); opacity: 0.85; }
 .office-root .office-chat-config { max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; color: var(--office-muted); opacity: 0.7; }
-.office-root .office-chat-row .office-chat-bubble { padding: 0; border: 0; border-radius: 0; background: transparent; color: var(--office-ink); box-shadow: none; }
-.office-root .office-chat-row.user { justify-content: flex-end; }
+.office-root .office-chat-row:not(.user) .office-chat-bubble {
+  grid-column: 1 / -1;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--office-ink);
+  box-shadow: none;
+}
+.office-root .office-chat-row:not(.user) .office-message-activity,
+.office-root .office-chat-row:not(.user) .office-delivery-summary,
+.office-root .office-chat-row:not(.user) .office-message-attachments {
+  grid-column: 1 / -1;
+}
+.office-root .office-chat-row.user { display: flex; flex-direction: row; justify-content: flex-end; align-items: flex-end; padding: 10px 0; }
 .office-root .office-chat-row.user > .office-chat-avatar, .office-root .office-chat-row.user .office-chat-author { display: none; }
-.office-root .office-chat-row.user > .office-chat-body { flex: 0 1 auto; max-width: 85%; margin-left: auto; }
-.office-root .office-chat-row.user .office-chat-bubble { padding: 12px 16px; border-radius: 20px; background: var(--office-soft); }
+.office-root .office-chat-row.user > .office-chat-body { flex: 0 1 auto; max-width: 82%; margin-left: auto; }
+.office-root .office-chat-row.user .office-chat-bubble { padding: 11px 16px; border-radius: 20px; background: var(--office-soft); }
 .office-root .office-chat-bubble .prose { color: var(--office-ink); font-size: 15px; line-height: 1.8; }
 .office-root .office-chat-row.user .office-chat-bubble * { color: inherit; }
 .office-root .office-chat-row.user .office-chat-bubble .prose { color: var(--office-ink); }
