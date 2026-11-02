@@ -79,7 +79,7 @@ export function OfficeInspectorPanel({
         <button
           type="button"
           className="office-inspector-close-btn"
-          aria-label="关闭 Agent 工作区"
+          aria-label="收起面板"
           title="收起数据工作台"
           onClick={onClose}
         >

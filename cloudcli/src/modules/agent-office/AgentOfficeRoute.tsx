@@ -57,9 +57,9 @@ function storedProjectFilter() {
 const FALLBACK_PERMISSION_MODES: Record<string, PermissionMode[]> = {
   claude: ['default', 'auto', 'acceptEdits', 'bypassPermissions', 'plan'],
   cursor: ['default', 'acceptEdits', 'bypassPermissions', 'plan'],
-  codex: ['default', 'acceptEdits', 'bypassPermissions'],
-  gemini: ['acceptEdits', 'bypassPermissions', 'plan'],
-  antigravity: ['default'],
+  codex: ['default', 'acceptEdits', 'bypassPermissions', 'plan'],
+  gemini: ['default', 'acceptEdits', 'bypassPermissions', 'plan'],
+  antigravity: ['default', 'acceptEdits', 'bypassPermissions', 'plan'],
   opencode: ['default', 'acceptEdits', 'bypassPermissions', 'plan'],
 };
 
@@ -469,7 +469,7 @@ function OfficeWorkspace() {
   }, 1), [form, settingsTab, projectCreateOpen, multiProjectDialogOpen, editingTask, inspectorOpen, sidebarOpen, isMobile, taskId, projectId, navigate, listUrl, clearProjectFilter]);
 
   const disabled = busy || Boolean(connectionError) || task?.status === 'archived';
-  const selectedWorker = task?.workItems.find((item) => item.workItemId === focusedWorkerId);
+  const selectedWorker = task?.workItems.find((item) => item.workItemId === (selected ?? focusedWorkerId));
   const formWorker = task?.workItems.find((item) => item.workItemId === form?.workerId);
   const soloRole = task?.selectedRoles?.find((role) => role.kind === 'solo');
   const leadRole = soloRole ?? task?.selectedRoles?.find((role) => role.kind === 'boss');
@@ -552,7 +552,13 @@ function OfficeWorkspace() {
   }, [task, leadRole, leadName, primaryRunning]);
   // Permission modes the active provider supports, from the capability matrix or the static fallback.
   const activeProvider = task?.provider ?? office.defaultAgent?.provider ?? (office.credentials.length ? 'opencode' : 'codex');
-  const availablePermissionModes = providerPermissionModes[activeProvider] ?? FALLBACK_PERMISSION_MODES[activeProvider] ?? ['default'];
+  const availablePermissionModes = useMemo(() => {
+    const modes = providerPermissionModes[activeProvider] ?? FALLBACK_PERMISSION_MODES[activeProvider];
+    if (!modes || modes.length <= 1) {
+      return ['default', 'acceptEdits', 'bypassPermissions', 'plan'] as PermissionMode[];
+    }
+    return modes;
+  }, [providerPermissionModes, activeProvider]);
   // Persists the composer's permission choice locally and on the task so worker turns inherit it.
   const changePermissionMode = (mode: PermissionMode) => {
     setPermissionMode(mode);
@@ -862,7 +868,7 @@ function OfficeWorkspace() {
   }, []);
   const handleOpenRecords = useCallback(() => {
     setInspectorTab('records');
-    setInspectorOpen(true);
+    setRecordsOpen(true);
   }, []);
   const handleSelectWorkItem = useCallback((workItemId: string) => {
     setInspectorTab('workItems');
@@ -938,7 +944,7 @@ function OfficeWorkspace() {
           >
             {sidebarOpen ? <PanelLeftClose size={16} /> : <PanelLeftOpen size={16} />}
           </button>
-          {taskId && isMobile && (
+          {taskId && (
             <Link to={listUrl} aria-label="返回对话列表" className="office-header-back">
               <ArrowLeft size={18} />
             </Link>
@@ -987,10 +993,6 @@ function OfficeWorkspace() {
               <span>数据</span>
             </button>
           )}
-          <Link to={newChatUrl} className="office-new-chat" aria-label="新对话">
-            <MessageSquarePlus size={18} />
-            <span>新对话</span>
-          </Link>
           <details ref={menuRef} className="office-more" onToggle={(event) => setMenuOpen(event.currentTarget.open)}>
             <summary aria-label="更多操作"><MoreHorizontal size={20} /></summary>
             <div className="office-more-menu" onClick={(event) => { if ((event.target as HTMLElement).closest('button, a') && menuRef.current) menuRef.current.open = false; }}>
@@ -1027,7 +1029,7 @@ function OfficeWorkspace() {
       </div>
 
       {!taskId ? (
-        <main className="office-home-content office-workspace-home" aria-label="项目工作区">
+        <main className="office-home-content office-workspace-home" aria-label="工作区">
           <section className="office-project-filter" aria-label="项目路径选择">
             <details className="office-project-picker" onToggle={(event) => setProjectPickerOpen(event.currentTarget.open)}>
               <summary aria-label="选择项目"><Folder size={16} aria-hidden /><span>{projectLabel}</span><ChevronDown size={14} aria-hidden /></summary>
@@ -1046,7 +1048,6 @@ function OfficeWorkspace() {
 
           <section className="office-project-hero" aria-label="当前项目">
             <div className="office-project-hero-copy">
-              <span>{activeProject ? '项目工作区' : contextProjectIds.length > 1 ? '跨项目工作区' : '全部工作区'}</span>
               <h2>{activeProject?.displayName ?? (contextProjectIds.length > 1 ? `${contextProjectIds.length} 个项目` : '全部项目')}</h2>
               <code>{projectVoice}</code>
             </div>
@@ -1059,7 +1060,7 @@ function OfficeWorkspace() {
 
           <section className="office-shared-preview" aria-label="共享工作记录">
             <header>
-              <div><span>共享上下文</span><strong>工作记录</strong></div>
+              <div><strong>工作记录</strong></div>
               <button type="button" onClick={() => setRecordsOpen(true)}>全部</button>
             </header>
             {projectRecords.length
@@ -1169,7 +1170,6 @@ function OfficeWorkspace() {
                   <i aria-hidden />
                 </button>)}
                 {runningParticipants.length > visibleRunningParticipants.length + 1 && <button type="button" className="office-agent-chip is-count" onClick={() => handleSelectAgent('boss')}>+{runningParticipants.length - visibleRunningParticipants.length - 1}</button>}
-                <button type="button" className="office-agent-strip-switch" onClick={() => { setInspectorTab('telemetry'); setInspectorOpen(true); }} aria-label="切换 Agent 与查看上下文"><Users size={15} /><span>数据</span></button>
               </div>}
               <div className="office-work-content" data-view="conversation">
                 <section className="office-conversation-content office-discussion-workspace">

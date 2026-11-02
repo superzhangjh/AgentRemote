@@ -1,4 +1,4 @@
-import { Activity, Brain, Terminal } from 'lucide-react';
+import { Activity, Brain, ChevronRight, Terminal } from 'lucide-react';
 
 import { Markdown } from '@/modules/chat';
 import type { TaskHistoryMessage } from '@/shared/types';
@@ -46,7 +46,8 @@ export function OfficeExecutionActivity({ messages }: { messages: TaskHistoryMes
   const duration = activityDuration(messages);
   return <details className="office-message-activity">
     <summary aria-label="展开工作记录">
-      <Terminal size={12} aria-hidden />
+      <ChevronRight size={13} className="office-activity-chevron" aria-hidden />
+      <Terminal size={12} className="office-activity-icon" aria-hidden />
       <span>工作记录 · {messages.length} 条{duration ? ` · ${duration}` : ''}</span>
     </summary>
     <ol>{messages.map((entry) => {

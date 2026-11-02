@@ -241,7 +241,7 @@ export function OfficeSidebar({
       <nav className="office-sidebar-list" aria-label="对话列表">
         {tasks.length === 0 ? (
           <div className="office-sidebar-empty">
-            <p>{query ? '无匹配对话' : attentionOnly ? '暂无待处理' : '暂无对话'}</p>
+            <p>{query ? '无匹配会话' : attentionOnly ? '暂无待处理' : '暂无会话'}</p>
             <Link to="/office/new" className="office-sidebar-empty-cta" onClick={() => isMobile && onClose?.()}>
               发起新对话
             </Link>

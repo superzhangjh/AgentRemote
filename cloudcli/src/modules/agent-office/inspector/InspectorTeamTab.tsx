@@ -87,9 +87,7 @@ export function InspectorTeamTab({
       <section className="inspector-lead-card">
         <div
           className="inspector-lead-header"
-          role="button"
-          tabIndex={0}
-          aria-label={`查看角色：${leadRole?.name ?? 'Boss'}`}
+          aria-label={`聚焦角色：${leadRole?.name ?? 'Boss'}`}
           onClick={() => onSelectWorker?.('boss')}
         >
           <AnimalAvatar
@@ -191,9 +189,7 @@ export function InspectorTeamTab({
               >
                 <div
                   className="inspector-worker-header"
-                  role="button"
-                  tabIndex={0}
-                  aria-label={`查看角色：${roleDisplayName(role, item.title)}`}
+                  aria-label={`聚焦角色：${roleDisplayName(role, item.title)}`}
                   onClick={() => {
                     setExpandedRoleId(isExpanded ? null : (item.workItemId || item.roleId || null));
                     if (item.workItemId && onSelectWorker) onSelectWorker(item.workItemId);

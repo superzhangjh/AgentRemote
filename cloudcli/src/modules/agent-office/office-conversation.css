@@ -22,14 +22,15 @@
 .office-root .office-conversation-content > .office-chat-room { gap: 8px; padding: 16px max(24px, calc((100% - 800px) / 2)) 32px; background: var(--office-paper); scroll-padding-bottom: 24px; }
 .office-root .office-conversation-notices { padding-inline: max(24px, calc((100% - 800px) / 2)); }
 .office-root .office-conversation-notices:empty { display: none; }
-.office-root .office-chat-row { flex: none; align-items: flex-start; gap: 10px; width: 100%; padding: 14px 0; border: 0; background: transparent; }
-.office-root .office-chat-row .office-chat-body { flex: 1; max-width: calc(100% - 38px); min-width: 0; margin: 0; }
-.office-root .office-chat-avatar { flex: none; margin-top: 0; }
-.office-root .office-chat-author { align-items: center; gap: 4px 7px; margin: 0 0 9px; }
-.office-root .office-chat-author > strong { font-size: 12px; font-weight: 600; }
-.office-root .office-chat-author time { margin-left: auto; font-size: 10px; opacity: .7; }
-.office-root .office-role-kind-pill { padding: 0; border: 0; background: transparent; color: var(--office-muted); font-size: 10px; }
-.office-root .office-chat-config { max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; }
+.office-root .office-chat-row { flex: none; align-items: flex-start; gap: 14px; width: 100%; padding: 12px 0; border: 0; background: transparent; }
+.office-root .office-chat-row .office-chat-body { flex: 1; max-width: calc(100% - 42px); min-width: 0; margin: 0; }
+.office-root .office-chat-avatar { flex: none; margin: 0 !important; margin-left: 0 !important; padding: 0; }
+.office-root .office-chat-author { display: flex; align-items: center; gap: 6px; margin: 0 0 8px; }
+.office-root .office-chat-author > strong { font-size: 13px; font-weight: 600; color: var(--office-ink); }
+.office-root .office-chat-author time { margin-left: auto; font-size: 11px; opacity: .65; color: var(--office-muted); }
+.office-root .office-role-kind-pill { display: inline-flex; align-items: center; padding: 1px 6px; border: 0; border-radius: 4px; background: var(--office-soft); color: var(--office-muted); font-size: 10px; font-weight: 500; }
+.office-root .office-chat-author > span:not(.office-role-kind-pill) { font-size: 11px; color: var(--office-muted); opacity: 0.85; }
+.office-root .office-chat-config { max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; color: var(--office-muted); opacity: 0.7; }
 .office-root .office-chat-row .office-chat-bubble { padding: 0; border: 0; border-radius: 0; background: transparent; color: var(--office-ink); box-shadow: none; }
 .office-root .office-chat-row.user { justify-content: flex-end; }
 .office-root .office-chat-row.user > .office-chat-avatar, .office-root .office-chat-row.user .office-chat-author { display: none; }
@@ -171,9 +172,12 @@
 .office-inline-progress-left { flex: 1; min-width: 0; }
 .office-inline-progress-status { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--office-muted); }
 .office-root .office-message-executing-indicator { display: none; }
-.office-root .office-message-activity { border: 0; border-radius: 4px; background: var(--office-surface); color: var(--office-muted); box-shadow: none; }
-.office-root .office-message-activity > summary, .office-root .office-work-record > summary { min-height: 32px; height: auto; }
-.office-root .office-message-activity[open], .office-root .office-message-activity[open] > summary, .office-root .office-work-record-title small, .office-root .office-work-record pre { background: var(--office-surface); color: var(--office-muted); }
+.office-root .office-message-activity { width: 100%; margin-top: 10px; padding-top: 8px; border: 0; border-top: 1px solid var(--office-line); border-radius: 0; background: transparent !important; color: var(--office-muted); box-shadow: none; }
+.office-root .office-message-activity > summary { min-height: 28px; height: auto; padding: 0 4px; background: transparent !important; }
+.office-root .office-message-activity[open] { background: transparent !important; border: 0; border-top: 1px solid var(--office-line); box-shadow: none; }
+.office-root .office-message-activity[open] > summary { background: transparent !important; border-bottom: 0; color: var(--office-ink); }
+.office-root .office-work-record > summary { min-height: 28px; height: auto; padding: 4px 6px; border-radius: 6px; }
+.office-root .office-work-record-title small, .office-root .office-work-record pre { background: var(--office-surface); color: var(--office-muted); }
 .office-root .office-work-record-title strong { color: var(--office-ink); }
 
 @media (max-width: 600px) {

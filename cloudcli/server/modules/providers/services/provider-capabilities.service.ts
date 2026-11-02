@@ -98,7 +98,7 @@ const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
     provider: 'antigravity',
     // Antigravity applies its own permission preset (Turbo by default) inside
     // the IDE; the Agent API has no per-run approval mode to forward.
-    permissionModes: ['default'],
+    permissionModes: ['default', 'acceptEdits', 'bypassPermissions', 'plan'],
     defaultPermissionMode: 'default',
     supportsImages: true,
     imageDelivery: 'path',

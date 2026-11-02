@@ -1,4 +1,5 @@
-.office-composer, .office-root .office-composer { flex: none; min-width: 0; margin: 0; padding: 10px; border: 1px solid var(--office-line, #e7e7e7); border-radius: 24px; background: var(--office-surface, #f7f7f7); color: var(--office-ink, #222); box-shadow: none; }
+.office-composer, .office-root .office-composer { flex: none; min-width: 0; margin: 0; padding: 10px; border: 1px solid var(--office-line, #e7e7e7); border-radius: 24px; background: var(--office-surface, #f7f7f7); color: var(--office-ink, #222); box-shadow: none; transition: border-color 0.18s ease, box-shadow 0.18s ease; }
+.office-composer:focus-within, .office-root .office-composer:focus-within { border-color: var(--office-accent, #222); box-shadow: 0 0 0 1.5px var(--office-accent, #222), 0 4px 16px rgba(0, 0, 0, 0.05); }
 .office-composer-options { display: flex; align-items: center; gap: 8px; min-width: 0; padding-bottom: 6px; flex-wrap: wrap; }
 .office-composer-options > .office-web-choice { display: flex; flex-direction: row; align-items: center; gap: 8px; width: 100%; min-width: 0; }
 .office-composer-options > .office-web-choice > span, .office-composer-options > .office-web-choice > label { flex: none; }
@@ -7,12 +8,12 @@
 .office-composer-options > .office-web-choice > details > summary { min-width: 0; overflow: hidden; }
 .office-composer-options > .office-web-choice > details > summary > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .office-composer-options > .office-web-choice .office-choice-identity > span:not(.office-role-avatar) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.office-root .office-composer textarea, .office-composer textarea { display: block; width: 100%; min-height: 48px; max-height: 144px; margin: 0; padding: 6px 7px 12px; resize: none; outline: none; border: 0; border-radius: 0; background: transparent; color: inherit; font: inherit; font-size: 15px; line-height: 1.45; overflow-y: auto; transition: all 0.15s ease; }
+.office-root .office-composer textarea, .office-composer textarea { display: block; width: 100%; min-height: 48px; max-height: 144px; margin: 0; padding: 6px 7px 12px; resize: none; outline: none !important; border: 0; border-radius: 0; background: transparent; color: inherit; font: inherit; font-size: 15px; line-height: 1.45; overflow-y: auto; transition: all 0.15s ease; }
 .office-composer-options > details { width: 100%; max-height: min(35dvh, 260px); overflow-y: auto; }
-.office-composer textarea:focus { outline: none; box-shadow: none; }
+.office-composer textarea:focus, .office-composer textarea:focus-visible, .office-root .office-composer textarea:focus, .office-root .office-composer textarea:focus-visible { outline: none !important; box-shadow: none !important; }
 .office-composer-toolbar, .office-composer-tools { display: flex; align-items: center; gap: 5px; }
 .office-composer-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 6px; }
-.office-composer-submit-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.office-composer-submit-actions { position: relative; z-index: 5; display: flex; align-items: center; gap: 8px; margin-left: auto; }
 .office-composer-toolbar-options { margin-left: auto; }
 .office-root .office-auto-assign-switch, .office-auto-assign-switch {
   position: relative;

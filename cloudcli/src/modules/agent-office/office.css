@@ -60,7 +60,7 @@
 .office-root button:disabled { opacity: .45; cursor: default; }
 .office-root button:where(:not(:disabled):not(.office-composer-send):not(.office-composer-stop):not(.is-recording)):active { background: var(--office-soft); }
 .office-root button:focus-visible, .office-root summary:focus-visible, .office-root a:focus-visible,
-.office-root input:focus-visible, .office-root textarea:focus-visible { outline: 2px solid var(--office-accent); outline-offset: 2px; }
+.office-root input:focus-visible, .office-root textarea:not(.office-composer textarea):focus-visible { outline: 2px solid var(--office-accent); outline-offset: 2px; }
 .office-root button.primary, .office-root a.primary { border-color: var(--office-accent); background: var(--office-accent); color: var(--office-accent-foreground); min-height: 40px; font-weight: 650; }
 .office-root button.primary:active:not(:disabled) { background: #444444; }
 .office-root input, .office-root textarea, .office-root select {
