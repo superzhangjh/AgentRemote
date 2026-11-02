@@ -623,11 +623,12 @@ function OfficeWorkspace() {
     }, '对话已创建，Agent 正在开始工作');
   }, [newTaskProjectIds, userProjects, permissionMode, office.projects, office.credentials, act, setMessage, navigate, office]);
 
-  const send = async (content: string, attachments: ChatAttachment[]): Promise<boolean> => {
+  const send = async (content: string, attachments: ChatAttachment[], options?: { mode?: 'steer' | 'queue' | 'send' } | 'steer' | 'queue' | 'send'): Promise<boolean> => {
     if (isNewTask) {
       return sendNewTask(content, attachments);
     }
     if (!task || busy || connectionError || (!content.trim() && !attachments.length)) return false;
+    const explicitMode = typeof options === 'string' ? options : options?.mode;
     const submittedDraft = message;
     const submittedReply = replyTo;
     const mentioned = resolveMentions(content, mentionOptions);
@@ -649,8 +650,9 @@ function OfficeWorkspace() {
     const sent = await act(async () => {
       let response: Response | null = null;
       for (const target of targets) {
-        // Messages aimed at a running role are always queued; the `引导` action on the queued bubble steers them instead.
-        const mode = target.running ? 'queue' : 'send';
+        // If mode was explicitly chosen by the user (steer or queue), respect it.
+        // Otherwise, messages aimed at a running role default to queue.
+        const mode = explicitMode ?? (target.running ? 'queue' : 'send');
         response = target.workItemId
           ? await api.tasks.reworkWorkItem(target.workItemId, { feedback: feedback || '请查看附件并完成相关返工。', ...(mode !== 'send' ? { mode } : {}), ...(attachments.length ? { attachments } : {}) })
           : await api.tasks.message(task.taskId, { content: feedback || '请查看附件。', autoAssignRoles, ...(mode !== 'send' ? { mode } : {}), ...(attachments.length ? { attachments } : {}) });
@@ -1092,7 +1094,7 @@ function OfficeWorkspace() {
                 </section>
               </div>
               <div className="office-composer-container">
-                <OfficeComposer active={composerActive} value={message} onChange={setMessage} onSend={send} disabled={Boolean(connectionError) || task.status === 'archived'} busy={busy} permissionMode={permissionMode} permissionModes={availablePermissionModes} providerLabel={getAgentDisplayName(agentKindFor({ provider: task.provider, credentialId: task.executions.find((entry) => entry.isPrimary)?.credentialId, credentials: office.credentials }))} onPermissionModeChange={changePermissionMode} runningLabel={composerRunningTargets.length ? composerRunningTargets.map((target) => target.label).join('、') : undefined} runningTargets={composerRunningTargets} onStopTarget={(workerId) => stopRole(workerId)} onStop={() => stopRole(composerRunningTargets[0]?.workItemId ?? undefined)} placeholder={primaryDisconnected && activeTargets.some((target) => target.id === 'boss') ? '连接中断，可继续补充要求…' : '发送消息，或 @Agent 指定执行者…'} submitLabel={runningTargets.length ? '排队发送' : activeTargets.length > 0 && activeTargets.every((target) => target.workItemId) ? '返工' : '发送'} mentions={mentionOptions} toolbarOptions={<label className="office-auto-assign-switch" title="根据每条新要求自动安排所需角色"><input type="checkbox" role="switch" aria-label="自动分配角色" checked={autoAssignRoles} disabled={busy} onChange={(event) => setAutoAssignRoles(event.target.checked)} /><span className="office-switch-track" aria-hidden /><span>自动分工</span></label>} options={<>
+                <OfficeComposer active={composerActive} value={message} onChange={setMessage} onSend={send} disabled={Boolean(connectionError) || task.status === 'archived'} busy={busy} permissionMode={permissionMode} permissionModes={availablePermissionModes} providerLabel={getAgentDisplayName(agentKindFor({ provider: task.provider, credentialId: task.executions.find((entry) => entry.isPrimary)?.credentialId, credentials: office.credentials }))} onPermissionModeChange={changePermissionMode} runningLabel={composerRunningTargets.length ? composerRunningTargets.map((target) => target.label).join('、') : undefined} runningTargets={composerRunningTargets} onStopTarget={(workerId) => stopRole(workerId)} onStop={() => stopRole(composerRunningTargets[0]?.workItemId ?? undefined)} placeholder={primaryDisconnected && activeTargets.some((target) => target.id === 'boss') ? '连接中断，可继续补充要求…' : '发送消息，或 @Agent 指定执行者…'} submitLabel={runningTargets.length ? '引导执行' : activeTargets.length > 0 && activeTargets.every((target) => target.workItemId) ? '返工' : '发送'} mentions={mentionOptions} toolbarOptions={<label className="office-auto-assign-switch" title="根据每条新要求自动安排所需角色"><input type="checkbox" role="switch" aria-label="自动分配角色" checked={autoAssignRoles} disabled={busy} onChange={(event) => setAutoAssignRoles(event.target.checked)} /><span className="office-switch-track" aria-hidden /><span>自动分工</span></label>} options={<>
                   {replyTo && <div className="office-reply-draft"><span>回复 {replyTo.authorName ?? workerLabel(replyTo.executionId)}：{(replyTo.content ?? replyTo.text ?? '附件消息').slice(0, 120)}</span><button type="button" aria-label="取消回复" onClick={() => setReplyTo(null)}>×</button></div>}
                 </>} />
               </div>

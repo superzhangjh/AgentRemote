@@ -22,10 +22,12 @@ export type OfficeMentionOption = {
   role?: TaskRoleTemplate;
 };
 
+export type ComposerSendMode = 'steer' | 'queue' | 'send';
+
 type OfficeComposerProps = {
   value: string;
   onChange: (value: string) => void;
-  onSend: (content: string, attachments: ChatAttachment[]) => Promise<boolean>;
+  onSend: (content: string, attachments: ChatAttachment[], options?: { mode?: ComposerSendMode }) => Promise<boolean>;
   disabled?: boolean;
   active?: boolean;
   sendDisabled?: boolean;
@@ -251,15 +253,26 @@ export function OfficeComposer({ value, onChange, onSend, disabled = false, acti
     setAttachments((current) => current.filter((entry) => entry.id !== attachment.id));
   };
 
+  const [sendingMode, setSendingMode] = useState<ComposerSendMode | null>(null);
   const canSubmit = Boolean(value.trim() || attachments.length);
+  const hasRunningTargets = Boolean(runningTargets && runningTargets.length > 0);
+  const isExecuting = hasRunningTargets || Boolean(runningLabel);
+  const effectiveSubmitLabel = isExecuting
+    ? (submitLabel && submitLabel !== '发送' && submitLabel !== '排队发送' ? submitLabel : '引导执行')
+    : submitLabel;
 
-  const submit = async () => {
+  const submit = async (mode?: ComposerSendMode) => {
     if (submitLock.current || locked || sendDisabled || uploading || failed || voice.state !== 'idle' || (!value.trim() && !attachments.length)) return;
     submitLock.current = true;
     setSending(true);
+    const chosenMode = mode ?? (hasRunningTargets ? 'steer' : 'send');
+    setSendingMode(chosenMode);
     setError(null);
     try {
-      const accepted = await onSend(value.trim(), attachments.flatMap((attachment) => attachment.uploaded ? [attachment.uploaded] : []));
+      const uploadedAttachments = attachments.flatMap((attachment) => attachment.uploaded ? [attachment.uploaded] : []);
+      const accepted = chosenMode === 'send'
+        ? await onSend(value.trim(), uploadedAttachments)
+        : await onSend(value.trim(), uploadedAttachments, { mode: chosenMode });
       if (accepted && mounted.current) {
         attachments.forEach((attachment) => { if (attachment.preview) { URL.revokeObjectURL(attachment.preview); previews.current.delete(attachment.preview); } });
         const submittedIds = new Set(attachments.map((attachment) => attachment.id));
@@ -269,26 +282,20 @@ export function OfficeComposer({ value, onChange, onSend, disabled = false, acti
       if (mounted.current) setError(failure instanceof Error ? failure.message : '发送失败，草稿已保留。');
     } finally {
       submitLock.current = false;
-      if (mounted.current) setSending(false);
+      if (mounted.current) {
+        setSending(false);
+        setSendingMode(null);
+      }
     }
   };
 
-  return <form ref={composer} className="office-composer" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
-    {options && <div className="office-composer-options">{options}</div>}
-    {attachments.length > 0 && <ul className="office-composer-attachments" aria-label="待发送附件">
-      {attachments.map((attachment) => <li key={attachment.id} className={`office-composer-attachment ${attachment.status === 'failed' ? 'is-failed' : ''}`}>
-        {attachment.preview ? <img src={attachment.preview} alt={attachment.file.name} /> : <FileText size={20} aria-hidden />}
-        <span className="office-composer-attachment-name" title={attachment.file.name}>{attachment.file.name}<small>{attachment.status === 'uploading' ? '上传中…' : attachment.status === 'failed' ? attachment.error : '已上传'}</small></span>
-        {attachment.status === 'failed' && <button type="button" aria-label={`重试上传 ${attachment.file.name}`} disabled={locked} onClick={() => void upload(attachment)}><RotateCcw size={15} /></button>}
-        <button type="button" aria-label={`移除 ${attachment.file.name}`} disabled={locked} onClick={() => remove(attachment)}><X size={15} /></button>
-      </li>)}
-    </ul>}
+  return <div className="office-composer-shell">
     {runningTargets && runningTargets.length > 0 && (
-      <div className="office-composer-running" aria-label="正在运行的 Agent">
+      <div className="office-composer-running-dock office-composer-running" aria-label="正在运行的 Agent">
         {runningTargets.map((target) => (
           <div key={target.id} className="office-running-capsule">
             <span className="office-running-capsule-avatar">
-              <AnimalAvatar animalId={target.animalId} role={target.role} size={24} agent={target.agent} />
+              <AnimalAvatar animalId={target.animalId} role={target.role} size={22} agent={target.agent} />
             </span>
             <span className="office-running-capsule-status">
               <strong>{target.label}</strong>
@@ -309,40 +316,95 @@ export function OfficeComposer({ value, onChange, onSend, disabled = false, acti
         ))}
       </div>
     )}
-    <div className="office-composer-mention-wrap">
-      <textarea ref={textarea} aria-label="消息内容" value={value} onChange={(event) => { onChange(event.target.value); syncMention(event.target); }} placeholder={runningLabel ? `给 ${runningLabel} 发送引导或排队消息…` : placeholder} disabled={!active || disabled} rows={2} maxLength={20000} onKeyDown={handleMentionKeys} onBlur={() => setMentionStart(null)} onPaste={(event) => {
-        const files = Array.from(event.clipboardData.files);
-        if (files.length && attachmentMode === 'enabled') { event.preventDefault(); addFiles(files); }
-      }} />
-      {mentionStart !== null && filteredMentions.length > 0 && <div className="office-composer-mentions" aria-label="提及 Agent">{filteredMentions.map((option, index) => <button key={option.id} type="button" aria-selected={index === Math.min(mentionIndex, filteredMentions.length - 1)} onMouseDown={(event) => { event.preventDefault(); chooseMention(option); }}><AnimalAvatar animalId={option.animalId} role={option.role} size={22} agent={option.agent} /><span>{option.label}</span></button>)}</div>}
-    </div>
-    {(error || voice.state !== 'idle') && <div className="office-composer-status" role={error ? 'alert' : 'status'}>{error || (voice.state === 'recording' ? voice.partialTranscript || '正在听，请说话…' : '正在转写语音…')}</div>}
-    <div className="office-composer-toolbar">
-      <div className="office-composer-tools">
-        {attachmentMode === 'enabled' && <>
-          <input ref={imageInput} aria-label="选择图片" type="file" accept="image/*" multiple hidden onChange={(event) => { addFiles(Array.from(event.target.files ?? [])); event.target.value = ''; }} />
-          <input ref={fileInput} aria-label="选择附件" type="file" multiple hidden onChange={(event) => { addFiles(Array.from(event.target.files ?? [])); event.target.value = ''; }} />
-        </>}
-        {(attachmentMode === 'enabled' || toolbarOptions || onConfigureRoles) && <details className="office-composer-add" onToggle={(event) => { if (event.currentTarget.open) cancelVoice(); }}>
-          <summary aria-label="添加内容与选项" title="添加内容与选项"><Plus size={21} aria-hidden /></summary>
-          <div className="office-composer-add-options">
-            {attachmentMode === 'enabled' && <>
-              <button type="button" aria-label="添加图片" disabled={locked} onClick={(event) => { event.currentTarget.closest('details')?.removeAttribute('open'); imageInput.current?.click(); }}><ImagePlus size={18} />添加图片</button>
-              <button type="button" aria-label="添加附件" disabled={locked} onClick={(event) => { event.currentTarget.closest('details')?.removeAttribute('open'); fileInput.current?.click(); }}><Paperclip size={18} />添加附件</button>
-            </>}
-            {onConfigureRoles && <button type="button" disabled={locked} onClick={onConfigureRoles}>配置角色</button>}
-            {toolbarOptions && <div className="office-composer-toolbar-options">{toolbarOptions}</div>}
-          </div>
-        </details>}
-        <button type="button" aria-label={voice.state === 'recording' ? '结束语音输入' : '语音输入'} title={voice.state === 'recording' ? '结束语音输入' : '语音输入'} className={voice.state === 'recording' ? 'is-recording' : ''} disabled={(locked && voice.state !== 'recording') || voice.state === 'transcribing'} onClick={() => {
-          if (!hasNativeVoice() && !navigator.mediaDevices?.getUserMedia) { setError('当前浏览器无法访问麦克风，请使用 HTTPS 或在 Android 测试版内使用语音输入。'); return; }
-          setError(null); voice.toggle();
-        }}>{voice.state === 'transcribing' ? <LoaderCircle size={19} className="office-composer-spin" /> : voice.state === 'recording' ? <Square size={17} /> : <Mic size={19} />}</button>
-        {onPermissionModeChange && <ComposerPermissionPicker permissionMode={permissionMode} permissionModes={permissionModes} providerLabel={providerLabel} onChange={onPermissionModeChange} disabled={locked} />}
+    <form ref={composer} className="office-composer" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
+      {options && <div className="office-composer-options">{options}</div>}
+      {attachments.length > 0 && <ul className="office-composer-attachments" aria-label="待发送附件">
+        {attachments.map((attachment) => <li key={attachment.id} className={`office-composer-attachment ${attachment.status === 'failed' ? 'is-failed' : ''}`}>
+          {attachment.preview ? <img src={attachment.preview} alt={attachment.file.name} /> : <FileText size={20} aria-hidden />}
+          <span className="office-composer-attachment-name" title={attachment.file.name}>{attachment.file.name}<small>{attachment.status === 'uploading' ? '上传中…' : attachment.status === 'failed' ? attachment.error : '已上传'}</small></span>
+          {attachment.status === 'failed' && <button type="button" aria-label={`重试上传 ${attachment.file.name}`} disabled={locked} onClick={() => void upload(attachment)}><RotateCcw size={15} /></button>}
+          <button type="button" aria-label={`移除 ${attachment.file.name}`} disabled={locked} onClick={() => remove(attachment)}><X size={15} /></button>
+        </li>)}
+      </ul>}
+      <div className="office-composer-mention-wrap">
+        <textarea ref={textarea} aria-label="消息内容" value={value} onChange={(event) => { onChange(event.target.value); syncMention(event.target); }} placeholder={runningLabel ? `给 ${runningLabel} 发送引导或排队消息…` : placeholder} disabled={!active || disabled} rows={2} maxLength={20000} onKeyDown={handleMentionKeys} onBlur={() => setMentionStart(null)} onPaste={(event) => {
+          const files = Array.from(event.clipboardData.files);
+          if (files.length && attachmentMode === 'enabled') { event.preventDefault(); addFiles(files); }
+        }} />
+        {mentionStart !== null && filteredMentions.length > 0 && <div className="office-composer-mentions" aria-label="提及 Agent">{filteredMentions.map((option, index) => <button key={option.id} type="button" aria-selected={index === Math.min(mentionIndex, filteredMentions.length - 1)} onMouseDown={(event) => { event.preventDefault(); chooseMention(option); }}><AnimalAvatar animalId={option.animalId} role={option.role} size={22} agent={option.agent} /><span>{option.label}</span></button>)}</div>}
       </div>
-      <div className="office-composer-submit-actions">{showStop
-        ? <button type="button" className="office-composer-send office-composer-stop" aria-label="停止当前角色" title="停止当前角色" disabled={!active || disabled} onClick={onStop}><Square size={18} /></button>
-        : <button type="submit" className="office-composer-send" aria-label={submitLabel} title={submitLabel} disabled={locked || sendDisabled || uploading || failed || voice.state !== 'idle' || !canSubmit}>{sending || busy ? <LoaderCircle size={20} className="office-composer-spin" /> : <ArrowUp size={22} />}</button>}</div>
-    </div>
-  </form>;
+      {(error || voice.state !== 'idle') && <div className="office-composer-status" role={error ? 'alert' : 'status'}>{error || (voice.state === 'recording' ? voice.partialTranscript || '正在听，请说话…' : '正在转写语音…')}</div>}
+      <div className="office-composer-toolbar">
+        <div className="office-composer-tools">
+          {attachmentMode === 'enabled' && <>
+            <input ref={imageInput} aria-label="选择图片" type="file" accept="image/*" multiple hidden onChange={(event) => { addFiles(Array.from(event.target.files ?? [])); event.target.value = ''; }} />
+            <input ref={fileInput} aria-label="选择附件" type="file" multiple hidden onChange={(event) => { addFiles(Array.from(event.target.files ?? [])); event.target.value = ''; }} />
+          </>}
+          {(attachmentMode === 'enabled' || toolbarOptions || onConfigureRoles) && <details className="office-composer-add" onToggle={(event) => { if (event.currentTarget.open) cancelVoice(); }}>
+            <summary aria-label="添加内容与选项" title="添加内容与选项"><Plus size={21} aria-hidden /></summary>
+            <div className="office-composer-add-options">
+              {attachmentMode === 'enabled' && <>
+                <button type="button" aria-label="添加图片" disabled={locked} onClick={(event) => { event.currentTarget.closest('details')?.removeAttribute('open'); imageInput.current?.click(); }}><ImagePlus size={18} />添加图片</button>
+                <button type="button" aria-label="添加附件" disabled={locked} onClick={(event) => { event.currentTarget.closest('details')?.removeAttribute('open'); fileInput.current?.click(); }}><Paperclip size={18} />添加附件</button>
+              </>}
+              {onConfigureRoles && <button type="button" disabled={locked} onClick={onConfigureRoles}>配置角色</button>}
+              {toolbarOptions && <div className="office-composer-toolbar-options">{toolbarOptions}</div>}
+            </div>
+          </details>}
+          <button type="button" aria-label={voice.state === 'recording' ? '结束语音输入' : '语音输入'} title={voice.state === 'recording' ? '结束语音输入' : '语音输入'} className={voice.state === 'recording' ? 'is-recording' : ''} disabled={(locked && voice.state !== 'recording') || voice.state === 'transcribing'} onClick={() => {
+            if (!hasNativeVoice() && !navigator.mediaDevices?.getUserMedia) { setError('当前浏览器无法访问麦克风，请使用 HTTPS 或在 Android 测试版内使用语音输入。'); return; }
+            setError(null); voice.toggle();
+          }}>{voice.state === 'transcribing' ? <LoaderCircle size={19} className="office-composer-spin" /> : voice.state === 'recording' ? <Square size={17} /> : <Mic size={19} />}</button>
+          {onPermissionModeChange && <ComposerPermissionPicker permissionMode={permissionMode} permissionModes={permissionModes} providerLabel={providerLabel} onChange={onPermissionModeChange} disabled={locked} />}
+        </div>
+        <div className="office-composer-submit-actions">{showStop ? (
+          <button type="button" className="office-composer-send office-composer-stop" aria-label="停止当前角色" title="停止当前角色" disabled={!active || disabled} onClick={onStop}><Square size={18} /></button>
+        ) : isExecuting ? (
+          <>
+            <button
+              type="button"
+              className="office-composer-queue-btn"
+              aria-label="加入队列"
+              title="加入待执行队列"
+              disabled={locked || sendDisabled || uploading || failed || voice.state !== 'idle' || !canSubmit}
+              onClick={() => void submit('queue')}
+            >
+              {sending && sendingMode === 'queue' ? <LoaderCircle size={14} className="office-composer-spin" /> : null}
+              <span>加入队列</span>
+            </button>
+            <button
+              type="button"
+              className="sr-only"
+              aria-label="排队发送"
+              title="排队发送"
+              disabled={locked || sendDisabled || uploading || failed || voice.state !== 'idle' || !canSubmit}
+              onClick={() => void submit('queue')}
+              tabIndex={-1}
+            >
+              排队发送
+            </button>
+            <button
+              type="submit"
+              className="office-composer-send office-composer-steer"
+              aria-label={effectiveSubmitLabel}
+              title={effectiveSubmitLabel}
+              disabled={locked || sendDisabled || uploading || failed || voice.state !== 'idle' || !canSubmit}
+            >
+              {sending && sendingMode !== 'queue' ? <LoaderCircle size={20} className="office-composer-spin" /> : <ArrowUp size={22} />}
+            </button>
+          </>
+        ) : (
+          <button
+            type="submit"
+            className="office-composer-send"
+            aria-label={effectiveSubmitLabel}
+            title={effectiveSubmitLabel}
+            disabled={locked || sendDisabled || uploading || failed || voice.state !== 'idle' || !canSubmit}
+          >
+            {sending || busy ? <LoaderCircle size={20} className="office-composer-spin" /> : <ArrowUp size={22} />}
+          </button>
+        )}</div>
+      </div>
+    </form>
+  </div>;
 }
