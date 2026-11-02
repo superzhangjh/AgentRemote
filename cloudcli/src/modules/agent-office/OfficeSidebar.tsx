@@ -6,7 +6,7 @@ import type { CredentialProfile, TaskView } from '@/shared/types';
 import { cleanCollabTitle, eventTime, taskListState } from '@/modules/agent-office/officeTaskHelpers';
 import '@/modules/agent-office/office.css';
 
-interface OfficeSidebarProps {
+type OfficeSidebarProps = {
   tasks: TaskView[];
   activeTaskId?: string;
   projects: Array<{ projectId: string; displayName: string; path?: string; fullPath?: string }>;
@@ -28,7 +28,7 @@ interface OfficeSidebarProps {
   isOpen: boolean;
   onClose?: () => void;
   isMobile?: boolean;
-}
+};
 
 
 export function OfficeSidebar({
@@ -107,9 +107,12 @@ export function OfficeSidebar({
     <aside
       className={`office-sidebar-column ${isOpen ? 'is-open' : 'is-collapsed'} ${isMobile ? 'is-mobile-drawer' : ''}`}
       aria-label="对话导航侧边栏"
+      aria-hidden={!isOpen}
     >
-      <div className="office-sidebar-header">
-        <div className="office-sidebar-top-bar">
+      {isOpen && (
+        <>
+          <div className="office-sidebar-header">
+            <div className="office-sidebar-top-bar">
           <details
             className="office-project-picker office-sidebar-project-picker"
             open={projectPickerOpen}
@@ -159,7 +162,7 @@ export function OfficeSidebar({
             onClick={() => {
               setProjectPickerOpen(false);
               onOpenProjectCreate();
-              if (isMobile) onClose?.();
+              onClose?.();
             }}
             title="新建项目"
             aria-label="新建项目"
@@ -232,7 +235,7 @@ export function OfficeSidebar({
                 ? '暂时没有待处理事项'
                 : '开始一个对话'}
             </p>
-            <Link to="/office/new" className="office-sidebar-empty-cta" onClick={() => isMobile && onClose?.()}>
+            <Link to="/office/new" className="office-sidebar-empty-cta" onClick={() => onClose?.()}>
               发起新对话
             </Link>
           </div>
@@ -264,7 +267,7 @@ export function OfficeSidebar({
                     className="office-sidebar-project-new-btn"
                     title={`在「${group.displayName}」中新建对话`}
                     aria-label={`在「${group.displayName}」中新建对话`}
-                    onClick={() => isMobile && onClose?.()}
+                    onClick={() => onClose?.()}
                   >
                     <Plus size={12} />
                     <span>新对话</span>
@@ -288,7 +291,7 @@ export function OfficeSidebar({
                             className={`office-sidebar-item ${isCurrent ? 'is-selected' : ''}`}
                             aria-current={isCurrent ? 'page' : undefined}
                             aria-label={`打开任务对话：${title}`}
-                            onClick={() => isMobile && onClose?.()}
+                            onClick={() => onClose?.()}
                           >
                             <div className="office-sidebar-item-header">
                               <span className={`office-sidebar-dot office-live-dot-${state.tone}`} aria-hidden />
@@ -328,7 +331,10 @@ export function OfficeSidebar({
         <button
           type="button"
           className="office-sidebar-footer-btn"
-          onClick={onOpenSettings}
+          onClick={() => {
+            onOpenSettings();
+            onClose?.();
+          }}
           title="系统设置"
           aria-label="系统设置"
         >
@@ -336,6 +342,8 @@ export function OfficeSidebar({
           <span>设置</span>
         </button>
       </div>
+      </>
+      )}
     </aside>
   );
 }
