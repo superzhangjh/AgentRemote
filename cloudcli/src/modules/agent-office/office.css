@@ -86,7 +86,6 @@
 .office-header-title { flex: 1; min-width: 0; }
 .office-header-title h1 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .office-header-title small { display: block; color: var(--office-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.office-root .office-header-back { flex: none; border: 0; background: transparent; padding: 6px; }
 .office-topbar { justify-content: space-between; }
 .office-more { position: relative; flex: none; }
 .office-more > summary { display: grid; place-items: center; min-width: 36px; padding: 6px; list-style: none; border-radius: var(--office-control-radius); }

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { AlertTriangle, Archive, Bot, ChevronDown, Folder, FolderPlus, MessageSquare, MessageSquarePlus, MoreHorizontal, NotebookText, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Pencil, Plus, Search, Settings2, Users } from 'lucide-react';
+import { AlertTriangle, Archive, Bot, ChevronDown, Folder, FolderPlus, MessageSquare, MoreHorizontal, NotebookText, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Pencil, Plus, Search, Settings2, Users } from 'lucide-react';
 
 import { Settings } from '@/modules/settings';
 import { OfficeChatMessage } from '@/modules/agent-office/OfficeChatMessage';
@@ -81,17 +81,6 @@ function messageWasConfirmed(entry: TaskHistoryMessage, previousIds: string[], m
   return messages.some((candidate) => candidate.role === 'user' && !previousIds.includes(`${candidate.executionId}:${candidate.id}`) && (candidate.content ?? candidate.text ?? '') === entry.content && eventTime(candidate.timestamp) >= eventTime(entry.timestamp) - 1000);
 }
 
-
-/** Turns a persisted delivery report into one scannable line for the project workspace. */
-function recordExcerpt(summary: string | null | undefined): string {
-  if (!summary) return '';
-  return summary
-    .replace(/^[\s\-*#>]+/, '')
-    .replace(/^(?:摘要|完成情况|执行摘要)[:：]\s*/, '')
-    .replace(/[*_`]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
 
 /** One ordered row of the group-chat stream: a user/agent message, a join record or a milestone event card. */
 type ChatStreamRow = { key: string; at: number; type: 'message'; entry: TaskHistoryMessage } | { key: string; at: number; type: 'join'; entry: TaskHistoryMessage } | { key: string; at: number; type: 'event'; event: TaskTimelineEntry };
@@ -185,6 +174,9 @@ function OfficeWorkspace() {
   const [query, setQuery] = useState('');
   const [attentionOnly, setAttentionOnly] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  useEffect(() => {
+    setSidebarOpen(false);
+  }, [taskId]);
   const [isMobile, setIsMobile] = useState(() => (typeof window !== 'undefined' ? window.innerWidth <= 768 : false));
   useEffect(() => {
     const handleResize = () => setIsMobile(window.innerWidth <= 768);
@@ -332,6 +324,7 @@ function OfficeWorkspace() {
       if (event.key !== 'Escape') return;
       const disclosures = appRef.current?.querySelectorAll<HTMLDetailsElement>('details[open]');
       if (disclosures?.length) { disclosures.forEach((details) => { details.open = false; }); return; }
+      setSidebarOpen((open) => (open ? false : open));
     };
     document.addEventListener('pointerdown', dismiss);
     document.addEventListener('keydown', escape);
@@ -361,7 +354,7 @@ function OfficeWorkspace() {
     const disclosures = appRef.current?.querySelectorAll<HTMLDetailsElement>('details[open]');
     if (disclosures?.length) { disclosures.forEach((details) => { details.open = false; }); return true; }
     if (inspectorOpen && isMobile) { setInspectorOpen(false); return true; }
-    if (sidebarOpen && isMobile) { setSidebarOpen(false); return true; }
+    if (sidebarOpen) { setSidebarOpen(false); return true; }
     if (taskId) { navigate(listUrl); return true; }
     if (projectId) { clearProjectFilter(); return true; }
     return false;
@@ -620,11 +613,12 @@ function OfficeWorkspace() {
     }, '对话已创建，Agent 正在开始工作');
   }, [newTaskProjectIds, userProjects, permissionMode, office.projects, office.credentials, act, setMessage, navigate, office]);
 
-  const send = async (content: string, attachments: ChatAttachment[]): Promise<boolean> => {
+  const send = async (content: string, attachments: ChatAttachment[], options?: { mode?: 'steer' | 'queue' | 'send' } | 'steer' | 'queue' | 'send'): Promise<boolean> => {
     if (isNewTask) {
       return sendNewTask(content, attachments);
     }
     if (!task || busy || connectionError || (!content.trim() && !attachments.length)) return false;
+    const explicitMode = typeof options === 'string' ? options : options?.mode;
     const submittedDraft = message;
     const submittedReply = replyTo;
     const mentioned = resolveMentions(content, mentionOptions);
@@ -646,8 +640,9 @@ function OfficeWorkspace() {
     const sent = await act(async () => {
       let response: Response | null = null;
       for (const target of targets) {
-        // Messages aimed at a running role are always queued; the `引导` action on the queued bubble steers them instead.
-        const mode = target.running ? 'queue' : 'send';
+        // If mode was explicitly chosen by the user (steer or queue), respect it.
+        // Otherwise, messages aimed at a running role default to queue.
+        const mode = explicitMode ?? (target.running ? 'queue' : 'send');
         response = target.workItemId
           ? await api.tasks.reworkWorkItem(target.workItemId, { feedback: feedback || '请查看附件并完成相关返工。', ...(mode !== 'send' ? { mode } : {}), ...(attachments.length ? { attachments } : {}) })
           : await api.tasks.message(task.taskId, { content: feedback || '请查看附件。', autoAssignRoles, ...(mode !== 'send' ? { mode } : {}), ...(attachments.length ? { attachments } : {}) });
@@ -1024,7 +1019,6 @@ function OfficeWorkspace() {
         </div>
       ) : (
         <div className="office-split-shell" data-inspector-open={inspectorOpen} data-sidebar-open={sidebarOpen}>
-
           <main className="office-task-workspace office-chat-column">
             {office.loading && !task && <p className="office-empty" role="status">正在加载任务…</p>}
             {!office.loading && !task && <div className="office-empty"><p>无法打开任务，请重试或返回对话列表。</p><Link to="/office">返回对话列表</Link><button onClick={() => { void office.refresh(); }}>重试</button></div>}
@@ -1092,7 +1086,7 @@ function OfficeWorkspace() {
                 </section>
               </div>
               <div className="office-composer-container">
-                <OfficeComposer active={composerActive} value={message} onChange={setMessage} onSend={send} disabled={Boolean(connectionError) || task.status === 'archived'} busy={busy} permissionMode={permissionMode} permissionModes={availablePermissionModes} providerLabel={getAgentDisplayName(agentKindFor({ provider: task.provider, credentialId: task.executions.find((entry) => entry.isPrimary)?.credentialId, credentials: office.credentials }))} onPermissionModeChange={changePermissionMode} runningLabel={composerRunningTargets.length ? composerRunningTargets.map((target) => target.label).join('、') : undefined} runningTargets={composerRunningTargets} onStopTarget={(workerId) => stopRole(workerId)} onStop={() => stopRole(composerRunningTargets[0]?.workItemId ?? undefined)} placeholder={primaryDisconnected && activeTargets.some((target) => target.id === 'boss') ? '连接中断，可继续补充要求…' : '发送消息，或 @Agent 指定执行者…'} submitLabel={runningTargets.length ? '排队发送' : activeTargets.length > 0 && activeTargets.every((target) => target.workItemId) ? '返工' : '发送'} mentions={mentionOptions} toolbarOptions={<label className="office-auto-assign-switch" title="根据每条新要求自动安排所需角色"><input type="checkbox" role="switch" aria-label="自动分配角色" checked={autoAssignRoles} disabled={busy} onChange={(event) => setAutoAssignRoles(event.target.checked)} /><span className="office-switch-track" aria-hidden /><span>自动分工</span></label>} options={<>
+                <OfficeComposer active={composerActive} value={message} onChange={setMessage} onSend={send} disabled={Boolean(connectionError) || task.status === 'archived'} busy={busy} permissionMode={permissionMode} permissionModes={availablePermissionModes} providerLabel={getAgentDisplayName(agentKindFor({ provider: task.provider, credentialId: task.executions.find((entry) => entry.isPrimary)?.credentialId, credentials: office.credentials }))} onPermissionModeChange={changePermissionMode} runningLabel={composerRunningTargets.length ? composerRunningTargets.map((target) => target.label).join('、') : undefined} runningTargets={composerRunningTargets} onStopTarget={(workerId) => stopRole(workerId)} onStop={() => stopRole(composerRunningTargets[0]?.workItemId ?? undefined)} placeholder={primaryDisconnected && activeTargets.some((target) => target.id === 'boss') ? '连接中断，可继续补充要求…' : '发送消息，或 @Agent 指定执行者…'} submitLabel={runningTargets.length ? '引导执行' : activeTargets.length > 0 && activeTargets.every((target) => target.workItemId) ? '返工' : '发送'} mentions={mentionOptions} toolbarOptions={<label className="office-auto-assign-switch" title="根据每条新要求自动安排所需角色"><input type="checkbox" role="switch" aria-label="自动分配角色" checked={autoAssignRoles} disabled={busy} onChange={(event) => setAutoAssignRoles(event.target.checked)} /><span className="office-switch-track" aria-hidden /><span>自动分工</span></label>} options={<>
                   {replyTo && <div className="office-reply-draft"><span>回复 {replyTo.authorName ?? workerLabel(replyTo.executionId)}：{(replyTo.content ?? replyTo.text ?? '附件消息').slice(0, 120)}</span><button type="button" aria-label="取消回复" onClick={() => setReplyTo(null)}>×</button></div>}
                 </>} />
               </div>

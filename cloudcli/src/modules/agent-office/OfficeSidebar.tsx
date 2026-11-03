@@ -111,8 +111,10 @@ export function OfficeSidebar({
       className={`office-sidebar-column ${isOpen ? 'is-open' : 'is-collapsed'} ${isMobile ? 'is-mobile-drawer' : ''}`}
       aria-label="对话导航侧边栏"
     >
-      <div className="office-sidebar-header">
-        <div className="office-sidebar-top-bar">
+      {isOpen && (
+        <>
+          <div className="office-sidebar-header">
+            <div className="office-sidebar-top-bar">
           <details
             className="office-project-picker office-sidebar-project-picker"
             open={projectPickerOpen}
@@ -331,7 +333,10 @@ export function OfficeSidebar({
         <button
           type="button"
           className="office-sidebar-footer-btn"
-          onClick={onOpenSettings}
+          onClick={() => {
+            onOpenSettings();
+            onClose?.();
+          }}
           title="系统设置"
           aria-label="系统设置"
         >
@@ -339,6 +344,8 @@ export function OfficeSidebar({
           <span>设置</span>
         </button>
       </div>
+      </>
+      )}
     </aside>
   );
 }
