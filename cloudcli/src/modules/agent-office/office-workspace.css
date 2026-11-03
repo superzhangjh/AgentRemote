@@ -1239,6 +1239,7 @@
 }
 
 .office-sidebar-column.is-collapsed {
+  visibility: hidden;
   transform: translateX(-100%);
   pointer-events: none;
 }

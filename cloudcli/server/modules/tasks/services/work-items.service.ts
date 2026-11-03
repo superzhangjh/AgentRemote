@@ -619,6 +619,41 @@ function extractWorkPlan(text: string): WorkPlanEntry[] | null {
 }
 
 /** Automatic plans include an explicit execution mode and only catalog role identifiers. */
+function extractJsonObject<T = unknown>(rawText: string | null | undefined): T | null {
+  if (!rawText) return null;
+  const text = rawText.trim();
+  if (!text) return null;
+  const candidates: string[] = [text];
+  const fenced = [...text.matchAll(/```(?:json)?\s*([\s\S]*?)```/gi)].map((match) => match[1].trim());
+  candidates.push(...fenced);
+  const first = text.indexOf('{');
+  const last = text.lastIndexOf('}');
+  if (first !== -1 && last > first) {
+    candidates.push(text.slice(first, last + 1).trim());
+  }
+  for (const candidate of candidates) {
+    try {
+      const parsed = JSON.parse(candidate);
+      if (parsed && typeof parsed === 'object') return parsed as T;
+    } catch {
+      // Try the next candidate shape.
+    }
+  }
+  return null;
+}
+
+/** Scans assistant messages backwards to find a valid JSON object. */
+function findAssistantJsonObject<T = unknown>(messages: NormalizedMessage[]): T | null {
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index];
+    if (message.kind === 'text' && message.role === 'assistant' && (message.content ?? '').trim()) {
+      const extracted = extractJsonObject<T>(message.content);
+      if (extracted) return extracted;
+    }
+  }
+  return null;
+}
+
 function extractAutomaticPlan(text: string): { mode: 'solo' | 'team'; roleId?: string; entries: WorkPlanEntry[] } | null {
   const candidates = [text.trim(), ...[...text.matchAll(/```(?:json)?\s*([\s\S]*?)```/g)].map((match) => match[1].trim())];
   const first = text.indexOf('{');
@@ -2458,7 +2493,7 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
         const validation = await dependencies.dispatchTurn({
           sessionId: activeValidationSessionId,
           userId: input.userId ?? null,
-          content: `===== 整合验证 =====\n交付已整合到 ${targetPath}${integration ? '（这是本任务的独立整合工作区，主工作区未被修改）' : ''}。请在该目录运行项目必要的构建、测试和验收检查，实际运行后返回 JSON：{"status":"passed 或 failed","tests":[{"command":"实际命令","result":"passed 或 failed"}],"summary":"结论"}。禁止未经验证就声称通过；失败时不得标记完成。`,
+          content: `===== 整合验证 =====\n交付已整合到 ${targetPath}${integration ? '（这是本任务的独立整合工作区，主工作区未被修改）' : ''}。请在该目录运行项目必要的构建、测试和验收检查，实际运行后只返回一个 JSON 对象：{"status":"passed 或 failed","tests":[{"command":"实际命令","result":"passed 或 failed"}],"summary":"结论"}。不要输出多余解释或 Markdown。禁止未经验证就声称通过；失败时不得标记完成。`,
           options: {
             permissionMode: readTaskPermissionMode(task.permission_mode) ?? DEFAULT_TASK_PERMISSION_MODE,
             ...(target.model ? { model: target.model } : {}),
@@ -2471,8 +2506,10 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
         if (validation.error || !validation.started) throw new Error(validation.error ?? '验证未启动');
         const validatedHistory = await dependencies.fetchHistory(activeValidationSessionId, { limit: null });
         assertStillActive();
-        const report = JSON.parse((lastAssistantText(validatedHistory.messages) ?? '').replace(/^\s*```(?:json)?\s*/i, '').replace(/\s*```\s*$/, '')) as { status?: string; tests?: Array<{ command: string; result: string }> };
-        if (report.status !== 'passed' || !Array.isArray(report.tests) || !report.tests.length || report.tests.some((check) => !check.command || check.result !== 'passed')) throw new Error('整合后的验证未通过');
+        const report = findAssistantJsonObject<{ status?: string; tests?: Array<{ command: string; result: string }>; summary?: string }>(validatedHistory.messages);
+        if (!report || report.status !== 'passed' || !Array.isArray(report.tests) || !report.tests.length || report.tests.some((check) => !check.command || check.result !== 'passed')) {
+          throw new Error(!report ? '整合后的验证未返回有效的 JSON 报告' : '整合后的验证未通过');
+        }
         if (integration && task.project_path) {
           integrationPhase = 'promote';
           recordEvent({ taskId, executionId: bossSessionId, type: 'integration_promoting', payload: { worktreePath: integration.worktreePath, branch: integration.branch } });
@@ -2566,9 +2603,10 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
         const history = await dependencies.fetchHistory(activeReviewSessionId, { limit: null });
         assertStillActive();
         const text = lastAssistantText(history.messages) ?? '';
-        const review = JSON.parse(text.replace(/^\s*```(?:json)?\s*/i, '').replace(/\s*```\s*$/, '')) as { approvedWorkItems?: string[]; rework?: Array<{ workItemId: string; feedback: string }>; summary?: string };
+        const review = findAssistantJsonObject<{ approvedWorkItems?: string[]; rework?: Array<{ workItemId: string; feedback: string }>; summary?: string }>(history.messages)
+          ?? extractJsonObject<{ approvedWorkItems?: string[]; rework?: Array<{ workItemId: string; feedback: string }>; summary?: string }>(text);
         const ids = new Set(items.map((item) => item.work_item_id));
-        if (!Array.isArray(review.approvedWorkItems) || review.approvedWorkItems.some((id) => !ids.has(id))) throw new Error('Boss 验收报告格式无效');
+        if (!review || !Array.isArray(review.approvedWorkItems) || review.approvedWorkItems.some((id) => !ids.has(id))) throw new Error('Boss 验收报告格式无效');
         if (review.rework?.length) {
           for (const requested of review.rework) {
             const item = items.find((entry) => entry.work_item_id === requested.workItemId);

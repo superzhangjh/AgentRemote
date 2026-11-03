@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { AlertTriangle, ArrowLeft, Archive, Bot, ChevronDown, Folder, FolderPlus, MessageSquare, MessageSquarePlus, MoreHorizontal, NotebookText, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Pencil, Plus, Search, Settings2, Users } from 'lucide-react';
+import { AlertTriangle, Archive, Bot, ChevronDown, Folder, FolderPlus, MessageSquare, MessageSquarePlus, MoreHorizontal, NotebookText, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Pencil, Plus, Search, Settings2, Users } from 'lucide-react';
 
 import { Settings } from '@/modules/settings';
 import { OfficeChatMessage } from '@/modules/agent-office/OfficeChatMessage';
@@ -81,25 +81,6 @@ function messageWasConfirmed(entry: TaskHistoryMessage, previousIds: string[], m
   return messages.some((candidate) => candidate.role === 'user' && !previousIds.includes(`${candidate.executionId}:${candidate.id}`) && (candidate.content ?? candidate.text ?? '') === entry.content && eventTime(candidate.timestamp) >= eventTime(entry.timestamp) - 1000);
 }
 
-function cleanCollabTitle(title?: string, goal?: string): string {
-  const strip = (s?: string) => {
-    if (!s) return '';
-    return s
-      .replace(/(?:【多项目协同路径】|【多项目协作路径】)[\s\S]*?(?:\n\n|$)/g, '')
-      .replace(/^协同项目路径列表：[\s\S]*?(?:\n\n|$)/g, '')
-      .replace(/^主项目路径：.*?(?:\n|$)/g, '')
-      .replace(/^(?:【多项目协同路径】|【多项目协作路径】).*/g, '')
-      .trim();
-  };
-
-  const fromTitle = strip(title);
-  if (fromTitle) return fromTitle;
-
-  const fromGoal = strip(goal);
-  if (fromGoal) return fromGoal.slice(0, 80);
-
-  return '多项目协同任务';
-}
 
 /** Turns a persisted delivery report into one scannable line for the project workspace. */
 function recordExcerpt(summary: string | null | undefined): string {
@@ -857,26 +838,13 @@ function OfficeWorkspace() {
             type="button"
             className="office-sidebar-toggle-btn"
             aria-label={sidebarOpen ? '收起会话列表' : '展开会话列表'}
+            aria-expanded={sidebarOpen}
+            aria-controls="office-sidebar"
             title={sidebarOpen ? '收起会话列表' : '展开会话列表'}
             onClick={() => setSidebarOpen((prev) => !prev)}
           >
             {sidebarOpen ? <PanelLeftClose size={16} /> : <PanelLeftOpen size={16} />}
           </button>
-          {taskId && (
-            <Link
-              to={isNewTask && visibleTasks.length > 0 ? `/office/${encodeURIComponent(visibleTasks[0].taskId)}` : listUrl}
-              aria-label="返回对话列表"
-              className="office-header-back"
-              onClick={(e) => {
-                if (isNewTask && visibleTasks.length > 0) {
-                  e.preventDefault();
-                  navigate(`/office/${encodeURIComponent(visibleTasks[0].taskId)}`);
-                }
-              }}
-            >
-              <ArrowLeft size={18} />
-            </Link>
-          )}
           <div className="office-header-title">
             <h1 title={isNewTask ? '新对话' : task ? cleanCollabTitle(task.title, task.goal ?? undefined) : archive ? '已归档' : '工作区'}>
               {isNewTask ? '新对话' : task ? cleanCollabTitle(task.title, task.goal ?? undefined) : archive ? '已归档' : '工作区'}
@@ -951,6 +919,36 @@ function OfficeWorkspace() {
         </div>
       </header>
 
+          <div
+            className={`office-sidebar-overlay ${sidebarOpen ? 'is-open' : ''}`}
+            onClick={() => setSidebarOpen(false)}
+            aria-hidden="true"
+          />
+          <OfficeSidebar
+            tasks={visibleTasks}
+            activeTaskId={taskId}
+            projects={userProjects}
+            selectedProjectIds={selectedProjectIds}
+            onSelectProject={toggleProject}
+            onClearProject={clearProjectFilter}
+            taskCountByProject={taskCountByProject}
+            query={query}
+            onQueryChange={setQuery}
+            attentionOnly={attentionOnly}
+            onToggleAttention={() => setAttentionOnly((value) => !value)}
+            attentionCount={attentionTaskCount}
+            archive={archive}
+            onToggleArchive={toggleArchive}
+            onOpenSettings={() => setSettingsTab('agents')}
+            onOpenProjectCreate={() => setProjectCreateOpen(true)}
+            onOpenMultiProject={() => setMultiProjectDialogOpen(true)}
+            credentials={office.credentials}
+            isOpen={sidebarOpen}
+            onClose={() => setSidebarOpen(false)}
+            isMobile={isMobile}
+          />
+
+
       <div className="office-status-region" aria-live="polite">
         {connectionError && <div className="office-alert" role="alert">连接失败，保留上次状态：{connectionError}<button onClick={() => { void office.refresh(); }}>重连</button></div>}
         {office.actionError && <div className="office-alert" role="alert">{office.actionError}</div>}
@@ -1004,34 +1002,6 @@ function OfficeWorkspace() {
         </main>
       ) : isNewTask ? (
         <div className="office-split-shell" data-inspector-open={false} data-sidebar-open={sidebarOpen}>
-          <div
-            className={`office-sidebar-overlay ${sidebarOpen ? 'is-open' : ''}`}
-            onClick={() => setSidebarOpen(false)}
-            aria-hidden="true"
-          />
-          <OfficeSidebar
-            tasks={visibleTasks}
-            activeTaskId={taskId}
-            projects={userProjects}
-            selectedProjectIds={selectedProjectIds}
-            onSelectProject={toggleProject}
-            onClearProject={clearProjectFilter}
-            taskCountByProject={taskCountByProject}
-            query={query}
-            onQueryChange={setQuery}
-            attentionOnly={attentionOnly}
-            onToggleAttention={() => setAttentionOnly((value) => !value)}
-            attentionCount={attentionTaskCount}
-            archive={archive}
-            onToggleArchive={toggleArchive}
-            onOpenSettings={() => setSettingsTab('agents')}
-            onOpenProjectCreate={() => setProjectCreateOpen(true)}
-            onOpenMultiProject={() => setMultiProjectDialogOpen(true)}
-            credentials={office.credentials}
-            isOpen={sidebarOpen}
-            onClose={() => setSidebarOpen(false)}
-            isMobile={isMobile}
-          />
           <main className="office-task-workspace office-new-task-workspace office-chat-column" aria-label="工作区">
             <section className="office-new-context" aria-label="当前项目">
               <details className="office-project-picker" onToggle={(event) => setProjectPickerOpen(event.currentTarget.open)}>
@@ -1054,34 +1024,6 @@ function OfficeWorkspace() {
         </div>
       ) : (
         <div className="office-split-shell" data-inspector-open={inspectorOpen} data-sidebar-open={sidebarOpen}>
-          <div
-            className={`office-sidebar-overlay ${sidebarOpen ? 'is-open' : ''}`}
-            onClick={() => setSidebarOpen(false)}
-            aria-hidden="true"
-          />
-          <OfficeSidebar
-            tasks={visibleTasks}
-            activeTaskId={taskId}
-            projects={userProjects}
-            selectedProjectIds={selectedProjectIds}
-            onSelectProject={toggleProject}
-            onClearProject={clearProjectFilter}
-            taskCountByProject={taskCountByProject}
-            query={query}
-            onQueryChange={setQuery}
-            attentionOnly={attentionOnly}
-            onToggleAttention={() => setAttentionOnly((value) => !value)}
-            attentionCount={attentionTaskCount}
-            archive={archive}
-            onToggleArchive={toggleArchive}
-            onOpenSettings={() => setSettingsTab('agents')}
-            onOpenProjectCreate={() => setProjectCreateOpen(true)}
-            onOpenMultiProject={() => setMultiProjectDialogOpen(true)}
-            credentials={office.credentials}
-            isOpen={sidebarOpen}
-            onClose={() => setSidebarOpen(false)}
-            isMobile={isMobile}
-          />
 
           <main className="office-task-workspace office-chat-column">
             {office.loading && !task && <p className="office-empty" role="status">正在加载任务…</p>}

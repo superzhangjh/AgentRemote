@@ -110,9 +110,9 @@ test('the chat list keeps tasks from different projects separate and workers sta
   expect(screen.getByTestId('path').textContent).toBe('/office/task-a');
   expect(await screen.findByText('新 Agent 继续同一任务')).toBeTruthy();
   expect(screen.queryByText('支付项目独立的对话记录')).toBeNull();
-  fireEvent.click(screen.getByRole('link', { name: '返回对话列表' }));
-  await screen.findByRole('heading', { name: '工作区' });
-  expect(screen.getAllByRole('link', { name: /打开任务对话：登录模块/ })).toHaveLength(1);
+  expect(screen.queryByRole('link', { name: '返回对话列表' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '展开会话列表' }));
+  expect(screen.getByRole('button', { name: '收起会话列表' }).getAttribute('aria-expanded')).toBe('true');
   fireEvent.click(screen.getByRole('link', { name: /打开任务对话：支付模块/ }));
   await screen.findByRole('heading', { name: '支付模块' });
   expect(await screen.findByText('支付项目独立的对话记录')).toBeTruthy();
@@ -120,13 +120,13 @@ test('the chat list keeps tasks from different projects separate and workers sta
 });
 
 test('the selected project workspace survives opening a conversation, returning and remounting', async () => {
-  const view = open('/office');
+  const view = open('/office', <Link to="/office">查看工作区</Link>);
   const filterBar = await screen.findByRole('region', { name: '项目路径选择' });
   openProjectPicker();
   fireEvent.click(await within(filterBar).findByTitle('/repo/b'));
   fireEvent.click(await screen.findByRole('link', { name: '打开任务对话：支付模块' }));
   await screen.findByRole('heading', { name: '支付模块' });
-  fireEvent.click(screen.getByRole('link', { name: '返回对话列表' }));
+  fireEvent.click(screen.getByRole('link', { name: '查看工作区' }));
   await screen.findByRole('link', { name: '打开任务对话：支付模块' });
   expect(screen.queryByRole('link', { name: '打开任务对话：登录模块' })).toBeNull();
   expect(screen.getByTitle('/repo/b').getAttribute('aria-pressed') === 'true').toBe(true);
@@ -197,7 +197,7 @@ test('the workspace starts a conversation with automatic Agent allocation', asyn
 test('a project search with no matches keeps the chat list and never opens a conversation', async () => {
   open('/office?project=project-a');
   await screen.findByRole('link', { name: /打开任务对话：登录模块/ });
-  const search = screen.getByLabelText('搜索任务对话');
+  const search = screen.getByRole('textbox', { name: '搜索任务对话' });
   fireEvent.change(search, { target: { value: '不存在的任务' } });
   expect(screen.getByRole('heading', { name: '没有匹配的对话' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: '发送' })).toBeNull();
@@ -222,7 +222,7 @@ test('creating a project filters the chat list and leaves task creation to the n
   fireEvent.click(within(dialog).getByRole('button', { name: /opencode/i }));
   fireEvent.click(within(dialog).getByRole('button', { name: '创建并进入对话' }));
   await waitFor(() => expect(createProject).toHaveBeenCalledWith({ path: '/repo/mobile-test', customName: '移动测试', provider: 'opencode' }));
-  await screen.findByText('开始一个对话');
+  await screen.findByRole('heading', { name: '开始一个对话' });
   expect(screen.getByTestId('path').textContent).toBe('/office');
   expect(screen.getByTestId('query').textContent).toBe('?project=project-new');
   expect(createTask).not.toHaveBeenCalled();
@@ -1430,7 +1430,7 @@ test('Agent switching opens the real handoff checkpoint instead of replaying the
 test('a worker awaiting approval appears in the attention filter even while the lead is idle', async () => {
   vi.mocked(api.tasks.list).mockImplementation(() => ok([{ ...task, executions: task.executions.map((entry) => entry.sessionId === 'worker-a' ? { ...entry, status: 'waiting_approval' } : entry) }, secondTask]));
   open('/office');
-  expect(await screen.findByText('等待审批')).toBeTruthy();
+  expect(await within(screen.getByRole('main')).findByText('等待审批')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: '需处理 1' }));
   expect(screen.getByRole('link', { name: '打开任务对话：登录模块' })).toBeTruthy();
   expect(screen.queryByRole('link', { name: '打开任务对话：支付模块' })).toBeNull();
@@ -1755,3 +1755,17 @@ test('work records after a newer request get their own author bubble instead of 
   expect(within(trailing).getByLabelText('展开工作记录')).toBeTruthy();
   expect(laterRequest.compareDocumentPosition(trailing) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
+
+for (const path of ['/office', '/office/new', '/office/task-a']) {
+  test(`sidebar repeatedly opens and closes on ${path} without a header back button`, async () => {
+    const view = open(path);
+    await screen.findByRole('button', { name: '展开会话列表' });
+    expect(view.container.querySelector('.office-header-back')).toBeNull();
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      fireEvent.click(screen.getByRole('button', { name: '展开会话列表' }));
+      expect(view.container.querySelector('#office-sidebar')?.getAttribute('aria-hidden')).toBe('false');
+      fireEvent.click(view.container.querySelector('.office-sidebar-overlay')!);
+      expect(view.container.querySelector('#office-sidebar')?.getAttribute('aria-hidden')).toBe('true');
+    }
+  });
+}

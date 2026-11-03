@@ -733,6 +733,24 @@ test('integration cannot complete before review, merge and actual validation pas
   });
 });
 
+test('integration verification parses markdown and prose-wrapped validation reports', async () => {
+  await withFixture(async ({ taskId, service, completeTurn, deliveryFor }) => {
+    const item = service.createWorkItem(taskId, { title: 'A' });
+    await service.dispatchTask(taskId);
+    completeTurn(service.getWorkItem(item.workItemId).assigneeSessionId!);
+    await settle();
+    deliveryFor('boss-session', '审查通过，准予验收：\n```json\n' + JSON.stringify({ approvedWorkItems: [item.workItemId], rework: [] }) + '\n```');
+    completeTurn('boss-session');
+    await settle();
+    assert.equal(service.getWorkItem(item.workItemId).status, 'accepted');
+    assert.ok(tasksDb.listEvents(taskId).some((event) => event.type === 'integration_verifying'));
+    deliveryFor('boss-session', '正在运行前端单元测试...\n```json\n' + JSON.stringify({ status: 'passed', tests: [{ command: 'npm test', result: 'passed' }] }) + '\n```\n测试全部通过。');
+    completeTurn('boss-session');
+    await settle();
+    assert.equal(tasksDb.getTaskById(taskId)?.status, 'completed');
+  });
+});
+
 
 test('integration merges and validates in a private worktree before promoting to main', async () => {
   const merges: Array<{ target: string; source: string; removeAfterMerge?: boolean }> = [];

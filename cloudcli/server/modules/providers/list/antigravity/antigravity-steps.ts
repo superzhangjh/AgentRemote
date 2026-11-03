@@ -33,7 +33,33 @@ const TERMINAL_STEP_STATUSES = new Set([
   'CORTEX_STEP_STATUS_CANCELED',
   'CORTEX_STEP_STATUS_ERROR',
   'CORTEX_STEP_STATUS_FAILED',
+  'DONE',
+  'CANCELED',
+  'ERROR',
+  'FAILED',
 ]);
+
+export function isTerminalStepStatus(status: string): boolean {
+  return TERMINAL_STEP_STATUSES.has(status);
+}
+
+/** Extracts a background task id from a task finish notice or system message. */
+export function extractFinishedTaskId(text: string): string | null {
+  const match = text.match(/Task id\s*["']?([^"'\s]+)["']?\s*finished/i)
+    || text.match(/sender=([^\s]+).*finished/i);
+  return match ? match[1].trim() : null;
+}
+
+/** Matches task ids regardless of whether they have a conversation prefix (e.g. conv/task-1 vs task-1). */
+export function resolveMatchingTaskId(activeSet: Iterable<string>, targetId: string): string | null {
+  const shortTarget = targetId.includes('/') ? targetId.split('/').pop()! : targetId;
+  for (const item of activeSet) {
+    if (item === targetId || item.endsWith(`/${shortTarget}`) || shortTarget === item.split('/').pop()) {
+      return item;
+    }
+  }
+  return null;
+}
 
 /** Tool-name vocabulary shared by Antigravity and the transcript renderers. */
 const TOOL_NAME_MAP: Record<string, string> = {

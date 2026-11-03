@@ -26,8 +26,10 @@ import {
   type AntigravityModelTier,
 } from '@/modules/providers/list/antigravity/antigravity-client.js';
 import {
+  extractFinishedTaskId,
   parseAntigravityStep,
   readAntigravityStepIndex,
+  resolveMatchingTaskId,
   type AntigravityParsedStep,
 } from '@/modules/providers/list/antigravity/antigravity-steps.js';
 
@@ -250,6 +252,8 @@ async function pollAntigravityTurn(input: {
   const emittedThinking = new Set<number>();
   const usageCounted = new Set<number>();
   const emittedTools = new Map<number, { toolUse: boolean; toolResult: boolean }>();
+  const pendingBackgroundTasks = new Set<string>();
+  const completedBackgroundTasks = new Set<string>();
 
   while (!runState.aborted) {
     if (Date.now() - startedAt > MAX_TURN_DURATION_MS) {
@@ -283,7 +287,46 @@ async function pollAntigravityTurn(input: {
         nextIndex = Math.max(nextIndex, index + 1);
         turnSeen = true;
       }
-      signatureParts.push(`${index}:${parsed.status}`);
+
+      // Track asynchronous background tasks (e.g. from run_command or manage_task)
+      const taskDetails = readObjectRecord(step.taskDetails);
+      const taskId = typeof taskDetails?.id === 'string' ? taskDetails.id.trim() : null;
+      if (taskId && !completedBackgroundTasks.has(taskId)) {
+        pendingBackgroundTasks.add(taskId);
+      }
+      const genericMsg = typeof parsed.tool?.result === 'string' ? parsed.tool.result : '';
+      const launchedMatch = genericMsg.match(/Tool is running as a background task with task id:\s*([^\s\n]+)/i);
+      if (launchedMatch) {
+        const launchedId = launchedMatch[1].trim();
+        if (!completedBackgroundTasks.has(launchedId)) {
+          pendingBackgroundTasks.add(launchedId);
+        }
+      }
+
+      // Check if a background task completed (either via system message or completedAt in step metadata)
+      const rawSysMsg = typeof readObjectRecord(step.systemMessage)?.message === 'string'
+        ? (readObjectRecord(step.systemMessage)?.message as string)
+        : '';
+      const stepContent = typeof parsed.userText === 'string' ? parsed.userText : '';
+      const candidateFinishText = `${stepContent}\n${rawSysMsg}`;
+      const finishedId = extractFinishedTaskId(candidateFinishText);
+      if (finishedId) {
+        const matched = resolveMatchingTaskId(pendingBackgroundTasks, finishedId);
+        if (matched) {
+          pendingBackgroundTasks.delete(matched);
+        }
+        completedBackgroundTasks.add(finishedId);
+      }
+
+      if (taskId && readObjectRecord(step.metadata)?.completedAt) {
+        const matched = resolveMatchingTaskId(pendingBackgroundTasks, taskId);
+        if (matched) {
+          pendingBackgroundTasks.delete(matched);
+        }
+        completedBackgroundTasks.add(taskId);
+      }
+
+      signatureParts.push(`${index}:${parsed.status}:${pendingBackgroundTasks.size}`);
 
       if (parsed.assistantText) {
         sawAssistantText = true;
@@ -333,7 +376,18 @@ async function pollAntigravityTurn(input: {
       throw new Error('Antigravity 没有开始运行这个会话。请确认应用已登录，且该工作区已在 Antigravity 中打开。');
     }
 
-    const idle = status === 'CASCADE_RUN_STATUS_IDLE';
+    const hasRunningStep = steps.some((step, position) => {
+      const index = readAntigravityStepIndex(step, offset + position);
+      if (index < baseline) return false;
+      const stepStatus = typeof step.status === 'string' ? step.status : '';
+      return stepStatus === 'RUNNING' || stepStatus === 'CORTEX_STEP_STATUS_RUNNING';
+    });
+
+    const idle = status === 'CASCADE_RUN_STATUS_IDLE' && pendingBackgroundTasks.size === 0 && !hasRunningStep;
+    if (!idle) {
+      quietRounds = 0;
+    }
+
     const settled = turnSeen && idle && quietRounds >= 2;
     const fastRunSettled = turnSeen && idle && !sawBusy && Date.now() - startedAt > 4_000 && quietRounds >= 1;
     if (settled || fastRunSettled) {

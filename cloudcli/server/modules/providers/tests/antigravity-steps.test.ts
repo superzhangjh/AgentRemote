@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { parseAntigravityStep, readAntigravityStepIndex } from '@/modules/providers/list/antigravity/antigravity-steps.js';
+import {
+  extractFinishedTaskId,
+  isTerminalStepStatus,
+  parseAntigravityStep,
+  readAntigravityStepIndex,
+  resolveMatchingTaskId,
+} from '@/modules/providers/list/antigravity/antigravity-steps.js';
 
 /** Builds a step with the metadata fields Antigravity always writes. */
 function step(index: number, type: string, payload: Record<string, unknown>, status = 'CORTEX_STEP_STATUS_DONE') {
@@ -153,4 +159,33 @@ test('exposes API failure steps so the runtime can report the real error', () =>
 test('falls back to the array position when a step has no index', () => {
   const raw = { type: 'CORTEX_STEP_TYPE_USER_INPUT', metadata: {}, userInput: { userResponse: 'hi' } };
   assert.equal(readAntigravityStepIndex(raw, 12), 12);
+});
+
+test('isTerminalStepStatus recognises terminal vs running step statuses', () => {
+  assert.equal(isTerminalStepStatus('CORTEX_STEP_STATUS_DONE'), true);
+  assert.equal(isTerminalStepStatus('CORTEX_STEP_STATUS_ERROR'), true);
+  assert.equal(isTerminalStepStatus('CORTEX_STEP_STATUS_CANCELED'), true);
+  assert.equal(isTerminalStepStatus('CORTEX_STEP_STATUS_FAILED'), true);
+  assert.equal(isTerminalStepStatus('DONE'), true);
+  assert.equal(isTerminalStepStatus('ERROR'), true);
+  assert.equal(isTerminalStepStatus('CANCELED'), true);
+  assert.equal(isTerminalStepStatus('FAILED'), true);
+  assert.equal(isTerminalStepStatus('RUNNING'), false);
+  assert.equal(isTerminalStepStatus('CORTEX_STEP_STATUS_RUNNING'), false);
+  assert.equal(isTerminalStepStatus('PENDING'), false);
+});
+
+test('extractFinishedTaskId and resolveMatchingTaskId match background task lifecycle', () => {
+  const notice1 = '[Message] timestamp=2026-11-02T15:30:58Z sender=17cc3afe-1fc0/task-29 priority=MESSAGE_PRIORITY_HIGH content=Task id "17cc3afe-1fc0/task-29" finished with result:\nok';
+  assert.equal(extractFinishedTaskId(notice1), '17cc3afe-1fc0/task-29');
+
+  const notice2 = 'Task id task-35 finished';
+  assert.equal(extractFinishedTaskId(notice2), 'task-35');
+
+  const pending = new Set(['17cc3afe-1fc0/task-29', 'task-35']);
+  assert.equal(resolveMatchingTaskId(pending, '17cc3afe-1fc0/task-29'), '17cc3afe-1fc0/task-29');
+  assert.equal(resolveMatchingTaskId(pending, 'task-29'), '17cc3afe-1fc0/task-29');
+  assert.equal(resolveMatchingTaskId(pending, 'task-35'), 'task-35');
+  assert.equal(resolveMatchingTaskId(pending, 'other/task-35'), 'task-35');
+  assert.equal(resolveMatchingTaskId(pending, 'unknown'), null);
 });
