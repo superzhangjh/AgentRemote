@@ -35,22 +35,18 @@
 }
 
 .office-root .office-chat-row:not(.user) {
-  display: grid;
-  grid-template-columns: 24px minmax(0, 1fr);
-  column-gap: 8px;
-  row-gap: 8px;
-  align-items: center;
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 12px;
+  width: 100%;
 }
 .office-root .office-chat-row:not(.user) > .office-chat-avatar {
-  grid-column: 1;
-  grid-row: 1;
-  justify-self: start;
-  align-self: center;
+  flex: none;
   width: 24px;
   height: 24px;
-  flex: none;
   margin: 0 !important;
-  margin-left: 0 !important;
+  margin-top: 2px !important;
   padding: 0;
   border: 0;
   background: transparent;
@@ -60,13 +56,13 @@
   justify-content: center;
 }
 .office-root .office-chat-row:not(.user) > .office-chat-body {
-  grid-column: 1 / -1;
-  grid-row: 1 / span 2;
-  display: contents;
+  flex: 1 1 0%;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 .office-root .office-chat-author {
-  grid-column: 2;
-  grid-row: 1;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -79,24 +75,24 @@
 .office-root .office-role-kind-pill { display: inline-flex; align-items: center; padding: 1px 6px; border: 0; border-radius: 4px; background: var(--office-soft); color: var(--office-muted); font-size: 10px; font-weight: 500; }
 .office-root .office-chat-author > span:not(.office-role-kind-pill) { font-size: 11px; color: var(--office-muted); opacity: 0.85; }
 .office-root .office-chat-config { max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; color: var(--office-muted); opacity: 0.7; }
-.office-root .office-chat-row:not(.user) .office-chat-bubble,
-.office-root .office-chat-row:not(.user) .office-inline-progress-strip,
-.office-root .office-chat-row:not(.user) .office-message-delivery,
-.office-root .office-chat-row:not(.user) .office-message-activity,
-.office-root .office-chat-row:not(.user) .office-delivery-summary,
-.office-root .office-chat-row:not(.user) .office-message-attachments,
-.office-root .office-chat-row:not(.user) .office-delegation-content,
-.office-root .office-chat-row:not(.user) > .office-chat-body > *:not(.office-chat-author) {
-  grid-column: 1 / -1;
-  width: 100%;
-}
 .office-root .office-chat-row:not(.user) .office-chat-bubble {
+  width: 100%;
+  min-width: 0;
   padding: 0;
   border: 0;
   border-radius: 0;
   background: transparent;
   color: var(--office-ink);
   box-shadow: none;
+}
+.office-root .office-chat-row:not(.user) .office-inline-progress-strip,
+.office-root .office-chat-row:not(.user) .office-message-delivery,
+.office-root .office-chat-row:not(.user) .office-message-activity,
+.office-root .office-chat-row:not(.user) .office-delivery-summary,
+.office-root .office-chat-row:not(.user) .office-message-attachments,
+.office-root .office-chat-row:not(.user) .office-delegation-content {
+  width: 100%;
+  min-width: 0;
 }
 .office-root .office-chat-row.user { display: flex; flex-direction: row; justify-content: flex-end; align-items: flex-end; padding: 10px 0; }
 .office-root .office-chat-row.user > .office-chat-avatar, .office-root .office-chat-row.user .office-chat-author { display: none; }
@@ -234,7 +230,7 @@
 .office-root .office-delivery-details-body { background: var(--office-surface); border: 0; }
 .office-root .office-join-record { flex: none; align-self: stretch; margin: 0; padding: 12px 0; border-bottom: 1px solid var(--office-line); border-radius: 0; background: transparent; color: var(--office-muted); font-size: 11px; }
 .office-root .office-inline-progress-strip, .office-root .office-inline-progress-left, .office-root .office-inline-progress-right { display: flex; align-items: center; gap: 8px; }
-.office-root .office-inline-progress-strip { width: 100%; margin-top: 10px; padding: 7px 0; border: 0; border-radius: 0; background: transparent; grid-column: 1 / -1; }
+.office-root .office-inline-progress-strip { width: 100%; margin-top: 10px; padding: 7px 0; border: 0; border-radius: 0; background: transparent; }
 .office-inline-progress-left { flex: 1; min-width: 0; }
 .office-inline-progress-status { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--office-muted); }
 .office-root .office-message-executing-indicator { display: none; }
