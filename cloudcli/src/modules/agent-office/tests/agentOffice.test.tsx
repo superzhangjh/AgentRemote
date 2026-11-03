@@ -1764,6 +1764,11 @@ for (const path of ['/office', '/office/new', '/office/task-a']) {
     for (let attempt = 0; attempt < 3; attempt += 1) {
       fireEvent.click(screen.getByRole('button', { name: '展开会话列表' }));
       expect(view.container.querySelector('#office-sidebar')?.getAttribute('aria-hidden')).toBe('false');
+      // The same header button must also close the drawer, not just the overlay.
+      fireEvent.click(screen.getByRole('button', { name: '收起会话列表' }));
+      expect(view.container.querySelector('#office-sidebar')?.getAttribute('aria-hidden')).toBe('true');
+      fireEvent.click(screen.getByRole('button', { name: '展开会话列表' }));
+      expect(view.container.querySelector('#office-sidebar')?.getAttribute('aria-hidden')).toBe('false');
       fireEvent.click(view.container.querySelector('.office-sidebar-overlay')!);
       expect(view.container.querySelector('#office-sidebar')?.getAttribute('aria-hidden')).toBe('true');
     }

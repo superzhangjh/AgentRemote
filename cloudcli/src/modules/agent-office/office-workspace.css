@@ -1215,18 +1215,17 @@
    ========================================================================== */
 .office-sidebar-column {
   position: fixed;
-  top: 0;
+  top: var(--office-header-height, 52px);
   left: 0;
   bottom: 0;
   width: 290px;
   max-width: 85vw;
-  height: 100vh;
-  height: 100dvh;
   flex: none;
   display: flex;
   flex-direction: column;
   background: var(--office-paper);
   border-right: 1px solid var(--office-line);
+  border-top: 1px solid var(--office-line);
   box-shadow: 4px 0 24px rgba(0, 0, 0, 0.16);
   z-index: 1000;
   transform: translateX(-100%);
@@ -1251,7 +1250,10 @@
 
 .office-sidebar-overlay {
   position: fixed;
-  inset: 0;
+  top: var(--office-header-height, 52px);
+  right: 0;
+  bottom: 0;
+  left: 0;
   background: rgba(0, 0, 0, 0.32);
   backdrop-filter: blur(2px);
   -webkit-backdrop-filter: blur(2px);

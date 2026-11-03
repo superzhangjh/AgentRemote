@@ -225,6 +225,7 @@ function OfficeWorkspace() {
   // Chat polling follows new replies only while the reader remains near the latest message.
   const [unreadReplies, setUnreadReplies] = useState(false);
   const appRef = useRef<HTMLDivElement>(null);
+  const headerRef = useRef<HTMLElement>(null);
   const menuRef = useRef<HTMLDetailsElement>(null);
   const conversationRef = useRef<HTMLDivElement>(null);
   const followConversation = useRef(true);
@@ -347,6 +348,23 @@ function OfficeWorkspace() {
       window.removeEventListener('resize', sync);
       document.documentElement.style.removeProperty('--office-visual-height');
       document.documentElement.style.removeProperty('--office-visual-top');
+    };
+  }, []);
+  useEffect(() => {
+    // The drawer starts below the header so the toggle button never sits under it.
+    const header = headerRef.current;
+    if (!header) return;
+    const sync = () => {
+      if (!header.offsetHeight || !appRef.current) return;
+      appRef.current.style.setProperty('--office-header-height', `${header.offsetHeight}px`);
+    };
+    sync();
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(sync);
+    observer?.observe(header);
+    window.addEventListener('resize', sync);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', sync);
     };
   }, []);
   useEffect(() => registerNativeBackHandler(() => {
@@ -827,7 +845,7 @@ function OfficeWorkspace() {
 
   return (
     <div ref={appRef} className="office-root office-app">
-      <header className={`office-header${taskId ? ' office-conversation-header' : ''}`}>
+      <header ref={headerRef} className={`office-header${taskId ? ' office-conversation-header' : ''}`}>
         <div className="office-header-left">
           <button
             type="button"
