@@ -1356,8 +1356,10 @@ export function createTasksService(overrides: { prepareTarget?: typeof sessionsS
         const integrationFailureMessage = String(latestIntegrationFailure?.payload.error ?? '');
         const projectBusyFailure = integrationFailureMessage.includes('项目主工作区仍有 Agent 执行');
         const lastIntegrationCoordination = [...scopedTimeline].reverse().find((entry) => ['integration_coordination_started', 'integration_coordination_completed', 'integration_coordination_blocked', 'integration_coordination_failed'].includes(entry.type));
-        const integrationBlocked = lastIntegrationCoordination?.type === 'integration_coordination_blocked' && Boolean(latestIntegrationFailure) && lastIntegrationCoordination.eventId > (latestIntegrationFailure?.eventId ?? 0);
-        const coordinationResolved = lastIntegrationCoordination?.type === 'integration_coordination_completed' && lastIntegrationCoordination.eventId > (latestIntegrationFailure?.eventId ?? 0);
+        const lastAgentSwitch = [...scopedTimeline].reverse().find((entry) => entry.type === 'agent_switch');
+        const switchedAfterFailure = Boolean(lastAgentSwitch && latestIntegrationFailure && lastAgentSwitch.eventId > latestIntegrationFailure.eventId);
+        const integrationBlocked = !switchedAfterFailure && lastIntegrationCoordination?.type === 'integration_coordination_blocked' && Boolean(latestIntegrationFailure) && lastIntegrationCoordination.eventId > (latestIntegrationFailure?.eventId ?? 0);
+        const coordinationResolved = (lastIntegrationCoordination?.type === 'integration_coordination_completed' && lastIntegrationCoordination.eventId > (latestIntegrationFailure?.eventId ?? 0)) || switchedAfterFailure;
         const needsIntegrationCoordination = Boolean(latestIntegrationFailure) && !projectBusyFailure && !integrationBlocked && (!lastIntegrationCoordination || lastIntegrationCoordination.eventId < (latestIntegrationFailure?.eventId ?? 0));
         const retryIntegration = Boolean(latestIntegrationFailure) && (failuresSinceDelivery < AUTO_INTEGRATION_MAX_ATTEMPTS || coordinationResolved);
         if (needsIntegrationCoordination && this.recoveryDue(`coordinate-integration:${row.task_id}`)) {
