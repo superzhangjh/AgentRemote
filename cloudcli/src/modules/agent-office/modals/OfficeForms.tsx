@@ -50,6 +50,9 @@ export function OfficeForms({ mode, projects, task, worker, initialProjectId, in
   const label = ({ create: '新建任务', assign: '分配工作', edit: '编辑未开始的工作单', switch: `重新分配 ${worker?.title ?? 'Boss'} 的 Agent`, rework: `要求 ${worker?.title ?? '员工'} 返工` })[mode];
   const plannerReady = defaultLoaded && (agent.provider ? Boolean(agent.model && modelsReady) : Boolean(defaultAgent?.provider));
   const formRole = task?.selectedRoles?.find((role) => worker ? role.roleId === worker.roleId || (!worker.roleId && role.name === worker.title) : role.kind !== 'worker');
+  const displayRole = mode === 'switch' && formRole
+    ? { ...formRole, provider: agent.provider ?? formRole.provider, credentialId: agent.credentialId !== undefined ? agent.credentialId : formRole.credentialId }
+    : formRole;
   const taskId = task?.taskId;
   const workItemId = worker?.workItemId;
 
@@ -113,7 +116,7 @@ export function OfficeForms({ mode, projects, task, worker, initialProjectId, in
       <form onSubmit={(event) => { void submit(event); }}>
         <header><DialogTitle id="office-form-title" className="not-sr-only">{label}</DialogTitle><button type="button" aria-label="关闭表单" onClick={onClose} disabled={submitting}>×</button></header>
         <div className="office-form-body">
-          {task && mode !== 'create' && <RoleIdentity credentials={credentials} role={formRole} name={worker?.title ?? 'Boss'} size={32} />}
+          {task && mode !== 'create' && <RoleIdentity credentials={credentials} role={displayRole} name={worker?.title ?? 'Boss'} size={32} />}
           {mode === 'create' && <WebChoicePicker label="所属项目" value={projectId} disabled={submitting || Boolean(initialProjectId)} onChange={setProjectId} options={projects.map((project) => ({ value: project.projectId!, label: `${project.displayName} · ${project.fullPath}` }))} />}
           {mode === 'create' && <section className="office-modal-intro office-task-auto-note" aria-label="任务自动执行说明"><strong>说明目标，剩下的交给团队</strong><p>系统会分析需求、自动分工并安排执行；员工 Agent 无需手动配置，会自动沿用规划 Agent。</p><span>需求分析 <i>→</i> 自动分工 <i>→</i> 开始执行</span></section>}
           {mode === 'create' && <details className="office-task-planner" open={defaultLoaded && !defaultAgent?.provider ? true : undefined}><summary>{defaultAgent?.provider ? '本次规划 Agent（可覆盖默认）' : '没有默认 Agent · 手动选择本次规划 Agent'}</summary><AgentFields {...agent} effort={tuning.effort} fastMode={tuning.fastMode} onChange={(selection) => setAgent((previous) => ({ ...previous, ...selection }))} onTuningChange={setTuning} onReady={setModelsReady} disabled={submitting || !defaultLoaded} /><p className="office-muted">本次选择只用于规划任务；未指定 Agent 的员工会自动沿用规划 Agent。</p></details>}
