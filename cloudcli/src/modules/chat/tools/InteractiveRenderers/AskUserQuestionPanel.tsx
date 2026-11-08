@@ -1,5 +1,6 @@
-import React, { useState, useCallback, useRef, useEffect } from 'react';
+import React, { useState, useCallback, useRef, useEffect, useId } from 'react';
 import { useTranslation } from 'react-i18next';
+import { ChevronDown, ChevronUp } from 'lucide-react';
 
 import type { PermissionPanelProps, Question } from '@/shared/types';
 import '@/modules/chat/composer/approval.css';
@@ -30,6 +31,11 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps & { autoFocus?:
   const [otherTexts, setOtherTexts] = useState<Map<number, string>>(() => new Map());
   // Only include a custom answer after the user enables its option.
   const [otherActive, setOtherActive] = useState<Map<number, boolean>>(() => new Map());
+
+  // Hide the floating card while reading history, retaining answers for this request.
+  const [collapsedRequestId, setCollapsedRequestId] = useState<string | null>(null);
+  const collapsed = collapsedRequestId === request.requestId;
+  const questionContentId = useId();
 
   const containerRef = useRef<HTMLDivElement>(null);
   const otherInputRef = useRef<HTMLInputElement>(null);
@@ -163,7 +169,7 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps & { autoFocus?:
     <div
       ref={containerRef}
       tabIndex={-1}
-      onKeyDown={handleKeyDown}
+      onKeyDown={collapsed ? undefined : handleKeyDown}
       className="chat-question-panel w-full outline-none"
     >
       <div className="chat-question-card relative overflow-hidden rounded-2xl border border-gray-200/80 bg-white shadow-lg dark:border-gray-700/50 dark:bg-gray-800/90 dark:shadow-2xl">
@@ -194,6 +200,17 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps & { autoFocus?:
               )}
             </div>
 
+            <button
+              type="button"
+              aria-expanded={!collapsed}
+              aria-controls={questionContentId}
+              onClick={() => setCollapsedRequestId(collapsed ? null : request.requestId)}
+              className="flex min-h-11 shrink-0 items-center gap-1 rounded-lg px-2 text-xs text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-700"
+            >
+              {collapsed ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
+              {t(collapsed ? 'chat:misc.expandQuestion' : 'chat:misc.collapseQuestion', { defaultValue: collapsed ? 'Expand question' : 'Collapse question' })}
+            </button>
+
             {/* Step counter */}
             {!isSingle && (
               <span className="flex-shrink-0 text-[10px] tabular-nums text-gray-400 dark:text-gray-500">
@@ -203,7 +220,7 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps & { autoFocus?:
           </div>
 
           {/* Progress dots (multi-question) */}
-          {!isSingle && (
+          {!isSingle && !collapsed && (
             <div className="chat-question-progress mb-2 flex items-center gap-1">
               {questions.map((_, i) => (
                 <button
@@ -227,6 +244,7 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps & { autoFocus?:
 
         </div>
 
+        <div id={questionContentId} hidden={collapsed} className={collapsed ? 'hidden' : 'flex min-h-0 flex-1 flex-col'}>
         {/* Question and options scroll while the decision bar stays visible. */}
         <div className="chat-question-body scrollbar-thin overflow-y-auto px-4 pb-3" role="group" aria-label={q.question}>
           {/* Question text */}
@@ -408,6 +426,7 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps & { autoFocus?:
               </button>
             )}
           </div>
+        </div>
         </div>
       </div>
     </div>

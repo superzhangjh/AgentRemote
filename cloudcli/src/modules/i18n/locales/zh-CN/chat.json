@@ -306,7 +306,19 @@
     "cancel": "取消定时消息",
     "dismiss": "关闭失败提示"
   },
+  "contextUsage": {
+    "ariaLabel": "上下文使用统计",
+    "unknown": "未知",
+    "used": "已用 {{used}} / {{total}}",
+    "usedNoTotal": "已用 {{used}} tokens",
+    "percent": "{{percent}}%",
+    "title": "上下文已用 {{used}} / {{total}} tokens（{{percent}}%）",
+    "titleNoTotal": "上下文已用 {{used}} tokens，容量未知",
+    "titleUnknown": "等待服务提供上下文用量"
+  },
   "misc": {
+    "expandQuestion": "展开提问",
+    "collapseQuestion": "收起提问",
     "typeAnswer": "输入你的答案…",
     "skipOne": "忽略",
     "skipAll": "全部忽略"

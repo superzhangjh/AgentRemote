@@ -21,3 +21,19 @@ if (typeof window.matchMedia !== 'function') {
     dispatchEvent: () => false,
   })) as typeof window.matchMedia;
 }
+
+// jsdom does not lay out elements; supply the browser APIs used by chat viewports.
+if (typeof ResizeObserver === 'undefined') {
+  globalThis.ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+}
+if (typeof HTMLElement.prototype.scrollTo !== 'function') {
+  HTMLElement.prototype.scrollTo = function (options: ScrollToOptions | number, y?: number) {
+    const top = typeof options === 'number' ? y ?? 0 : options.top ?? this.scrollTop;
+    this.scrollTop = Math.max(0, Math.min(top, this.scrollHeight - this.clientHeight));
+    this.dispatchEvent(new Event('scroll'));
+  };
+}

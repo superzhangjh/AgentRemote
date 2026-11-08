@@ -124,3 +124,23 @@ test('Skip submits an empty answer map', () => {
 
   assert.deepEqual(decisionAnswers(onDecision), {});
 });
+
+test('collapsing a question preserves selected answers and a new request opens expanded', () => {
+  const onDecision = vi.fn();
+  const input = { questions: [{ question: 'Which language?', options: [{ label: 'TypeScript' }, { label: 'Python' }] }] };
+  const view = render(<AskUserQuestionPanel request={{ requestId: 'collapse-1', toolName: 'AskUserQuestion', input }} onDecision={onDecision} />);
+  fireEvent.click(screen.getByText('TypeScript'));
+  const collapse = screen.getByRole('button', { name: 'chat:misc.collapseQuestion' });
+  const body = document.getElementById(collapse.getAttribute('aria-controls')!);
+  fireEvent.click(collapse);
+  assert.equal(body?.hidden, true);
+  assert.equal(screen.queryByRole('button', { name: /submit/i }), null);
+  assert.equal(onDecision.mock.calls.length, 0);
+  fireEvent.click(screen.getByRole('button', { name: 'chat:misc.expandQuestion' }));
+  assert.equal(body?.hidden, false);
+  assert.equal(screen.getByRole('button', { name: /TypeScript/ }).getAttribute('aria-pressed'), 'true');
+  fireEvent.click(screen.getByRole('button', { name: 'chat:misc.collapseQuestion' }));
+  view.rerender(<AskUserQuestionPanel request={{ requestId: 'collapse-2', toolName: 'AskUserQuestion', input }} onDecision={onDecision} />);
+  assert.ok(screen.getByRole('button', { name: 'chat:misc.collapseQuestion' }));
+  assert.equal(body?.hidden, false);
+});

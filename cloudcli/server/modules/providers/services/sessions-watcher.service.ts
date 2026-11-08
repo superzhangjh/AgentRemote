@@ -45,23 +45,31 @@ const PROVIDER_WATCH_PATHS: Array<{ provider: LLMProvider; rootPath: string }> =
   },
 ];
 
-const WATCHER_IGNORED_PATTERNS = [
-  '**/node_modules/**',
-  '**/.git/**',
-  '**/dist/**',
-  '**/build/**',
-  '**/subagents/**',
-  '**/tool-results/**',
-  '**/brain/**',
-  '**/conversations/**',
-  '**/annotations/**',
-  '**/presence/**',
-  '**/crashes/**',
-  '**/builtin/**',
-  '**/*.tmp',
-  '**/*.swp',
-  '**/.DS_Store',
-];
+// Only these providers need a recursive watch. OpenCode and Antigravity report
+// changes through database files that live directly in the provider root, so
+// recursively watching their storage trees would add tens of thousands of
+// handles without ever producing a target event.
+const SHALLOW_WATCH_PROVIDERS = new Set<LLMProvider>(['opencode', 'antigravity']);
+
+// chokidar v4 removed glob support, so ignore rules match the entry name at any
+// depth instead of glob patterns that silently stop working.
+const WATCHER_IGNORED_DIRECTORY_NAMES = new Set([
+  'node_modules', '.git', 'dist', 'build', 'subagents', 'tool-results',
+  'brain', 'conversations', 'annotations', 'presence', 'crashes', 'builtin',
+]);
+
+const WATCHER_IGNORED_FILE_SUFFIXES = ['.tmp', '.swp', '.DS_Store'];
+
+/**
+ * Ignores generated, transient, and bulky directory trees while walking
+ * provider session roots. Session watchers consume this predicate as chokidar's
+ * `ignored` option.
+ */
+function ignoreWatcherPath(candidatePath: string): boolean {
+  const entryName = path.basename(candidatePath);
+  return WATCHER_IGNORED_DIRECTORY_NAMES.has(entryName)
+    || WATCHER_IGNORED_FILE_SUFFIXES.some((suffix) => entryName.endsWith(suffix));
+}
 
 const PROJECTS_UPDATE_DEBOUNCE_MS = 500;
 const PROJECTS_UPDATE_MAX_WAIT_MS = 2_000;
@@ -290,14 +298,16 @@ export async function initializeSessionsWatcher(): Promise<void> {
       await fsPromises.mkdir(rootPath, { recursive: true });
 
       const watcher = chokidar.watch(rootPath, {
-        ignored: WATCHER_IGNORED_PATTERNS,
+        ignored: ignoreWatcherPath,
         persistent: true,
         ignoreInitial: true,
         followSymlinks: false,
-        depth: 6,
-        usePolling: true,
-        interval: provider === 'opencode' ? 1_000 : 6_000,
-        binaryInterval: provider === 'opencode' ? 1_000 : 6_000,
+        depth: SHALLOW_WATCH_PROVIDERS.has(provider) ? 0 : 6,
+        // Native fs.watch/FSEvents keeps latency low without polling every
+        // watched file. Polling tens of thousands of provider artifacts kept
+        // the shared libuv filesystem pool saturated, which stalled unrelated
+        // HTTP requests until the service had to be restarted.
+        usePolling: false,
       });
 
       watcher

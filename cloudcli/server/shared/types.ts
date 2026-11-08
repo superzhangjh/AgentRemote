@@ -1310,8 +1310,8 @@ export type FileTreeLogger = {
  * Required production dependencies for the File Tree application service.
  *
  * Filesystem, project lookup, workspace policy, MIME detection, concurrency,
- * and logging are all explicit so service construction has no hidden process,
- * repository, or machine-wide defaults.
+ * home-directory resolution, and logging are all explicit so service
+ * construction has no hidden process, repository, or machine-wide defaults.
  */
 export type FileTreeServiceDependencies = {
   fileSystem: FileTreeFileSystem;
@@ -1319,6 +1319,15 @@ export type FileTreeServiceDependencies = {
   workspace: FileTreeWorkspaceGateway;
   resolveMimeType(filePath: string): string;
   fileSystemConcurrency: number;
+  /**
+   * Resolves the current OS user's home directory.
+   *
+   * File Tree uses it to recognize a project that points at the whole home
+   * directory, which must be listed shallowly: descending into caches, app
+   * containers, and file-provider mounts can block the shared filesystem
+   * thread pool indefinitely on macOS.
+   */
+  getHomeDirectory(): string;
   logger: FileTreeLogger;
 };
 

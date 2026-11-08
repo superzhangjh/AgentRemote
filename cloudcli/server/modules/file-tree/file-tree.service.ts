@@ -21,6 +21,10 @@ const IGNORED_DIRECTORY_NAMES = new Set([
   '__pycache__', '.pytest_cache', '.mypy_cache', '.tox', 'venv', '.venv',
   'target', 'vendor',
   '.gradle', '.idea', 'coverage', '.nyc_output',
+  // macOS stores caches, application containers, and file-provider mounts
+  // (iCloud Drive, CloudStorage) under Library. Walking it can block on a
+  // third-party provider and is never useful for editing a project.
+  'Library',
 ]);
 
 const COMMON_WORKSPACE_DIRECTORY_NAMES = [
@@ -37,6 +41,13 @@ const COMMON_WORKSPACE_DIRECTORY_NAMES = [
 // broad workspace (for example, a user's home directory) cannot exhaust the
 // server heap before the browser has a chance to switch to a narrower project.
 const MAXIMUM_FILE_TREE_ENTRIES = 10_000;
+
+// Normal projects are listed to ten levels so the explorer shows a complete
+// tree. A project that points at the whole home directory is only listed one
+// level deep: descending into caches, app containers, and file-provider mounts
+// can keep libuv filesystem threads blocked and stall every other request.
+const MAXIMUM_PROJECT_FILE_TREE_DEPTH = 10;
+const MAXIMUM_HOME_DIRECTORY_FILE_TREE_DEPTH = 1;
 
 // Opening a multi-megabyte file in the text editor freezes the phone's WebView
 // and burns bandwidth through the tunnel, so the read endpoint refuses large
@@ -89,6 +100,18 @@ function includeEntryByHardExclusions(entryPath: string, isDirectory: boolean): 
 function includeEntryByFallbackDirectoryNames(entryPath: string, isDirectory: boolean): boolean {
   return includeEntryByHardExclusions(entryPath, isDirectory)
     && (!isDirectory || !IGNORED_DIRECTORY_NAMES.has(path.basename(entryPath)));
+}
+
+/**
+ * Reports whether a project root is the OS home directory itself.
+ *
+ * File Tree uses this to list a whole-home project shallowly rather than
+ * recursively, which would otherwise walk caches and provider-backed mounts
+ * that can block the shared filesystem thread pool.
+ */
+function isHomeDirectory(candidatePath: string, homeDirectory: string): boolean {
+  if (!homeDirectory) return false;
+  return normalizeProjectPath(candidatePath) === normalizeProjectPath(homeDirectory);
 }
 
 function createFileTreeError(message: string, statusCode: number, code: string): AppError {
@@ -546,7 +569,10 @@ export function createFileTreeService(dependencies: FileTreeServiceDependencies)
         }
       }
 
-      return buildFileTree(projectRoot, 10, 0, includeEntry);
+      const maximumDepth = isHomeDirectory(projectRoot, dependencies.getHomeDirectory())
+        ? MAXIMUM_HOME_DIRECTORY_FILE_TREE_DEPTH
+        : MAXIMUM_PROJECT_FILE_TREE_DEPTH;
+      return buildFileTree(projectRoot, maximumDepth, 0, includeEntry);
     },
 
     async createEntry(input) {

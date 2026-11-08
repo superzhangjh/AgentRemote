@@ -1,0 +1,67 @@
+/* The assistant-ui composer view is independent of the legacy office composer. */
+.aui-office-composer-shell { display: grid; gap: 10px; width: 100%; min-width: 0; }
+.aui-office-composer.aui-office-composer { position: relative; margin: 0; padding: 12px; min-width: 0; border: 1px solid var(--office-line, #e2e8f0); border-radius: 20px; background: var(--office-paper, white); color: var(--office-ink, #172033); box-shadow: 0 4px 24px #17203308; }
+.aui-office-composer.aui-office-composer:focus-within { border-color: var(--office-accent, #2563eb); box-shadow: 0 0 0 3px color-mix(in srgb, var(--office-accent, #2563eb) 10%, transparent); }
+.aui-office-composer.aui-office-composer textarea { display: block; width: 100%; min-height: 64px; max-height: 160px; margin: 0; padding: 8px 6px 16px; resize: none; border: 0; outline: none; background: transparent; color: inherit; font: inherit; font-size: 16px; line-height: 1.6; overflow-y: auto; box-shadow: none; }
+.aui-office-composer.aui-office-composer textarea:focus { outline: none; box-shadow: none; }
+.aui-office-composer.aui-office-composer button, .aui-office-composer.aui-office-composer summary { cursor: pointer; }
+.aui-office-composer.aui-office-composer button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 36px; min-height: 36px; padding: 7px; border: 0; border-radius: 10px; background: transparent; color: var(--office-muted, #64748b); }
+.aui-office-composer.aui-office-composer button:hover, .aui-office-composer.aui-office-composer summary:hover { background: var(--office-soft, #f1f5f9); }
+.aui-office-composer.aui-office-composer button:disabled { opacity: .4; cursor: default; }
+.aui-office-composer.aui-office-composer button:focus-visible, .aui-office-composer.aui-office-composer summary:focus-visible { outline: 2px solid var(--office-accent, #2563eb); outline-offset: 2px; }
+.aui-office-composer-toolbar, .aui-office-composer-tools, .aui-office-composer-submit-actions { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.aui-office-composer-toolbar { justify-content: space-between; gap: 8px; }
+.aui-office-composer-submit-actions { margin-left: auto; flex: none; }
+.aui-office-composer.aui-office-composer .aui-office-composer-send { width: 38px; height: 38px; border-radius: 12px; background: var(--office-accent, #2563eb); color: var(--office-accent-foreground, white); }
+.aui-office-composer.aui-office-composer .aui-office-composer-send:hover { filter: brightness(.92); }
+.aui-office-composer.aui-office-composer .aui-office-composer-queue-btn { padding-inline: 10px; font-size: 12px; white-space: nowrap; background: var(--office-soft, #f1f5f9); color: var(--office-ink, #172033); }
+.aui-office-composer.aui-office-composer .is-recording, .aui-office-composer-status[role=alert] { color: #dc4b4b; }
+.aui-office-composer-status { padding: 6px; color: var(--office-muted, #64748b); font-size: 12px; overflow-wrap: anywhere; }
+.aui-office-composer-options:empty { display: none; }
+.aui-office-composer-options { padding-bottom: 8px; }
+.aui-office-composer-attachments { display: flex; gap: 8px; overflow-x: auto; padding: 0 0 8px; margin: 0; list-style: none; }
+.aui-office-composer-attachment { display: flex; align-items: center; gap: 8px; flex: none; max-width: min(280px, 90%); padding: 6px; border: 1px solid var(--office-line, #e2e8f0); border-radius: 12px; }
+.aui-office-composer-attachment img { width: 44px; height: 44px; object-fit: cover; border-radius: 8px; }
+.aui-office-composer-attachment-name { min-width: 0; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aui-office-composer-attachment-name small { display: block; color: var(--office-muted, #64748b); font-size: 11px; }
+.aui-office-composer-attachment.is-failed { border-color: #dc4b4b; }
+.aui-office-composer-mention-wrap, .aui-office-composer-add, .aui-office-composer.aui-office-composer .office-permission-menu { position: relative; }
+.aui-office-composer-mentions, .aui-office-composer-add-options, .aui-office-composer.aui-office-composer .office-permission-options { position: absolute; bottom: calc(100% + 10px); left: 0; z-index: 45; display: grid; gap: 3px; width: max-content; min-width: 200px; max-width: min(320px, 85vw); max-height: min(280px, 40dvh); overflow-y: auto; padding: 6px; border: 1px solid var(--office-line, #e2e8f0); border-radius: 14px; background: var(--office-paper, white); box-shadow: 0 8px 28px #17203318; }
+.aui-office-composer-mentions { width: 100%; }
+.aui-office-composer-mentions button, .aui-office-composer-add-options > button, .aui-office-composer.aui-office-composer .office-permission-options button { justify-content: flex-start; text-align: left; gap: 10px; padding: 9px; font-size: 13px; }
+.aui-office-composer-mentions button[aria-selected=true], .aui-office-composer.aui-office-composer .office-permission-options button[aria-checked=true] { background: var(--office-soft, #f1f5f9); color: var(--office-accent, #2563eb); }
+.aui-office-composer-add > summary, .aui-office-composer.aui-office-composer .office-permission-menu > summary { display: flex; align-items: center; justify-content: center; gap: 5px; min-width: 36px; min-height: 36px; padding: 6px; border-radius: 10px; color: var(--office-muted, #64748b); list-style: none; font-size: 12px; white-space: nowrap; }
+.aui-office-composer.aui-office-composer summary::-webkit-details-marker { display: none; }
+.aui-office-composer.aui-office-composer details:not([open]) > :not(summary) { display: none; }
+.aui-office-composer.aui-office-composer summary[aria-disabled=true] { pointer-events: none; opacity: .4; }
+.aui-office-composer-toolbar-options { padding: 5px; border-top: 1px solid var(--office-line, #e2e8f0); }
+.aui-office-composer-running-dock { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.aui-office-composer-shell .office-running-capsule { display: inline-flex; align-items: center; gap: 7px; padding: 5px 10px; border: 1px solid var(--office-line, #e2e8f0); border-radius: 10px; background: var(--office-paper, white); font-size: 11px; }
+.aui-office-composer-shell .office-running-capsule-status strong { font-weight: 600; }
+.aui-office-composer-shell .office-running-capsule-status > span { color: var(--office-muted, #64748b); }
+.aui-office-composer-shell .office-running-capsule-stop { display: grid; place-items: center; width: 28px; height: 28px; border: 0; border-radius: 8px; background: var(--office-soft, #f1f5f9); color: var(--office-ink, #172033); }
+.aui-office-composer-spin { animation: aui-office-spin 1s linear infinite; }
+@keyframes aui-office-spin { to { transform: rotate(360deg); } }
+@media (max-width: 600px) {
+  .aui-office-composer.aui-office-composer { padding: 8px; border-radius: 18px; }
+  .aui-office-composer.aui-office-composer button, .aui-office-composer-add > summary, .aui-office-composer.aui-office-composer .office-permission-menu > summary { min-height: 44px; min-width: 40px; }
+  .aui-office-composer.aui-office-composer .aui-office-composer-send { width: 44px; height: 44px; }
+  .aui-office-composer.aui-office-composer .office-permission-menu > summary { font-size: 11px; padding-inline: 3px; }
+  .aui-office-composer.aui-office-composer .aui-office-composer-queue-btn { padding-inline: 7px; font-size: 11px; }
+  .aui-office-composer-tools { gap: 0; flex-wrap: wrap; }
+}
+@media (max-height: 540px) { .aui-office-composer.aui-office-composer textarea { min-height: 40px; max-height: 80px; padding-block: 4px; } }
+@media (prefers-reduced-motion: reduce) { .aui-office-composer-spin { animation: none; } }
+
+/* Business controls embedded into the native composer. */
+.aui-office-composer.aui-office-composer .office-auto-assign-switch { position: relative; display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; padding: 5px; font-size: 12px; }
+.aui-office-composer.aui-office-composer .office-auto-assign-switch input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.aui-office-composer.aui-office-composer .office-switch-track { display: inline-flex; align-items: center; flex: none; width: 30px; height: 18px; padding: 2px; border-radius: 10px; background: var(--office-line, #d5d5d5); }
+.aui-office-composer.aui-office-composer .office-switch-track::after { content: ''; width: 14px; height: 14px; border-radius: 50%; background: var(--office-paper, white); }
+.aui-office-composer.aui-office-composer .office-auto-assign-switch input:checked + .office-switch-track { background: var(--office-accent); }
+.aui-office-composer.aui-office-composer .office-auto-assign-switch input:checked + .office-switch-track::after { transform: translateX(12px); }
+.aui-office-composer.aui-office-composer .office-auto-assign-switch input:focus-visible + .office-switch-track { outline: 2px solid var(--office-accent); outline-offset: 3px; }
+.aui-office-composer.aui-office-composer .office-reply-draft { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 5px 8px; border-left: 3px solid var(--office-accent); border-radius: 5px; background: var(--office-soft); color: var(--office-muted); font-size: 12px; }
+.aui-office-composer.aui-office-composer .office-reply-draft > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aui-office-app .office-message-attachments { margin-top: 8px; min-width: 0; max-width: 100%; }
+.aui-office-app .office-message-attachments img { max-width: 100%; }

@@ -884,6 +884,14 @@ healthy() {
   [ "$(http_status "$1")" = "200" ]
 }
 
+# /health 只读内存，文件系统线程池卡死时它依然返回 200，所以还要探测一个
+# 需要读磁盘的页面（/ 会走静态文件/SPA 回退）。只要 HTTP 层有响应（包括
+# 4xx/5xx）就说明事件循环和线程池还能工作；只有 000（连上但无响应或连不上）
+# 才说明服务已经不可用。
+serving() {
+  [ "$(http_status "$1")" != "000" ]
+}
+
 # 受密码保护的 OpenCode 会返回 401/403，这同样说明 HTTP 层已经起来了。
 # 只有连不上（000）或 5xx 才算不健康，避免以后设置 OPENCODE_SERVER_PASSWORD
 # 之后每个周期都误重启一个正常的服务。
@@ -961,7 +969,7 @@ if [ -f "$LAUNCH_AGENTS/$CLOUDCLI_LABEL.plist" ]; then
   fi
   cloudcli_healthy=0
   for attempt in 1 2 3; do
-    if healthy "$url/health"; then
+    if healthy "$url/health" && serving "$url/"; then
       cloudcli_healthy=1
       break
     fi
@@ -975,14 +983,14 @@ if [ -f "$LAUNCH_AGENTS/$CLOUDCLI_LABEL.plist" ]; then
     write_failures "$CLOUDCLI_FAILURES" "$failures"
     if ! cloudcli_process_is_alive; then
       # 进程已经退出，LaunchAgent 的 KeepAlive 会立即拉起，不需要 watchdog 杀。
-      log "CloudCLI 健康检查失败（$url/health），进程已退出；交由 LaunchAgent KeepAlive 自动恢复"
+      log "CloudCLI 健康检查失败（$url/health 或 $url/ 无响应），进程已退出；交由 LaunchAgent KeepAlive 自动恢复"
     elif [ "$failures" -lt "$CLOUDCLI_FAILURE_LIMIT" ]; then
-      log "CloudCLI 健康检查失败第 ${failures}/${CLOUDCLI_FAILURE_LIMIT} 次（$url/health）；进程仍在，继续观察"
+      log "CloudCLI 健康检查失败第 ${failures}/${CLOUDCLI_FAILURE_LIMIT} 次（$url/health 或 $url/ 无响应）；进程仍在，继续观察"
     elif has_active_codex_turn; then
-      # /health 连续不可用但 Codex 回合还在跑：先不动，下一轮继续判断。
-      log "CloudCLI 连续 ${failures} 次健康检查失败，但 Codex 回合仍在运行；暂缓强制重启"
+      # 健康检查连续不可用但 Codex 回合还在跑：先不动，下一轮继续判断。
+      log "CloudCLI 连续 ${failures} 次健康检查失败（$url/health 或 $url/ 无响应），但 Codex 回合仍在运行；暂缓强制重启"
     else
-      log "CloudCLI 连续 ${failures} 次健康检查失败（$url/health），强制重启"
+      log "CloudCLI 连续 ${failures} 次健康检查失败（$url/health 或 $url/ 无响应），强制重启"
       clear_failures "$CLOUDCLI_FAILURES"
       restart "$CLOUDCLI_LABEL"
     fi

@@ -85,6 +85,7 @@ const fileTreeServices = createFileTreeService({
   workspace: fileTreeWorkspace,
   resolveMimeType: (filePath) => mime.lookup(filePath) || 'application/octet-stream',
   fileSystemConcurrency: readFileSystemConcurrency(),
+  getHomeDirectory: () => os.homedir(),
   logger: fileTreeLogger,
 });
 

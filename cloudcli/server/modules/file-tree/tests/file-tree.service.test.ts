@@ -83,6 +83,7 @@ function createDependencies(
     },
     resolveMimeType: () => 'text/plain',
     fileSystemConcurrency: 4,
+    getHomeDirectory: () => path.resolve('home-directory-that-does-not-exist'),
     logger: { error: () => undefined },
   };
 }
@@ -238,6 +239,42 @@ test('listProjectFiles falls back to conventional directory names when no gitign
   assert.deepEqual(tree[0]?.children?.map((entry) => entry.name), ['guide.md']);
   assert.equal(readDirectories.includes(nodeModulesDirectory), false);
   assert.equal(readDirectories.includes(buildDocumentationDirectory), false);
+});
+
+test('listProjectFiles lists a whole-home project one level deep', async () => {
+  const homeRoot = path.resolve('file-tree-home');
+  const projectDirectory = path.join(homeRoot, 'project');
+  const nestedDirectory = path.join(projectDirectory, 'src');
+  const readDirectories: string[] = [];
+  const fileSystem = createFakeFileSystem({
+    access: async () => undefined,
+    readTextFile: async () => {
+      throw Object.assign(new Error('missing'), { code: 'ENOENT' });
+    },
+    openDirectory: createDirectoryReader((directoryPath) => {
+      readDirectories.push(directoryPath);
+      if (directoryPath === homeRoot) {
+        return [createDirectoryEntry('project', true)];
+      }
+      if (directoryPath === projectDirectory) {
+        return [createDirectoryEntry('src', true)];
+      }
+      if (directoryPath === nestedDirectory) {
+        return [createDirectoryEntry('index.ts', false)];
+      }
+      return [];
+    }),
+    lstat: async (candidatePath) => createStats(candidatePath === projectDirectory, 0o755),
+  });
+  const dependencies = createDependencies(fileSystem, homeRoot);
+  dependencies.getHomeDirectory = () => homeRoot;
+  const service = createFileTreeService(dependencies);
+
+  const tree = await service.listProjectFiles('project-1');
+
+  assert.deepEqual(tree.map((entry) => entry.name), ['project']);
+  assert.deepEqual(tree[0]?.children?.map((entry) => entry.name), ['src']);
+  assert.equal(readDirectories.includes(nestedDirectory), false);
 });
 
 test('listProjectFiles rejects a tree that exceeds the server entry limit', async () => {

@@ -327,7 +327,18 @@
     "cancel": "Cancel scheduled message",
     "dismiss": "Dismiss failure notice"
   },
+  "contextUsage": {
+    "ariaLabel": "Context usage statistics",
+    "unknown": "Unknown",
+    "used": "{{used}} / {{total}}",
+    "usedNoTotal": "{{used}} tokens used",
+    "percent": "{{percent}}%",
+    "title": "Context used: {{used}} / {{total}} tokens ({{percent}}%)",
+    "titleNoTotal": "Context used: {{used}} tokens; capacity unknown",
+    "titleUnknown": "Waiting for the service to report context usage"
+  },
   "misc": {
+    "collapseQuestion": "Collapse question",
     "copyToClipboard": "Copy to clipboard",
     "copyCommand": "Copy command",
     "runningTask": "Running task",

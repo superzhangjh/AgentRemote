@@ -1,0 +1,136 @@
+/* A fresh assistant-ui view: native thread, message actions and measured composer footer. */
+.office-root.aui-office-app {
+  --office-ink: #1e293b;
+  --office-muted: #64748b;
+  --office-line: #e2e8f0;
+  --office-paper: #fff;
+  --office-accent: #2563eb;
+  --office-soft: #eff4fa;
+  --office-surface: #f8fafc;
+  --office-home-bg: #f8fafc;
+  --office-card-line: #e2e8f0;
+  --office-focus: #2563eb;
+  --office-focus-ink: #fff;
+  --primary: 221 83% 53%;
+  --ring: 221 83% 53%;
+  --foreground: 215 28% 17%;
+}
+.dark .office-root.aui-office-app {
+  --office-ink: #e2e8f0;
+  --office-muted: #94a3b8;
+  --office-line: #2b374b;
+  --office-paper: #131c2b;
+  --office-accent: #7da9ff;
+  --office-accent-foreground: #101b32;
+  --office-soft: #202e44;
+  --office-surface: #182335;
+  --office-bg: #131c2b;
+  --office-home-bg: #182335;
+  --office-card-line: #2b374b;
+  --office-focus: #7da9ff;
+  --office-focus-ink: #101b32;
+  --primary: 220 100% 75%;
+  --ring: 220 100% 75%;
+  --foreground: 214 32% 91%;
+}
+.aui-office-app .office-header { min-height: 64px; padding: 10px 20px; border-bottom: 1px solid var(--office-line); }
+.aui-office-app .office-header-title h1 { font-size: 16px; }
+.aui-office-app .office-sidebar { background: var(--office-surface); }
+.aui-office-app .office-agent-strip { gap: 8px; padding: 8px 20px; border-bottom: 1px solid var(--office-line); background: var(--office-paper); }
+.aui-office-app .office-agent-chip { border-radius: 12px; }
+.aui-office-app .office-new-context { flex: none; min-height: 48px; border-bottom: 0; padding-inline: 24px; }
+.aui-office-thread { position: relative; display: flex; flex: 1; min-width: 0; min-height: 0; overflow: hidden; }
+.aui-office-viewport { display: flex; flex-direction: column; position: relative; flex: 1; min-width: 0; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior-y: contain; background: var(--office-paper); scroll-padding-top: 20px; }
+.aui-office-transcript { display: flex; flex: 1 0 auto; flex-direction: column; gap: 28px; width: 100%; max-width: 800px; margin: 0 auto; padding: 28px 24px 36px; }
+.aui-office-business-cards { display: grid; gap: 16px; min-width: 0; }
+.aui-office-business-cards:empty, .aui-office-notices:empty { display: none; }
+.aui-office-notices { flex: none; max-height: 100px; overflow-y: auto; }
+.aui-office-footer { position: sticky; bottom: 0; z-index: 8; flex: none; width: 100%; padding: 18px 24px max(10px, env(safe-area-inset-bottom)); background: linear-gradient(to bottom, transparent, var(--office-paper) 18px); }
+.aui-office-footer-inner { position: relative; width: 100%; max-width: 752px; margin-inline: auto; }
+.office-root .aui-office-composer-hint { margin: 8px 0 0; text-align: center; color: var(--office-muted); font-size: 11px; }
+.office-root .aui-office-latest { position: absolute; bottom: calc(100% + 12px); left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 6px; min-height: 40px; padding: 8px 14px; border: 1px solid var(--office-line); border-radius: 24px; background: var(--office-paper); color: var(--office-ink); box-shadow: 0 3px 16px #00000014; font-size: 12px; }
+.office-root .aui-office-latest:disabled { display: none; }
+.aui-office-message { display: grid; grid-template-columns: 32px minmax(0, 1fr); column-gap: 12px; width: 100%; min-width: 0; }
+.office-root .aui-office-message-avatar { display: grid; place-items: center; width: 32px; min-width: 32px; height: 36px; min-height: 36px; margin: 0; padding: 0; border: 0; background: transparent; align-self: start; }
+.aui-office-message-main { min-width: 0; }
+.aui-office-message-header { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 8px; min-height: 32px; margin-bottom: 6px; color: var(--office-muted); font-size: 11px; }
+.aui-office-message-name { color: var(--office-ink); font-size: 13px; font-weight: 650; }
+.aui-office-message-role { padding: 2px 6px; border-radius: 5px; background: var(--office-soft); }
+.aui-office-message-config { overflow-wrap: anywhere; font-size: 10px; }
+.aui-office-message-header time { margin-left: auto; font-size: 10px; }
+.aui-office-message-body { min-width: 0; overflow-wrap: anywhere; }
+.office-root .aui-office-message-content .prose { color: var(--office-ink); font-size: 15px; line-height: 1.8; }
+.office-root .aui-office-message-content .prose > :first-child { margin-top: 0; }
+.office-root .aui-office-message-content .prose > :last-child { margin-bottom: 0; }
+.aui-office-message-content .prose + .prose { margin-top: 8px; }
+.office-root .aui-office-message pre { max-width: 100%; white-space: pre; overflow-x: auto; overflow-wrap: normal; border-radius: 12px; }
+.aui-office-message-content table { display: block; max-width: 100%; overflow-x: auto; }
+.aui-office-message[data-role=user] { display: flex; flex-direction: row-reverse; padding-left: 48px; }
+.aui-office-message[data-role=user] > .aui-office-message-avatar { display: none; }
+.aui-office-message[data-role=user] .aui-office-message-main { max-width: 90%; }
+.aui-office-message[data-role=user] .aui-office-message-header { justify-content: flex-end; }
+.aui-office-message[data-role=user] .aui-office-message-header time { margin-left: 0; }
+.aui-office-message[data-role=user] .aui-office-message-body { padding: 12px 18px; border-radius: 20px 20px 5px 20px; background: var(--office-soft); }
+.aui-office-message-actions { display: flex; gap: 4px; margin-top: 8px; }
+.aui-office-message[data-role=user] .aui-office-message-actions { justify-content: flex-end; }
+.office-root .aui-office-message-actions button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: 36px; min-height: 32px; padding: 5px 8px; border: 0; border-radius: 8px; background: transparent; color: var(--office-muted); font-size: 11px; }
+.office-root .aui-office-message-actions button:hover { color: var(--office-accent); background: var(--office-soft); }
+.aui-office-message-progress, .aui-office-message-delivery { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; color: var(--office-muted); font-size: 12px; }
+.aui-office-message-progress { padding: 8px 10px; border: 1px solid var(--office-line); border-radius: 12px; background: var(--office-surface); }
+.aui-office-message-progress > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.aui-office-message-progress button { flex: none; }
+.aui-office-message-delivery[data-state=failed] { color: #d54b55; }
+.aui-office-message[data-role=user] .aui-office-message-delivery { justify-content: flex-end; }
+.aui-office-message-delivery > div { display: flex; gap: 6px; }
+.aui-office-message-activity:empty { display: none; }
+.aui-office-message-generating { display: flex; align-items: center; gap: 4px; margin-top: 12px; color: var(--office-muted); }
+.aui-office-message-generating > span { width: 5px; height: 5px; border-radius: 50%; background: var(--office-accent); animation: aui-office-pulse 1.2s ease-in-out infinite; }
+.aui-office-message-generating > span:nth-child(2) { animation-delay: .15s; }
+.aui-office-message-generating > span:nth-child(3) { animation-delay: .3s; }
+.aui-office-message-generating small { margin-left: 5px; font-size: 11px; }
+.aui-office-spin { animation: aui-office-spin 1s linear infinite; }
+@keyframes aui-office-pulse { 50% { opacity: .35; } }
+.aui-office-mention { display: inline-flex; align-items: center; gap: 5px; padding: 2px 5px; border-radius: 6px; background: var(--office-soft); color: var(--office-accent); font-size: 12px; vertical-align: middle; }
+.aui-office-delegation { margin: 12px 0; padding: 14px; border: 1px solid var(--office-line); border-radius: 16px; background: var(--office-surface); }
+.aui-office-delegation-header { display: flex; align-items: center; gap: 7px; font-size: 13px; }
+.aui-office-delegation-header > span { margin-left: auto; color: var(--office-muted); font-size: 11px; }
+.aui-office-delegation-members { display: grid; gap: 12px; margin: 14px 0 0; padding: 0; list-style: none; }
+.aui-office-delegation-duty { margin-top: 6px; }
+.office-root .aui-office-delegation-duty .prose { font-size: 13px; }
+.aui-office-welcome { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; min-height: min(45dvh, 400px); padding: 20px 0; text-align: center; }
+.aui-office-welcome-mark { display: grid; place-items: center; width: 56px; height: 56px; margin-bottom: 8px; border-radius: 18px; background: var(--office-soft); color: var(--office-accent); }
+.aui-office-eyebrow { color: var(--office-muted); font-size: 12px; }
+.office-root .aui-office-welcome h2 { font-size: clamp(24px, 4vw, 32px); font-weight: 650; }
+.office-root .aui-office-welcome p { max-width: 440px; margin: 0; color: var(--office-muted); font-size: 14px; line-height: 1.8; }
+.aui-office-suggestions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 10px; }
+.office-root .aui-office-suggestions button { min-height: 44px; padding: 10px 16px; border-radius: 14px; background: var(--office-surface); }
+.aui-office-app :is(.aui-office-thread, .aui-office-composer) button:focus-visible { outline: 2px solid var(--office-accent); outline-offset: 2px; }
+@media (max-width: 600px) {
+  .aui-office-app .office-header { min-height: 58px; padding: 7px 10px; }
+  .aui-office-app .office-header button, .aui-office-app .office-more > summary { min-height: 44px; min-width: 44px; }
+  .aui-office-app .office-new-context { padding-inline: 14px; }
+  .aui-office-app .office-new-context-note { display: none; }
+  .aui-office-app .office-agent-strip { padding: 6px 12px; }
+  .aui-office-transcript { gap: 24px; padding: 18px 14px 28px; }
+  .aui-office-message { grid-template-columns: 28px minmax(0, 1fr); column-gap: 8px; }
+  .aui-office-message-header { gap: 4px 6px; }
+  .aui-office-message-config { flex-basis: 100%; }
+  .aui-office-message[data-role=user] { padding-left: 28px; }
+  .aui-office-message[data-role=user] .aui-office-message-main { max-width: 95%; }
+  .aui-office-message[data-role=user] .aui-office-message-body { padding: 10px 14px; }
+  .aui-office-footer { padding: 14px 10px max(8px, env(safe-area-inset-bottom)); }
+  .office-root .aui-office-message-actions button { min-height: 44px; }
+  .office-root .aui-office-message-progress button { min-height: 44px; }
+  .aui-office-welcome { min-height: 34dvh; gap: 10px; }
+  .office-root .aui-office-welcome p { font-size: 13px; }
+}
+@media (max-height: 540px) {
+  .aui-office-app .office-agent-strip, .aui-office-app .office-new-context-note, .aui-office-composer-hint { display: none; }
+  .aui-office-footer { padding-top: 12px; padding-bottom: 4px; }
+  .aui-office-welcome { min-height: 100px; padding: 4px 0; }
+  .aui-office-welcome-mark, .aui-office-eyebrow, .aui-office-suggestions { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .aui-office-spin, .aui-office-message-generating > span { animation: none; }
+  .aui-office-thread { scroll-behavior: auto; }
+}

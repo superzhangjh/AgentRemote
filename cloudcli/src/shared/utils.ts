@@ -278,6 +278,34 @@ export const getPageTitle = (
 };
 
 
+//----------------- TOKEN COUNT DISPLAY ------------
+
+/**
+ * Formats a token count compactly for chip-sized UI (1.2K, 35K, 1.4M). Use it for
+ * context-window and token-usage labels so every surface shortens numbers the same way.
+ */
+export function formatTokenCount(value: number): string {
+  if (!Number.isFinite(value) || value <= 0) {
+    return '0';
+  }
+
+  if (value >= 1_000_000) {
+    return `${(value / 1_000_000).toFixed(value >= 10_000_000 ? 0 : 1)}M`;
+  }
+
+  if (value >= 10_000) {
+    return `${Math.round(value / 1_000)}K`;
+  }
+
+  if (value >= 1_000) {
+    return `${(value / 1_000).toFixed(1)}K`;
+  }
+
+  return value.toLocaleString();
+}
+
+// ---------------------------
+
 //----------------- AGENT PRESENTATION ------------
 /** Names an actual agent or credential brand without exposing its internal runtime channel. */
 export function getAgentDisplayName(kind: string | null | undefined): string {

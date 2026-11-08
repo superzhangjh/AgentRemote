@@ -8,7 +8,6 @@ import { useWebSocket } from '@/shared/context/WebSocketContext';
 import PermissionContext from '@/modules/chat/context/PermissionContext';
 import { usePublishComposerTools } from '@/modules/chat/context/ComposerToolsContext';
 import { api } from '@/shared/api';
-import { SessionTokenSummary } from '@/shared/ui/SessionTokenSummary';
 import type {
   ChatMessage,
   ComposerToolsSnapshot,
@@ -661,9 +660,6 @@ function ChatInterface({
   return (
     <PermissionContext.Provider value={permissionContextValue}>
       <div className="flex h-full min-h-0 flex-col">
-        <div className="flex shrink-0 justify-end border-b border-border/40 px-3 py-1.5">
-          <SessionTokenSummary sessionId={selectedSession?.id ?? currentSessionId} />
-        </div>
         <ChatMessagesPane
           scrollContainerRef={scrollContainerRef}
           // Wheel and touch also reveal older cached rows when a short

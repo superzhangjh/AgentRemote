@@ -93,9 +93,9 @@ function openProjectPicker() { fireEvent.click(screen.getByLabelText('选择项�
 function openComposerOptions() { fireEvent.click(screen.getByLabelText('添加内容与选项')); }
 
 async function longPressReply(content: HTMLElement) {
-  fireEvent.pointerDown(content.closest('.office-chat-bubble')!, { button: 0 });
+  fireEvent.pointerDown(content.closest<HTMLElement>('.aui-office-message-body')!, { button: 0 });
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 550)); });
-  fireEvent.pointerUp(content.closest('.office-chat-bubble')!);
+  fireEvent.pointerUp(content.closest<HTMLElement>('.aui-office-message-body')!);
 }
 
 test('the chat list keeps tasks from different projects separate and workers stay inside their task', async () => {
@@ -117,6 +117,42 @@ test('the chat list keeps tasks from different projects separate and workers sta
   await screen.findByRole('heading', { name: '支付模块' });
   expect(await screen.findByText('支付项目独立的对话记录')).toBeTruthy();
   expect(screen.queryByText('旧 Agent 已完成接口说明')).toBeNull();
+});
+
+test('conversation list edits target the selected row and archive keeps another conversation open', async () => {
+  const update = vi.spyOn(api.tasks, 'update').mockImplementation(() => ok({}));
+  open();
+  await screen.findByRole('heading', { name: '登录模块' });
+  fireEvent.click(screen.getByRole('button', { name: '展开会话列表' }));
+  fireEvent.click(screen.getByRole('button', { name: '对话操作：支付模块' }));
+  fireEvent.click(screen.getByRole('button', { name: '编辑 / 重命名' }));
+  const dialog = await screen.findByRole('dialog', { name: '管理任务' });
+  expect((within(dialog).getByLabelText('任务名称') as HTMLInputElement).value).toBe('支付模块');
+  fireEvent.change(within(dialog).getByLabelText('任务名称'), { target: { value: '支付接口' } });
+  fireEvent.click(within(dialog).getByRole('button', { name: '保存任务' }));
+  await waitFor(() => expect(update).toHaveBeenCalledWith('task-b', { title: '支付接口', goal: '实现登录' }));
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: '管理任务' })).toBeNull());
+  fireEvent.click(screen.getByRole('button', { name: '对话操作：支付模块' }));
+  fireEvent.click(within(screen.getByRole('group', { name: '管理对话：支付模块' })).getByRole('button', { name: '归档对话' }));
+  await waitFor(() => expect(update).toHaveBeenCalledWith('task-b', { status: 'archived' }));
+  await screen.findByText('对话已归档');
+  expect(screen.getByTestId('path').textContent).toBe('/office/task-a');
+});
+
+test('deleting another conversation from its list actions preserves the current conversation', async () => {
+  const remove = vi.spyOn(api.tasks, 'delete').mockImplementation(() => ok({}));
+  open();
+  await screen.findByRole('heading', { name: '登录模块' });
+  fireEvent.click(screen.getByRole('button', { name: '展开会话列表' }));
+  fireEvent.click(screen.getByRole('button', { name: '对话操作：支付模块' }));
+  fireEvent.click(screen.getByRole('button', { name: '编辑 / 重命名' }));
+  const dialog = await screen.findByRole('dialog', { name: '管理任务' });
+  fireEvent.click(within(dialog).getByText('删除任务', { selector: 'summary' }));
+  fireEvent.click(within(dialog).getByRole('button', { name: '删除任务' }));
+  fireEvent.click(within(dialog).getByRole('button', { name: '确认删除任务' }));
+  await waitFor(() => expect(remove).toHaveBeenCalledWith('task-b'));
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: '管理任务' })).toBeNull());
+  expect(screen.getByTestId('path').textContent).toBe('/office/task-a');
 });
 
 test('the selected project workspace survives opening a conversation, returning and remounting', async () => {
@@ -249,7 +285,7 @@ test('failed project creation shows a web error and retains the project draft', 
 test('the Agent workspace exposes main and worker switching while unified history keeps the original provider', async () => {
   open('/office/task-a?view=conversation');
   await screen.findByText('旧 Agent 已完成接口说明');
-  expect(within(screen.getByText('旧 Agent 已完成接口说明').closest('article')!).getByText('OpenCode')).toBeTruthy();
+  expect(within(screen.getByText('旧 Agent 已完成接口说明').closest<HTMLElement>('.aui-office-message')!).getByText('OpenCode')).toBeTruthy();
   expect(screen.getByText('新 Agent 继续同一任务')).toBeTruthy();
   const workspace = await openAgentWorkspace();
   expect(within(workspace).getByRole('button', { name: '切换 Agent' })).toBeTruthy();
@@ -467,7 +503,7 @@ test('pending approvals are answered directly in the conversation', async () => 
   vi.mocked(api.tasks.approvals).mockImplementation(() => ok({ approvals: [{ requestId: 'fixed-approval', executionId: 'worker-a', workItemId: 'work-a', provider: 'codex', toolName: 'shell', input: { command: 'npm test' }, receivedAt: '2026-10-10T00:00:00Z', runId: 'run-a' }], externalExecutions: [] }));
   open('/office/task-a?view=conversation');
   const pending = await screen.findByRole('article', { name: '对话审批' });
-  expect(pending.closest('.office-chat-room')).not.toBeNull();
+  expect(pending.closest<HTMLElement>('.aui-office-viewport')).not.toBeNull();
   expect(screen.queryByRole('dialog')).toBeNull();
   expect(screen.getByRole('button', { name: '批准' })).toBeTruthy();
 });
@@ -490,25 +526,25 @@ test('room bubbles preserve historical role avatars and memos while user message
     { ...history[1], id: 'user-message', role: 'user', content: '请继续验证' },
   ], errors: [] }));
   open('/office/task-a?view=conversation');
-  const original = (await screen.findByText('接口已交付')).closest('article')!;
-  expect(original.className).toBe('office-chat-row ');
+  const original = (await screen.findByText('接口已交付')).closest<HTMLElement>('.aui-office-message')!;
+  expect(original.getAttribute('data-role')).toBe('assistant');
   expect(within(original).getByText('只负责接口')).toBeTruthy();
   expect(within(original).queryByText('历史工程师')).toBeNull();
   expect(within(original).queryByText('当前协调备注')).toBeNull();
   expect(original.querySelector('.office-animal-avatar')).not.toBeNull();
-  const user = screen.getByText('请继续验证').closest('article')!;
-  expect(user.className).toBe('office-chat-row user');
+  const user = screen.getByText('请继续验证').closest<HTMLElement>('.aui-office-message')!;
+  expect(user.getAttribute('data-role')).toBe('user');
   expect(within(user).getByText('我')).toBeTruthy();
   expect(user.querySelector('.office-agent-icon')).toBeNull();
-  expect(user.querySelector('.office-role-note')).toBeNull();
+  expect(user.querySelector('.aui-office-message-role')).toBeNull();
 });
 
 test('conversation author rows omit the memo entirely when no note exists', async () => {
   open('/office/task-a?view=conversation');
   const bubble = await screen.findByText('旧 Agent 已完成接口说明');
   expect(screen.queryByText('暂无备注')).toBeNull();
-  const article = bubble.closest('article')!;
-  expect(article.querySelector('.office-chat-author .office-role-note')).toBeNull();
+  const article = bubble.closest<HTMLElement>('.aui-office-message')!;
+  expect(article.querySelector('.aui-office-message-name')?.textContent).toBe('Boss');
 });
 
 test('actual API brands stay consistent in role strips, event cards and original history', async () => {
@@ -528,13 +564,13 @@ test('actual API brands stay consistent in role strips, event cards and original
   expect(role.querySelector('strong .office-agent-icon')).toBeNull();
   expect(role.closest('.office-workspace-agent')!.querySelector('.office-agent-icon')?.getAttribute('data-agent')).toBe('glm');
   expect(role.closest('.office-workspace-agent')!.querySelector('.office-avatar-agent .office-agent-icon')?.getAttribute('data-agent')).toBe('glm');
-  expect(role.closest('.office-workspace-agent')!.querySelector('.office-chat-author .office-agent-icon')).toBeNull();
-  const historical = screen.getByText('旧 Agent 已完成接口说明').closest('article')!;
+  expect(role.closest('.office-workspace-agent')!.querySelector('.aui-office-message-name .office-agent-icon')).toBeNull();
+  const historical = screen.getByText('旧 Agent 已完成接口说明').closest<HTMLElement>('.aui-office-message')!;
   expect(within(historical).getByText('DeepSeek')).toBeTruthy();
   expect(historical.querySelector('.office-agent-icon')?.getAttribute('data-agent')).toBe('deepseek');
   // The group chat renders the milestone as an event card whose subject avatar carries the same brand.
   await showWorkspace('动态');
-  const subject = (await screen.findByText('员工开工')).closest('.office-event-card')!.querySelector('.office-event-subject');
+  const subject = (await screen.findByText('员工开工')).closest<HTMLElement>('.office-event-card')!.querySelector('.office-event-subject');
   expect(subject?.querySelector('.office-agent-icon')?.getAttribute('data-agent')).toBe('glm');
   expect(subject?.textContent).toContain(engineer.note);
 });
@@ -568,7 +604,7 @@ test('the task page is a single conversation with only core tools in More', asyn
   await screen.findByText('新 Agent 继续同一任务');
   // An employee is running, so the composer offers stop/queued controls instead of plain sending.
   expect(screen.getByRole('button', { name: '停止当前角色' })).toBeTruthy();
-  expect(within(screen.getByLabelText('任务聊天室')).getAllByRole('article')).toHaveLength(3);
+  expect(screen.getByLabelText('任务聊天室').querySelectorAll('.aui-office-message')).toHaveLength(3);
   expect(screen.queryByRole('navigation', { name: '任务视图' })).toBeNull();
   expect(screen.queryByRole('navigation', { name: '主导航' })).toBeNull();
   expect(document.querySelector('.office-topbar')).toBeNull();
@@ -673,26 +709,29 @@ test('conversation preserves a readers history position and follows replies afte
   let height = 1000;
   Object.defineProperty(room, 'scrollHeight', { configurable: true, get: () => height });
   Object.defineProperty(room, 'clientHeight', { configurable: true, value: 200 });
+  room.scrollTop = 800;
+  fireEvent.scroll(room);
+  fireEvent.wheel(room, { deltaY: -700 });
   room.scrollTop = 100;
   fireEvent.scroll(room);
   vi.mocked(api.tasks.history).mockImplementation(() => ok({ messages: [...history, { ...history[1], id: 'later-reply', timestamp: '2026-10-10T00:02:00Z', content: '新进度' }], errors: [] }));
   fireEvent(document, new Event('visibilitychange'));
   await screen.findByText('新进度');
   expect(room.scrollTop).toBe(100);
-  fireEvent.click(screen.getByRole('button', { name: '查看最新消息 ↓' }));
-  expect(room.scrollTop).toBe(1000);
+  fireEvent.click(screen.getByRole('button', { name: '查看最新消息' }));
+  await waitFor(() => expect(room.scrollTop).toBe(800));
   height = 1200;
   vi.mocked(api.tasks.history).mockImplementation(() => ok({ messages: [...history, { ...history[1], id: 'latest-reply', timestamp: '2026-10-10T00:03:00Z', content: '最终进度' }], errors: [] }));
   fireEvent(document, new Event('visibilitychange'));
   await screen.findByText('最终进度');
-  expect(room.scrollTop).toBe(1200);
+  await waitFor(() => expect(room.scrollTop).toBe(1000));
 });
 
 test('attachment-only history remains visible in the room without a text body', async () => {
   vi.mocked(api.tasks.history).mockImplementation(() => ok({ messages: [{ ...history[1], id: 'file-only', role: 'user', content: '', files: [{ path: '/tmp/uploads/design.txt', name: 'design.txt', mimeType: 'text/plain', size: 50 }] }], errors: [] }));
   open();
   const file = await screen.findByText('design.txt');
-  expect(file.closest('.office-chat-row')?.classList.contains('user')).toBe(true);
+  expect(file.closest<HTMLElement>('.aui-office-message')?.getAttribute('data-role')).toBe('user');
 });
 
 test.each([['office'], ['changes'], ['conversation']])('legacy view links still open the same single conversation for %s', async (view) => {
@@ -715,12 +754,12 @@ test('parallel roles keep status in their own messages and stopping the lead pre
   // Each running role owns its inline status; tool payload text may repeat a reply.
   await screen.findAllByText('新 Agent 继续同一任务');
   const live = screen.getAllByLabelText('执行中的 Agent').find((element) => element.textContent?.includes('执行工具：shell'))!;
-  expect(live.closest('.office-chat-body')).not.toBeNull();
+  expect(live.closest<HTMLElement>('.aui-office-message-main')).not.toBeNull();
   expect(screen.getAllByLabelText('执行中的 Agent')).toHaveLength(2);
   const runningRow = (await teamRole('负责协调'));
   expect(runningRow.closest('.office-workspace-lead')).not.toBeNull();
   expect(runningRow.closest('.office-workspace-lead')?.querySelector('.office-workspace-state')?.textContent).toContain('执行中');
-  expect(document.querySelector('.office-chat-room .office-execution-activity')).toBeNull();
+  expect(document.querySelector('.aui-office-viewport .office-execution-activity')).toBeNull();
   await showWorkspace('讨论');
   openComposerOptions();
   fireEvent.click(screen.getByRole('switch', { name: '自动分配角色' }));
@@ -797,7 +836,7 @@ test('chat follows streaming text and compact layouts only while the reader was 
   rows = [history[0], { ...history[1], content: '同一条回复的流式更新' }];
   fireEvent(window, new Event('online'));
   await screen.findByText('同一条回复的流式更新');
-  expect(area.scrollTop).toBe(1600);
+  await waitFor(() => expect(area.scrollTop).toBe(1520));
   area.scrollTop = 1500;
   fireEvent.scroll(area);
   expect(area.scrollTop).toBe(1500);
@@ -808,7 +847,7 @@ test('chat follows streaming text and compact layouts only while the reader was 
   fireEvent(window, new Event('online'));
   await screen.findByText('新消息保持阅读位置');
   expect(area.scrollTop).toBe(200);
-  expect(screen.getByRole('button', { name: '查看最新消息 ↓' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: '查看最新消息' })).toBeTruthy();
   height = 50;
   fireEvent(window, new Event('resize'));
   expect(area.scrollTop).toBe(200);
@@ -938,7 +977,7 @@ test('join records remain in the transcript while the employee row shows remaini
   expect(workerCard).not.toBeNull();
   const work = screen.getByLabelText('展开工作记录').closest('details')!;
   expect(work.open).toBe(false);
-  expect(work.closest('.office-chat-room')).not.toBeNull();
+  expect(work.closest<HTMLElement>('.aui-office-viewport')).not.toBeNull();
 });
 
 test('solo conversations can turn automatic role allocation on or off', async () => {
@@ -972,15 +1011,15 @@ test('parallel employee work records belong to separate role messages in executi
     { ...row, id: 'next-request', content: '下一轮检查', timestamp: '2026-10-10T00:00:04Z' },
   ], errors: [] }));
   open();
-  const original = (await screen.findByText('同时检查接口和界面')).closest('article')!;
+  const original = (await screen.findByText('同时检查接口和界面')).closest<HTMLElement>('.aui-office-message')!;
   const titles = [...original.querySelectorAll('.office-work-record > summary > span')].map((entry) => entry.textContent);
   expect(titles).toEqual([]);
-  const a = screen.getByText('A1 · 调用').closest('article')!;
-  const b = screen.getByText('B2 · 调用').closest('article')!;
+  const a = screen.getByText('A1 · 调用').closest<HTMLElement>('.aui-office-message')!;
+  const b = screen.getByText('B2 · 调用').closest<HTMLElement>('.aui-office-message')!;
   expect(a).not.toBe(b);
   expect(within(a).getByText('A3 · 调用')).toBeTruthy();
   expect([...a.querySelectorAll('.office-work-record-title strong')].map((entry) => entry.textContent)).toEqual(['A1 · 调用', 'A3 · 调用']);
-  expect(screen.getByText('下一轮检查').closest('article')?.querySelector('.office-message-activity')).toBeNull();
+  expect(screen.getByText('下一轮检查').closest<HTMLElement>('.aui-office-message')?.querySelector('.office-message-activity')).toBeNull();
 });
 
 test('automatic allocation can queue lead instructions while only employees are running', async () => {
@@ -1009,7 +1048,7 @@ test('a submitted request appears immediately and stays visible through slow his
   fireEvent.change(input, { target: { value: '发送后立即进入聊天记录' } });
   fireEvent.click(screen.getByRole('button', { name: '发送' }));
   const echo = await within(screen.getByLabelText('任务聊天室')).findByText('发送后立即进入聊天记录');
-  expect(echo.closest('.office-chat-row')?.classList.contains('user')).toBe(true);
+  expect(echo.closest<HTMLElement>('.aui-office-message')?.getAttribute('data-role')).toBe('user');
   expect(screen.getByText('发送中…')).toBeTruthy();
   await waitFor(() => expect(send).toHaveBeenCalledOnce());
   finishSend(new Response(JSON.stringify({ success: true, data: {} })));
@@ -1017,9 +1056,9 @@ test('a submitted request appears immediately and stays visible through slow his
   expect(screen.getAllByText('发送后立即进入聊天记录')).toHaveLength(1);
   rows = [...history, { ...history[1], id: 'persisted-request', role: 'user', content: '发送后立即进入聊天记录', timestamp: new Date().toISOString() }];
   fireEvent(window, new Event('online'));
-  await waitFor(() => expect(document.querySelector('[data-message-id="persisted-request"]')).not.toBeNull());
+  await waitFor(() => expect(document.querySelector('[data-message-id="boss-a:persisted-request"]')).not.toBeNull());
   expect(screen.getAllByText('发送后立即进入聊天记录')).toHaveLength(1);
-  expect(document.querySelector('[data-message-id^="office-pending:"]')).toBeNull();
+  expect(document.querySelector('[data-message-id^="boss-a:office-pending:"]')).toBeNull();
 });
 
 test('HTTP WebViews without crypto.randomUUID can send and immediately show the request', async () => {
@@ -1035,7 +1074,7 @@ test('HTTP WebViews without crypto.randomUUID can send and immediately show the 
     fireEvent.change(input, { target: { value: 'HTTP 手机发送' } });
     fireEvent.click(screen.getByRole('button', { name: '发送' }));
     const echo = await within(screen.getByLabelText('任务聊天室')).findByText('HTTP 手机发送');
-    expect(echo.closest('article')?.getAttribute('data-message-id')).toMatch(/^office-pending:/);
+    expect(echo.closest<HTMLElement>('.aui-office-message')?.getAttribute('data-message-id')).toMatch(/^boss-a:office-pending:/);
     await waitFor(() => expect(send).toHaveBeenCalledWith('task-a', { content: 'HTTP 手机发送', autoAssignRoles: false }));
     await screen.findByText('已发送');
     expect((input as HTMLTextAreaElement).value).toBe('');
@@ -1050,8 +1089,8 @@ test('the current execution shows its actual Agent and loading indicator inline 
   await screen.findByText('新 Agent 继续同一任务');
   const live = screen.getByLabelText('执行中的 Agent');
   expect(live.textContent).toContain('Codex · glm-5.3-flash · 强度 high · Fast');
-  expect(live.querySelector('.office-composer-spin')).not.toBeNull();
-  expect(live.closest('.office-chat-body')).not.toBeNull();
+  expect(live.querySelector('.aui-office-spin')).not.toBeNull();
+  expect(live.closest<HTMLElement>('.aui-office-message-main')).not.toBeNull();
 });
 
 test('stale integration events cannot keep an idle task or its composer running', async () => {
@@ -1068,7 +1107,7 @@ test('integration failures show the actual historical error in the discussion', 
   const error = '项目主工作区存在未提交改动，整合已停止以保护现有工作。';
   vi.mocked(api.tasks.detail).mockImplementation(() => ok({ ...task, isRunning: false, workItems: [{ ...worker, status: 'accepted', isRunning: false }], timeline: [{ eventId: 6, type: 'integration_failed', executionId: 'boss-a', createdAt: '2026-10-10T00:03:00Z', payload: { error } }] }));
   open('/office/task-a');
-  const card = (await screen.findByText('整合失败')).closest('article')!;
+  const card = (await screen.findByText('整合失败')).closest<HTMLElement>('.office-event-card')!;
   expect(within(card).getByText(error)).toBeTruthy();
   expect(screen.getByRole('alert', { name: '任务状态' }).textContent).toContain(error);
 });
@@ -1081,7 +1120,7 @@ test('decision confirmation submits directly to the lead while preserving the ch
   const send = vi.spyOn(api.tasks, 'message').mockImplementation(() => ok({}));
   const rework = vi.spyOn(api.tasks, 'reworkWorkItem');
   open('/office/task-a');
-  const card = (await screen.findByText('负责人提出整合待处理问题')).closest('article')!;
+  const card = (await screen.findByText('负责人提出整合待处理问题')).closest<HTMLElement>('.office-event-card')!;
   expect(within(card).getByText('主工作区有未提交改动')).toBeTruthy();
   expect(within(card).getByText('成果已验收，暂时无法合入主工作区')).toBeTruthy();
   expect(within(card).getByText('等待你处理')).toBeTruthy();
@@ -1173,14 +1212,14 @@ test.each([false, true])('a terminal integration clears stale lead activity and 
   vi.mocked(api.tasks.detail).mockImplementation(() => ok({ ...task, bossStatus: 'running', isRunning: true, executions: task.executions.map((entry) => entry.isPrimary ? { ...entry, status: 'failed', startedAt: '2026-10-10T00:00:00Z', finishedAt: '2026-10-10T00:03:00Z' } : entry), workItems: [{ ...worker, status: workerRunning ? 'running' : 'accepted', isRunning: workerRunning }], timeline: [{ eventId: 8, type: 'integration_failed', executionId: 'boss-a', createdAt: '2026-10-10T00:03:00Z', payload: { error: '验证已结束，整合未完成' } }, blocked] }));
   vi.mocked(api.tasks.history).mockImplementation(() => ok({ messages: [history[1], { ...history[1], id: 'worker-live', executionId: 'worker-a', roleInTask: 'worker', content: '员工仍在处理接口' }], errors: [] }));
   open('/office/task-a');
-  const oldLead = (await screen.findByText('新 Agent 继续同一任务')).closest('article')!;
+  const oldLead = (await screen.findByText('新 Agent 继续同一任务')).closest<HTMLElement>('.aui-office-message')!;
   expect(within(oldLead).queryByLabelText('执行中的 Agent')).toBeNull();
   expect(screen.queryAllByLabelText('执行中的 Agent')).toHaveLength(workerRunning ? 1 : 0);
   expect((await teamRole('Boss')).closest('.office-workspace-lead')?.querySelector('.office-workspace-state')?.textContent).toContain('等待你处理');
   await showWorkspace('讨论');
   expect(document.querySelector('.office-header-title small')?.textContent).toContain('等待你处理');
   expect(screen.queryByRole('alert', { name: '任务状态' })).toBeNull();
-  if (workerRunning) expect(within((screen.getByText('员工仍在处理接口')).closest('article')!).getByRole('button', { name: '停止' })).toBeTruthy();
+  if (workerRunning) expect(within((screen.getByText('员工仍在处理接口')).closest<HTMLElement>('.aui-office-message')!).getByRole('button', { name: '停止' })).toBeTruthy();
   else expect(screen.queryByRole('button', { name: '停止当前角色' })).toBeNull();
 });
 
@@ -1202,7 +1241,7 @@ test('a disconnected native verification is shown as uncertain and still queues 
 test('a new owner run after a failure has its own activity without decorating the historical validation reply', async () => {
   vi.mocked(api.tasks.detail).mockImplementation(() => ok({ ...task, bossStatus: 'running', isRunning: true, executions: task.executions.map((entry) => entry.isPrimary ? { ...entry, status: 'running', startedAt: '2026-10-10T00:04:00Z', finishedAt: null } : entry), workItems: [], timeline: [{ eventId: 8, type: 'integration_failed', executionId: 'boss-a', createdAt: '2026-10-10T00:03:00Z', payload: { error: '上次验证失败' } }, { eventId: 9, type: 'integration_coordination_started', executionId: 'boss-a', createdAt: '2026-10-10T00:04:00Z', payload: { message: '新的协调执行已开始' } }] }));
   open('/office/task-a');
-  const oldLead = (await screen.findByText('新 Agent 继续同一任务')).closest('article')!;
+  const oldLead = (await screen.findByText('新 Agent 继续同一任务')).closest<HTMLElement>('.aui-office-message')!;
   expect(within(oldLead).queryByLabelText('执行中的 Agent')).toBeNull();
   expect(screen.getByLabelText('执行中的 Agent')).toBeTruthy();
   expect(screen.getByRole('button', { name: '停止当前角色' })).toBeTruthy();
@@ -1284,7 +1323,7 @@ test('delivered work shows its summary and checks on the chat delivery card, and
   vi.mocked(api.tasks.detail).mockImplementation(() => ok({ ...task, workItems: [{ ...worker, status: 'delivered', isRunning: false, delivery: { summary: '登录接口已完成', files: 'server/login.ts', tests: '接口测试 8 项通过', risks: '需接入线上认证', blockers: null } }], timeline: [{ eventId: 2, type: 'work_item_delivered', executionId: 'worker-a', workItemId: 'work-a', createdAt: '2026-10-10T00:02:00Z', payload: {} }] }));
   vi.mocked(api.tasks.history).mockImplementation(() => ok({ messages: [...history, { ...history[1], id: 'thinking', kind: 'thinking', content: '临时推理不是交付' }, { ...history[1], id: 'tool', kind: 'tool_result', content: '临时工具结果不是交付' }], errors: [] }));
   open('/office/task-a');
-  const card = (await screen.findByText('提交交付')).closest('.office-event-card') as HTMLElement;
+  const card = (await screen.findByText('提交交付')).closest<HTMLElement>('.office-event-card') as HTMLElement;
   expect(within(card).getByText('登录接口已完成')).toBeTruthy();
   expect(card.textContent).toContain('server/login.ts');
   expect(card.textContent).toContain('接口测试 8 项通过');
@@ -1341,7 +1380,7 @@ test('creating a new task directly enters the conversation room without manual a
   // Directly enters the chat interface without opening an Agent configuration dialog
   expect(screen.queryByRole('dialog')).toBeNull();
   expect(screen.getByTestId('path').textContent).toBe('/office/new');
-  expect(await screen.findByText('交给我来做')).toBeTruthy();
+  expect(await screen.findByRole('heading', { name: '今天，一起完成什么？' })).toBeTruthy();
 
   // Type task description and send
   const composer = screen.getByPlaceholderText(/描述任务/);
@@ -1469,7 +1508,7 @@ test('messages of different kinds display role badges and differentiated styling
   open('/office/task-a');
   await screen.findByText('新 Agent 继续同一任务');
 
-  const bossArticle = screen.getByText('新 Agent 继续同一任务').closest('article')!;
+  const bossArticle = screen.getByText('新 Agent 继续同一任务').closest<HTMLElement>('.aui-office-message')!;
   expect(bossArticle.getAttribute('data-role-kind')).toBe('boss');
   expect(within(bossArticle).getByText('统筹')).toBeTruthy();
 
@@ -1478,8 +1517,8 @@ test('messages of different kinds display role badges and differentiated styling
   fireEvent.change(input, { target: { value: '请尽快修复' } });
   fireEvent.click(screen.getByRole('button', { name: /发送/ }));
 
-  const userArticle = (await screen.findByText('请尽快修复')).closest('article')!;
-  expect(userArticle.className).toBe('office-chat-row user');
+  const userArticle = (await screen.findByText('请尽快修复')).closest<HTMLElement>('.aui-office-message')!;
+  expect(userArticle.getAttribute('data-role')).toBe('user');
   expect(userArticle.getAttribute('data-role-kind')).toBe('user');
   expect(within(userArticle).getByText('我')).toBeTruthy();
   expect(within(userArticle).queryByText(/老板指令/)).toBeNull();
@@ -1561,14 +1600,14 @@ test.each([1280, 390])('role status and orphan work records remain independent o
   try {
     const { container } = open();
     const status = await screen.findByText('正在评估目标并分配人员');
-    const row = status.closest('.office-chat-row') as HTMLElement;
+    const row = status.closest<HTMLElement>('.aui-office-message') as HTMLElement;
     expect(within(row).getByText('负责人')).toBeTruthy();
     expect(row.querySelector('time')).not.toBeNull();
     expect(within(row).getByRole('button', { name: '停止' })).toBeTruthy();
     expect(within(row).getByLabelText('执行中的 Agent').textContent).toContain('正在分析需求并安排角色');
     const records = screen.getByLabelText('展开工作记录');
-    expect(records.closest('.office-chat-row')?.textContent).toContain('执行成员');
-    expect(container.querySelector('.office-chat-row.user .office-message-activity')).toBeNull();
+    expect(records.closest<HTMLElement>('.aui-office-message')?.textContent).toContain('执行成员');
+    expect(container.querySelector('.aui-office-message[data-role="user"] .office-message-activity')).toBeNull();
     expect(container.querySelector('.office-team-workspace')).toBeNull();
     await showWorkspace('动态');
     expect(within(screen.getByRole('dialog', { name: 'Agent 工作区' })).queryByText('开始处理')).toBeNull();
@@ -1601,11 +1640,11 @@ test.each([1280, 390])('QA: %s px has no global status bar and every status belo
   try {
     const { container } = open();
     const status = (await screen.findAllByText('正在评估目标并分配人员'))[0];
-    const statusRow = status.closest('.office-chat-row') as HTMLElement;
+    const statusRow = status.closest<HTMLElement>('.aui-office-message') as HTMLElement;
     expect(statusRow.getAttribute('data-role-kind')).toBe('boss');
     expect(within(statusRow).getByText('负责人')).toBeTruthy();
     expect(within(statusRow).getByLabelText('执行中的 Agent').textContent).toContain('正在分析需求并安排角色');
-    expect(container.querySelector('.office-chat-row.user')?.contains(statusRow)).toBe(false);
+    expect(container.querySelector('.aui-office-message[data-role="user"]')?.contains(statusRow)).toBe(false);
     // The top region only carries alerts/notices; it stays empty during a normal run.
     expect(container.querySelector('.office-status-region')?.textContent).toBe('');
     expect(container.querySelector('[aria-label="任务状态栏"], [aria-label="运行状态"], .office-run-status-bar, .office-global-status-bar')).toBeNull();
@@ -1715,18 +1754,18 @@ test.each([1280, 390])('QA: %s px keeps accepted status in the author stream and
   ], errors: [] }));
   try {
     open();
-    const laterRequest = (await screen.findByText('再补一个边界测试')).closest('article')!;
+    const laterRequest = (await screen.findByText('再补一个边界测试')).closest<HTMLElement>('.aui-office-message')!;
     // Execution records follow their author; a newer request never adopts them.
     expect(laterRequest.querySelector('.office-message-activity')).toBeNull();
     expect(laterRequest.textContent).not.toContain('npm test');
-    const workerReply = (await screen.findByText('接口已完成')).closest('article')!;
+    const workerReply = (await screen.findByText('接口已完成')).closest<HTMLElement>('.aui-office-message')!;
     expect(within(workerReply).getByLabelText('展开工作记录')).toBeTruthy();
     expect(workerReply.textContent).not.toContain('请实现接口');
 
     // The accepted milestone keeps its own author-labelled status message in the activity stream.
     await showWorkspace('动态');
     const accepted = await screen.findByText('通过验收');
-    const card = accepted.closest('.office-event-card') as HTMLElement;
+    const card = accepted.closest<HTMLElement>('.office-event-card') as HTMLElement;
     expect(card.textContent).toContain('后端工程师');
     expect(screen.getAllByText('通过验收')).toHaveLength(1);
   } finally {
@@ -1744,14 +1783,14 @@ test('work records after a newer request get their own author bubble instead of 
     { ...row, id: 'late-tool', executionId: 'worker-a', role: 'assistant', roleInTask: 'worker', authorName: '后端工程师', kind: 'tool_use', toolName: 'shell', toolInput: { command: 'npm test' }, content: undefined, timestamp: '2026-10-10T00:04:00Z' },
   ], errors: [] }));
   open();
-  const olderReply = (await screen.findByText('接口已完成')).closest('article')!;
-  const laterRequest = (await screen.findByText('再补一轮验证')).closest('article')!;
+  const olderReply = (await screen.findByText('接口已完成')).closest<HTMLElement>('.aui-office-message')!;
+  const laterRequest = (await screen.findByText('再补一轮验证')).closest<HTMLElement>('.aui-office-message')!;
   expect(olderReply.querySelector('.office-message-activity')).toBeNull();
   expect(laterRequest.querySelector('.office-message-activity')).toBeNull();
 
   // The trailing record keeps its author and appears after the request it answers.
-  const trailing = (await screen.findByText('执行工作记录')).closest('article')!;
-  expect(trailing.querySelector('.office-chat-author strong')?.textContent).toBe('后端工程师');
+  const trailing = (await screen.findByText('执行工作记录')).closest<HTMLElement>('.aui-office-message')!;
+  expect(trailing.querySelector('.aui-office-message-name')?.textContent).toBe('后端工程师');
   expect(within(trailing).getByLabelText('展开工作记录')).toBeTruthy();
   expect(laterRequest.compareDocumentPosition(trailing) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, expect, test, vi } from 'vitest';
 
 import { OfficeComposer } from '@/modules/agent-office/OfficeComposer';
@@ -61,6 +61,7 @@ test('send waits for pending upload and removed pending attachments never return
   const send = vi.fn().mockResolvedValue(true);
   render(<Draft send={send} />);
   fireEvent.change(screen.getByLabelText('选择附件'), { target: { files: [new File(['x'], 'pending.txt')] } });
+  await screen.findByText('上传中…');
   expect((screen.getByRole('button', { name: '发送' }) as HTMLButtonElement).disabled).toBe(true);
   fireEvent.click(screen.getByRole('button', { name: '移除 pending.txt' }));
   finish(new Response(JSON.stringify({ attachments: [{ path: '/assets/pending.txt' }] })));
@@ -145,7 +146,7 @@ test('the send action stays visible while optional tools stay in the add menu', 
   expect(screen.getByLabelText('添加内容与选项').closest('details')?.open).toBe(false);
   fireEvent.click(screen.getByLabelText('添加内容与选项'));
   expect(screen.getByRole('button', { name: '添加附件' })).toBeTruthy();
-  expect(screen.getByText('自动分工').closest('.office-composer-add-options')).not.toBeNull();
+  expect(screen.getByText('自动分工').closest('.aui-office-composer-add-options')).not.toBeNull();
   fireEvent.keyDown(document, { key: 'Escape' });
   expect(screen.getByLabelText('添加内容与选项').closest('details')?.open).toBe(false);
   fireEvent.click(screen.getByLabelText('添加内容与选项'));
@@ -155,4 +156,123 @@ test('the send action stays visible while optional tools stay in the add menu', 
   const bridge = (window as Window & { AgentRemoteBackBridge?: { handleBack: () => boolean } }).AgentRemoteBackBridge;
   expect(bridge?.handleBack()).toBe(true);
   expect(screen.getByLabelText('添加内容与选项').closest('details')?.open).toBe(false);
+});
+
+test('failed sends restore uploaded files ahead of a newer draft and persist the merged text', async () => {
+  const stored = { path: '/assets/draft.txt', name: 'draft.txt', mimeType: 'text/plain' };
+  const upload = vi.spyOn(api.assets, 'uploadFiles').mockResolvedValue(new Response(JSON.stringify({ attachments: [stored] })));
+  let finish: (accepted: boolean) => void = () => {};
+  const send = vi.fn().mockImplementationOnce(() => new Promise<boolean>((resolve) => { finish = resolve; })).mockResolvedValueOnce(true);
+  function RetainedDraft() {
+    // Mirrors the office's persisted draft, which must include text returned by the runtime.
+    const [value, setValue] = useState('原始问题');
+    return <><OfficeComposer value={value} onChange={setValue} onSend={async (content, attachments) => {
+      const accepted = await send(content, attachments);
+      if (accepted) setValue((current) => current === content ? '' : current);
+      return accepted;
+    }} /><output aria-label="已保存草稿">{value}</output></>;
+  }
+  render(<RetainedDraft />);
+  fireEvent.change(screen.getByLabelText('选择附件'), { target: { files: [new File(['x'], 'draft.txt')] } });
+  await screen.findByText('已上传');
+  fireEvent.click(screen.getByRole('button', { name: '发送' }));
+  await waitFor(() => expect(send).toHaveBeenCalledWith('原始问题', [stored]));
+  expect((screen.getByLabelText('消息内容') as HTMLTextAreaElement).value).toBe('');
+  fireEvent.change(screen.getByLabelText('消息内容'), { target: { value: '接着输入的新要求' } });
+  await act(async () => finish(false));
+  await waitFor(() => expect((screen.getByLabelText('消息内容') as HTMLTextAreaElement).value).toBe('原始问题\n接着输入的新要求'));
+  expect(screen.getByLabelText('已保存草稿').textContent).toBe('原始问题\n接着输入的新要求');
+  expect(screen.getByText('draft.txt')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: '发送' }));
+  await waitFor(() => expect(send).toHaveBeenLastCalledWith('原始问题\n接着输入的新要求', [stored]));
+  await waitFor(() => expect(screen.queryByText('draft.txt')).toBeNull());
+  expect(upload).toHaveBeenCalledOnce();
+});
+
+test('an accepted send preserves text entered while its request was pending', async () => {
+  let finish: (accepted: boolean) => void = () => {};
+  const send = vi.fn(() => new Promise<boolean>((resolve) => { finish = resolve; }));
+  function RetainedDraft() {
+    // Office clears only the submitted draft, keeping any subsequent typing.
+    const [value, setValue] = useState('已发送问题');
+    return <OfficeComposer value={value} onChange={setValue} onSend={async (content) => {
+      const accepted = await send();
+      if (accepted) setValue((current) => current === content ? '' : current);
+      return accepted;
+    }} />;
+  }
+  render(<RetainedDraft />);
+  fireEvent.click(screen.getByRole('button', { name: '发送' }));
+  await waitFor(() => expect(send).toHaveBeenCalledOnce());
+  fireEvent.change(screen.getByLabelText('消息内容'), { target: { value: '下一条问题' } });
+  await act(async () => finish(true));
+  await waitFor(() => expect((screen.getByRole('button', { name: '发送' }) as HTMLButtonElement).disabled).toBe(false));
+  expect((screen.getByLabelText('消息内容') as HTMLTextAreaElement).value).toBe('下一条问题');
+});
+
+test('server queue and keyboard steering remain available during a running task', async () => {
+  const send = vi.fn().mockResolvedValue(false);
+  function RunningDraft() {
+    // Keeps the editable server-task draft while queue/steer calls are rejected.
+    const [value, setValue] = useState('调整配色');
+    return <OfficeComposer value={value} onChange={setValue} onSend={send} runningTargets={[{ id: 'designer', label: '设计师', animalId: null, agent: 'claude', workItemId: 'work-1', running: true }]} />;
+  }
+  render(<RunningDraft />);
+  fireEvent.click(screen.getByRole('button', { name: '加入队列' }));
+  await waitFor(() => expect(send).toHaveBeenCalledWith('调整配色', [], { mode: 'queue' }));
+  await waitFor(() => expect((screen.getByLabelText('消息内容') as HTMLTextAreaElement).value).toBe('调整配色'));
+  await waitFor(() => expect((screen.getByRole('button', { name: '引导执行' }) as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.keyDown(screen.getByLabelText('消息内容'), { key: 'Enter' });
+  fireEvent.keyDown(screen.getByLabelText('消息内容'), { key: 'Enter', ctrlKey: true, isComposing: true });
+  expect(send).toHaveBeenCalledOnce();
+  fireEvent.keyDown(screen.getByLabelText('消息内容'), { key: 'Enter', metaKey: true });
+  await waitFor(() => expect(send).toHaveBeenLastCalledWith('调整配色', [], { mode: 'steer' }));
+  expect(send).toHaveBeenCalledTimes(2);
+});
+
+test('history polling preserves the composer draft and uploaded attachment', async () => {
+  const stored = { path: '/assets/poll.txt', name: 'poll.txt', mimeType: 'text/plain' };
+  const upload = vi.spyOn(api.assets, 'uploadFiles').mockResolvedValue(new Response(JSON.stringify({ attachments: [stored] })));
+  const onChange = vi.fn();
+  const send = vi.fn().mockResolvedValue(false);
+  const props = { value: '刷新期间保留', onChange, onSend: send };
+  const view = render(<OfficeComposer {...props} threadMessages={[]} />);
+  fireEvent.change(screen.getByLabelText('选择附件'), { target: { files: [new File(['x'], 'poll.txt')] } });
+  await screen.findByText('已上传');
+  view.rerender(<OfficeComposer {...props} threadMessages={[{ id: 'reply-1', role: 'assistant', content: [{ type: 'text', text: '正在检查' }] }]} />);
+  expect((screen.getByLabelText('消息内容') as HTMLTextAreaElement).value).toBe('刷新期间保留');
+  expect(screen.getByText('poll.txt')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: '发送' }));
+  await waitFor(() => expect(send).toHaveBeenCalledWith('刷新期间保留', [stored]));
+  expect(upload).toHaveBeenCalledOnce();
+});
+
+test('removing a pending image releases its preview even if the upload later fails', async () => {
+  let fail: (error: Error) => void = () => {};
+  vi.spyOn(api.assets, 'uploadFiles').mockImplementation(() => new Promise((_resolve, reject) => { fail = reject; }));
+  const send = vi.fn().mockResolvedValue(false);
+  render(<Draft send={send} />);
+  fireEvent.change(screen.getByLabelText('选择图片'), { target: { files: [new File(['png'], 'removed.png', { type: 'image/png' })] } });
+  await screen.findByText('上传中…');
+  fireEvent.click(screen.getByRole('button', { name: '移除 removed.png' }));
+  await act(async () => fail(new Error('迟到的上传失败')));
+  expect(screen.queryByText('removed.png')).toBeNull();
+  expect(screen.queryByText('迟到的上传失败')).toBeNull();
+  expect(URL.revokeObjectURL).toHaveBeenCalledExactlyOnceWith('blob:preview');
+  fireEvent.click(screen.getByRole('button', { name: '发送' }));
+  await waitFor(() => expect(send).toHaveBeenCalledWith('检查附件', []));
+});
+
+test('mention selection takes precedence over the keyboard send shortcut', async () => {
+  const send = vi.fn();
+  function MentionDraft() {
+    // Tracks the mention inserted through the real assistant-ui input.
+    const [value, setValue] = useState('');
+    return <OfficeComposer value={value} onChange={setValue} onSend={send} mentions={[{ id: 'designer', label: '设计师', animalId: null, agent: 'claude', workItemId: null, running: false }]} />;
+  }
+  render(<MentionDraft />);
+  fireEvent.change(screen.getByLabelText('消息内容'), { target: { value: '@设' } });
+  fireEvent.keyDown(screen.getByLabelText('消息内容'), { key: 'Enter', ctrlKey: true });
+  await waitFor(() => expect((screen.getByLabelText('消息内容') as HTMLTextAreaElement).value).toBe('@设计师 '));
+  expect(send).not.toHaveBeenCalled();
 });
