@@ -53,7 +53,9 @@ const renderRow = (transcriptMissing: boolean) => {
     }),
   );
 
-  return container.querySelector('[role="img"]');
+  // Every row also carries its agent's logo, which is an image too; the
+  // missing-history marker is the one with the tooltip label.
+  return container.querySelector('[role="img"][aria-label="tooltips.missingTranscriptIndicator"]');
 };
 
 test('a session whose transcript is gone shows the missing-history marker', () => {

@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { ChevronDown, Plus } from "lucide-react";
 import { Trans, useTranslation } from "react-i18next";
 
@@ -25,7 +25,8 @@ import {
 import ModelGroupList, { type ModelGroup } from "@/modules/chat/composer/ModelGroupList";
 import ModelLibraryPanel from "@/modules/chat/modals/ModelLibraryPanel";
 import { groupOpenCodeModels } from '@/shared/utils';
-import { writeSelectedProvider, writeSidebarProvider } from '@/shared/selectedProvider';
+import { readEnabledProviders, writeSelectedProvider } from '@/shared/selectedProvider';
+import { subscribeToUserPreferences } from '@/shared/userSettings';
 
 const PROVIDER_META: { id: LLMProvider; name: string }[] = [
   { id: "claude", name: "Anthropic" },
@@ -109,6 +110,10 @@ export default function ProviderSelectionEmptyState({
   const { t } = useTranslation("chat");
   const [dialogOpen, setDialogOpen] = useState(false);
   const [modelLibraryOpen, setModelLibraryOpen] = useState(false);
+  // Settings decides which agents a new conversation may start on.
+  const [enabledProviders, setEnabledProviders] = useState(readEnabledProviders);
+
+  useEffect(() => subscribeToUserPreferences(() => setEnabledProviders(readEnabledProviders())), []);
 
   const [modelSearch, setModelSearch] = useState("");
 
@@ -128,7 +133,7 @@ export default function ProviderSelectionEmptyState({
 
   /** Separate Go and Zen branches while retaining the shared OpenCode runtime. */
   const visibleProviderGroups = useMemo<ModelGroup[]>(
-    () => PROVIDER_META.flatMap((meta) => {
+    () => PROVIDER_META.filter((meta) => enabledProviders.includes(meta.id)).flatMap((meta) => {
       const models = providerModelCatalog[meta.id]?.OPTIONS ?? [];
       if (meta.id !== 'opencode' || models.length === 0) {
         return [{ key: meta.id, provider: meta.id, name: meta.name, models }];
@@ -140,7 +145,7 @@ export default function ProviderSelectionEmptyState({
         models: group.options,
       }));
     }),
-    [providerModelCatalog],
+    [enabledProviders, providerModelCatalog],
   );
 
   const nextTaskPrompt = t("tasks.nextTaskPrompt", {
@@ -161,9 +166,6 @@ export default function ProviderSelectionEmptyState({
     (providerId: LLMProvider, modelValue: string) => {
       setProvider(providerId);
       writeSelectedProvider(providerId);
-      // The sidebar's agent tab tracks the chosen agent, so the list stays on
-      // the agent this new chat will run with.
-      writeSidebarProvider(providerId);
       setProviderModel(providerId, modelValue);
       setPickerOpen(false);
       setTimeout(() => textareaRef.current?.focus(), 100);

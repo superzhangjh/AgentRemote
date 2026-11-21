@@ -4,6 +4,9 @@ import { useTranslation } from 'react-i18next';
 
 import { Badge, Button, LLMProviderLogo } from '@/shared/ui';
 import { api } from '@/shared/api';
+import { readEnabledProviders, writeEnabledProviders } from '@/shared/selectedProvider';
+import { subscribeToUserPreferences } from '@/shared/userSettings';
+import SettingsToggle from '@/modules/settings/SettingsToggle';
 import type { AgentProvider, ProviderAuthStatus, ProviderCredentials } from '@/shared/types';
 
 type AccountContentProps = {
@@ -100,6 +103,26 @@ export default function AccountContent({ agent, authStatus, onLogin }: AccountCo
   // Inline result of the last key action.
   const [keyError, setKeyError] = useState<string | null>(null);
   const [keyNotice, setKeyNotice] = useState<string | null>(null);
+  // Whether chat may offer this agent; follows the shared preference so the
+  // toggle and every other picker stay in sync.
+  const [agentEnabled, setAgentEnabled] = useState(() => readEnabledProviders().includes(agent));
+
+  useEffect(() => subscribeToUserPreferences(() => {
+    setAgentEnabled(readEnabledProviders().includes(agent));
+  }), [agent]);
+
+  const enabledProviders = readEnabledProviders();
+  const canDisable = !agentEnabled || enabledProviders.length > 1;
+  const toggleAgentEnabled = (next: boolean) => {
+    const enabled = readEnabledProviders();
+    if (next) {
+      writeEnabledProviders([...enabled, agent]);
+      return;
+    }
+    // Keep one agent available so new conversations always have a runtime.
+    if (enabled.length <= 1) return;
+    writeEnabledProviders(enabled.filter((provider) => provider !== agent));
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -176,6 +199,22 @@ export default function AccountContent({ agent, authStatus, onLogin }: AccountCo
             })}
           </p>
         </div>
+      </div>
+
+      <div className="flex items-start justify-between gap-4 rounded-lg border border-border p-4">
+        <div className="min-w-0">
+          <div className="font-medium text-foreground">在对话中使用此 Agent</div>
+          <p className="mt-1 text-sm text-muted-foreground">
+            启用后会出现在新建对话和对话内的 Agent 切换中；已有关联会话仍保留在项目下。
+          </p>
+          {!canDisable && <p className="mt-1 text-xs text-muted-foreground">至少保留一个已启用的 Agent。</p>}
+        </div>
+        <SettingsToggle
+          checked={agentEnabled}
+          onChange={toggleAgentEnabled}
+          ariaLabel={`启用 ${config.name}`}
+          disabled={!canDisable}
+        />
       </div>
 
       <div className={`${config.bgClass} border ${config.borderClass} rounded-lg p-4`}>

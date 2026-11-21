@@ -14,6 +14,9 @@ const previousHome = process.env.HOME;
 const previousUserProfile = process.env.USERPROFILE;
 process.env.HOME = fixtureHome;
 process.env.USERPROFILE = fixtureHome;
+// These tests assert on every scan; disable the production throttle that makes
+// repeated sidebar polls reuse the previous index.
+process.env.SESSION_SYNC_MIN_INTERVAL_MS = '0';
 
 const { sessionSynchronizerService } = await import(
   '@/modules/providers/services/session-synchronizer.service.js'

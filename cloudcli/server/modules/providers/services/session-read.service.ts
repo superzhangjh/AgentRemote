@@ -57,6 +57,21 @@ export const sessionReadService = {
   },
 
   /**
+   * Records one read instant for several sessions at once.
+   *
+   * Used by the sidebar's project-wide "mark all read" action, which resolves
+   * the project's full session set on the server rather than only the rows the
+   * client has paged in. Duplicate ids are collapsed before the write.
+   */
+  markSessionsRead(userId: number, sessionIds: readonly string[]): void {
+    sessionReadStatesDb.markReadMany(
+      userId,
+      [...new Set(sessionIds)],
+      new Date().toISOString(),
+    );
+  },
+
+  /**
    * Copies `hasUnread` onto each item by comparing its activity to the user's
    * read markers. Returns new objects so React state comparisons stay by value;
    * IDs are collected first so one query covers the whole page.

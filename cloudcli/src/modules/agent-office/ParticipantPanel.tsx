@@ -11,6 +11,7 @@ import { Markdown } from '@/modules/chat';
 import { roleDisplayName } from '@/shared/utils';
 import type { AgentRequirement, CredentialProfile, TaskApproval, TaskDefaultAgent, TaskView, WorkItemChangesView, WorkItemRunView, WorkItemView } from '@/shared/types';
 import { RoleAgentConfigDialog } from '@/modules/agent-office/modals/RoleAgentConfigDialog';
+import { confirmStopExecution } from '@/modules/agent-office/utils/stopExecutionConfirmation';
 import { RoleDisciplinePriority, DisciplineChip } from '@/modules/agent-office/RoleDisciplinePriority';
 import '@/modules/agent-office/approval.css';
 
@@ -228,7 +229,7 @@ export function ParticipantPanel({
           {executionId && <Link className="office-link" to={`/session/${encodeURIComponent(executionId)}?provider=${provider}`}>打开完整对话与工具活动 ↗</Link>}
         </section>}
       </div>
-      <footer>{worker ? <button disabled={disabled || !worker.isRunning} onClick={() => { void act(() => api.tasks.stopWorkItem(worker.workItemId), '已停止此员工，其他员工继续执行'); }}>停止员工</button> : <button disabled={disabled || !isRunning} onClick={() => { if (executionId) void act(() => api.tasks.stopBoss(task.taskId, executionId), `已请求停止${leadName}`); }}>停止{leadName}</button>}</footer>
+      <footer>{worker ? <button disabled={disabled || !worker.isRunning} onClick={() => { void (async () => { if (!(await confirmStopExecution('role', roleDisplayName(role, worker.title)))) return; await act(() => api.tasks.stopWorkItem(worker.workItemId), '已停止此员工，其他员工继续执行'); })(); }}>停止员工</button> : <button disabled={disabled || !isRunning} onClick={() => { void (async () => { if (!executionId || !(await confirmStopExecution('role', leadName))) return; await act(() => api.tasks.stopBoss(task.taskId, executionId), `已请求停止${leadName}`); })(); }}>停止{leadName}</button>}</footer>
     </DialogContent>
   </Dialog>
   {roleConfigOpen && role && (

@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
-import { appendFile, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
 import { closeConnection, initializeDatabase, projectsDb, sessionsDb } from '@/modules/database/index.js';
+import { codexAppServer } from '@/modules/providers/list/codex/codex-app-server.client.js';
 import { sessionsService } from '@/modules/providers/services/sessions.service.js';
 
 async function withIsolatedDatabase(runTest: () => void | Promise<void>): Promise<void> {
@@ -125,6 +126,7 @@ test('recent sessions map project metadata and preserve database pagination', { 
       '2026-08-01T11:00:00.000Z',
     );
     projectsDb.updateCustomProjectName('/tmp/recent-project', 'Recent Project');
+    sessionsDb.setLastRunOutcome('newer-session', 'error');
 
     const project = projectsDb.getProjectPath('/tmp/recent-project');
     const page = await sessionsService.listRecentSessions(1, 0);
@@ -137,6 +139,7 @@ test('recent sessions map project metadata and preserve database pagination', { 
         projectDisplayName: 'Recent Project',
         sessionTitle: 'Newer conversation',
         lastActivity: '2026-08-01T11:00:00.000Z',
+        lastRunOutcome: 'error',
       }],
       total: 2,
       hasMore: true,
@@ -298,5 +301,34 @@ test('handing off a session with no conversation is refused', { concurrency: fal
       ),
       (error: unknown) => (error as { code?: string }).code === 'HANDOFF_EMPTY_SESSION',
     );
+  });
+});
+
+test('an old interrupted Codex rollout stops reporting as running', { concurrency: false }, async () => {
+  await withIsolatedDatabase(async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), 'codex-rollout-'));
+    const originalActivity = codexAppServer.getThreadActivity;
+    try {
+      const stalePath = path.join(directory, 'stale.jsonl');
+      const freshPath = path.join(directory, 'fresh.jsonl');
+      const line = `${JSON.stringify({ type: 'event_msg', payload: { type: 'task_started' } })}\n`;
+      await writeFile(stalePath, line);
+      await writeFile(freshPath, line);
+      // Older than the activity TTL: task_started alone no longer proves a live turn.
+      const staleTime = new Date(Date.now() - 2 * 60 * 60 * 1000);
+      await utimes(stalePath, staleTime, staleTime);
+
+      const staleSessionId = sessionsDb.createSession('native-stale', 'codex', '/tmp/codex-project', 'Stale', undefined, undefined, stalePath);
+      const freshSessionId = sessionsDb.createSession('native-fresh', 'codex', '/tmp/codex-project', 'Fresh', undefined, undefined, freshPath);
+
+      // The app-server is the fallback once the transcript is too old to be proof.
+      codexAppServer.getThreadActivity = async () => false;
+
+      assert.equal(await sessionsService.isExternalCodexSessionRunning(staleSessionId), false);
+      assert.equal(await sessionsService.isExternalCodexSessionRunning(freshSessionId), true);
+    } finally {
+      codexAppServer.getThreadActivity = originalActivity;
+      await rm(directory, { recursive: true, force: true });
+    }
   });
 });

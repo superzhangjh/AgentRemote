@@ -39,7 +39,17 @@ async function buildSessionUpsertedEvent(
   }
 
   const projectPath = row.project_path;
+  if (projectPath && projectsDb.isProjectPathDeleted(projectPath)) {
+    // A permanently deleted project must stay out of the sidebar even if a
+    // provider re-indexes one of its transcripts before the next list fetch.
+    return null;
+  }
   const project = projectPath ? projectsDb.getProjectPath(projectPath) : null;
+  if (project?.isArchived) {
+    // Archiving hides the whole project. A live transcript update inside it
+    // must not put the project back into the sidebar before the next list fetch.
+    return null;
+  }
   const displayName = project?.custom_project_name?.trim()
     ? project.custom_project_name
     : await generateDisplayName(path.basename(projectPath ?? '') || (projectPath ?? ''), projectPath);

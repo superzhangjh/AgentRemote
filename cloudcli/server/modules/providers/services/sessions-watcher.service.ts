@@ -12,6 +12,7 @@ import {
   broadcastSessionUpsertedBatch,
   chatRunRegistry,
   isExternalSessionBusy,
+  listExternalBusySessions,
   setExternalSessionActivity,
 } from '@/modules/websocket/index.js';
 import type { LLMProvider } from '@/shared/types.js';
@@ -75,6 +76,8 @@ const PROJECTS_UPDATE_DEBOUNCE_MS = 500;
 const PROJECTS_UPDATE_MAX_WAIT_MS = 2_000;
 
 const watchers: FSWatcher[] = [];
+/** Re-checks externally owned Codex turns so a missed completion cannot leave a row spinning forever. */
+let externalCodexActivityTimer: ReturnType<typeof setInterval> | null = null;
 
 type PendingWatcherUpdate = {
   providers: Set<LLMProvider>;
@@ -270,6 +273,54 @@ async function onUpdate(
   }
 }
 
+type PendingFileSync = {
+  running: boolean;
+  /** Event type observed while a sync was running; drives one trailing rerun. */
+  queuedEventType: WatcherEventType | null;
+};
+
+const fileSyncStates = new Map<string, PendingFileSync>();
+
+/**
+ * Serializes and coalesces watcher-driven synchronization per provider file.
+ *
+ * OpenCode rewrites its WAL continuously while a turn streams, so the same
+ * `opencode.db-wal` path delivers many change events per second. Running a
+ * full `synchronizeFile` pass for each event saturated the main thread and the
+ * provider HTTP APIs, which in turn starved every chat request. At most one
+ * sync runs per file, with one trailing rerun when changes arrived while it was
+ * busy, so the final state is still indexed.
+ */
+function scheduleFileSynchronization(
+  eventType: WatcherEventType,
+  filePath: string,
+  provider: LLMProvider,
+): void {
+  const key = `${provider}:${filePath}`;
+  const existing = fileSyncStates.get(key);
+  if (existing?.running) {
+    existing.queuedEventType = eventType;
+    return;
+  }
+
+  const state: PendingFileSync = { running: true, queuedEventType: null };
+  fileSyncStates.set(key, state);
+
+  void (async () => {
+    let nextEventType: WatcherEventType | null = eventType;
+    try {
+      while (nextEventType) {
+        state.queuedEventType = null;
+        await onUpdate(nextEventType, filePath, provider);
+        nextEventType = state.queuedEventType;
+      }
+    } finally {
+      state.running = false;
+      fileSyncStates.delete(key);
+    }
+  })();
+}
+
 /**
  * Starts provider filesystem watchers and performs initial DB synchronization.
  */
@@ -312,10 +363,10 @@ export async function initializeSessionsWatcher(): Promise<void> {
 
       watcher
         .on('add', (filePath: string) => {
-          void onUpdate('add', filePath, provider);
+          scheduleFileSynchronization('add', filePath, provider);
         })
         .on('change', (filePath: string) => {
-          void onUpdate('change', filePath, provider);
+          scheduleFileSynchronization('change', filePath, provider);
         })
         .on('error', (error: unknown) => {
           const message = error instanceof Error ? error.message : String(error);
@@ -331,6 +382,26 @@ export async function initializeSessionsWatcher(): Promise<void> {
       });
     }
   }
+
+  // A Codex process can disappear without writing `task_complete`, and a
+  // coalesced watcher update can miss the final change. Re-check only the
+  // sessions currently marked externally busy so stale activity clears without
+  // walking every transcript.
+  if (externalCodexActivityTimer) {
+    clearInterval(externalCodexActivityTimer);
+  }
+  externalCodexActivityTimer = setInterval(() => {
+    for (const session of listExternalBusySessions()) {
+      if (session.provider !== 'codex') continue;
+      void syncCodexActivity(session.sessionId, false).catch((error: unknown) => {
+        console.error('Codex activity sweep failed', {
+          sessionId: session.sessionId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      });
+    }
+  }, 60_000);
+  externalCodexActivityTimer.unref?.();
 }
 
 /**
@@ -338,6 +409,10 @@ export async function initializeSessionsWatcher(): Promise<void> {
  */
 export async function closeSessionsWatcher(): Promise<void> {
   clearPendingWatcherFlushTimer();
+  if (externalCodexActivityTimer) {
+    clearInterval(externalCodexActivityTimer);
+    externalCodexActivityTimer = null;
+  }
 
   await Promise.all(
     watchers.map(async (watcher) => {

@@ -5,7 +5,7 @@ import type { FormEvent } from 'react';
 import { beforeEach, test, vi } from 'vitest';
 
 import { useChatComposerState } from '@/modules/chat/hooks/useChatComposerState';
-import { readQueuedMessage, resetChatDrafts, writeQueuedMessage } from '@/shared/chatDrafts';
+import { readQueuedMessage, readQueuedMessages, resetChatDrafts, writeQueuedMessage } from '@/shared/chatDrafts';
 import type { PermissionMode, Project, ProjectSession } from '@/shared/types';
 
 /**
@@ -127,19 +127,86 @@ test('async question answers send regular input while preserving the composer dr
   assert.deepEqual((sendFrames[0] as { options: { attachments: unknown[] } }).options.attachments, []);
 });
 
-test('async answers use the durable queue during a run and never overwrite an existing queued message', async () => {
+test('async answers queue each answer instead of replacing the previous one', async () => {
   const view = renderComposer({ id: 'session-a' }, true);
   act(() => { view.result.current.setInput('Unsent draft'); });
   let accepted = false;
   act(() => { accepted = view.result.current.handleQuestionAnswer('Which target?\nPhone'); });
   assert.equal(accepted, true);
   assert.equal(view.result.current.input, 'Unsent draft');
-  assert.equal(view.result.current.queuedDraft?.content, 'Which target?\nPhone');
+  assert.deepEqual(
+    view.result.current.queuedDrafts.map((draft) => draft.content),
+    ['Which target?\nPhone'],
+  );
   assert.equal(readQueuedMessage('session-a')?.content, 'Which target?\nPhone');
+
   act(() => { accepted = view.result.current.handleQuestionAnswer('Second answer'); });
-  assert.equal(accepted, false);
-  assert.equal(readQueuedMessage('session-a')?.content, 'Which target?\nPhone');
+  assert.equal(accepted, true);
+  assert.deepEqual(
+    view.result.current.queuedDrafts.map((draft) => draft.content),
+    ['Which target?\nPhone', 'Second answer'],
+  );
+  assert.deepEqual(
+    readQueuedMessages('session-a').map((message) => message.content),
+    ['Which target?\nPhone', 'Second answer'],
+  );
   assert.equal(sendFrames.length, 0);
+});
+
+test('queueing two messages keeps both, oldest first', async () => {
+  const view = renderComposer({ id: 'session-a' }, true);
+
+  await act(async () => {
+    view.result.current.setInput('first queued');
+  });
+  await act(async () => {
+    await submit(view);
+  });
+  await act(async () => {
+    view.result.current.setInput('second queued');
+  });
+  await act(async () => {
+    await submit(view);
+  });
+
+  assert.deepEqual(
+    view.result.current.queuedDrafts.map((draft) => draft.content),
+    ['first queued', 'second queued'],
+  );
+  assert.deepEqual(
+    readQueuedMessages('session-a').map((message) => message.content),
+    ['first queued', 'second queued'],
+  );
+});
+
+test('deleting one queued message leaves the ones behind it', async () => {
+  const view = renderComposer({ id: 'session-a' }, true);
+
+  await act(async () => {
+    view.result.current.setInput('first queued');
+  });
+  await act(async () => {
+    await submit(view);
+  });
+  await act(async () => {
+    view.result.current.setInput('second queued');
+  });
+  await act(async () => {
+    await submit(view);
+  });
+
+  await act(async () => {
+    view.result.current.deleteQueuedDraft(0);
+  });
+
+  assert.deepEqual(
+    view.result.current.queuedDrafts.map((draft) => draft.content),
+    ['second queued'],
+  );
+  assert.deepEqual(
+    readQueuedMessages('session-a').map((message) => message.content),
+    ['second queued'],
+  );
 });
 
 test('a mirrored queue the server already dispatched is not written back on mount', async () => {

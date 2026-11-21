@@ -1,9 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ArrowRight, RefreshCw } from 'lucide-react';
 import type { TFunction } from 'i18next';
 
 import { Dialog, DialogContent, DialogTitle, Button, LLMProviderLogo } from '@/shared/ui';
 import { api } from '@/shared/api';
+import { readEnabledProviders } from '@/shared/selectedProvider';
+import { subscribeToUserPreferences } from '@/shared/userSettings';
 import type { LLMProvider, SessionWithProvider } from '@/shared/types';
 import { PROVIDER_LABELS } from '@/modules/sidebar/utils/sidebarProjectFormatting';
 
@@ -50,6 +52,8 @@ type HandoffSessionModalProps = {
   onCancel: () => void;
   /** Called with the created session so the caller can open it. */
   onCompleted: (result: HandoffResult) => void;
+  /** Whether the task-preserving switch mode is offered; the legacy chat only hands off. */
+  allowTaskSwitch?: boolean;
   t: TFunction;
 };
 
@@ -69,6 +73,7 @@ export default function HandoffSessionModal({
   session,
   onCancel,
   onCompleted,
+  allowTaskSwitch = false,
   t,
 }: HandoffSessionModalProps) {
   // Which continuation the user picked; handoff preserves the existing behavior.
@@ -88,6 +93,10 @@ export default function HandoffSessionModal({
   const [isSubmitting, setIsSubmitting] = useState(false);
   // The last request failure, shown inline instead of as an alert.
   const [error, setError] = useState<string | null>(null);
+  // Only agents enabled in Settings > Agents may receive this conversation.
+  const [enabledProviders, setEnabledProviders] = useState(readEnabledProviders);
+
+  useEffect(() => subscribeToUserPreferences(() => setEnabledProviders(readEnabledProviders())), []);
 
   // The caller keys this component on the source session id, so opening a
   // different row remounts it and the previous choice cannot leak across rows.
@@ -95,7 +104,7 @@ export default function HandoffSessionModal({
     return null;
   }
 
-  const targets = HANDOFF_TARGET_ORDER.filter((provider) => provider !== session.__provider);
+  const targets = HANDOFF_TARGET_ORDER.filter((provider) => provider !== session.__provider && enabledProviders.includes(provider));
 
   /**
    * Resolves the OpenCode instance the way a new chat does: the user's saved
@@ -284,31 +293,44 @@ export default function HandoffSessionModal({
               })}
         </p>
 
-        <div className="mx-5 mb-4 flex rounded-lg border border-border bg-muted/30 p-0.5 text-xs">
-          <button
-            type="button"
-            onClick={() => changeMode('handoff')}
-            disabled={isSubmitting}
-            className={`flex-1 rounded-md px-2 py-1.5 transition-colors ${
-              mode === 'handoff' ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground'
-            }`}
-          >
-            {t('handoff.modeHandoff', { defaultValue: '新建会话' })}
-          </button>
-          <button
-            type="button"
-            onClick={() => changeMode('switch')}
-            disabled={isSubmitting}
-            className={`flex-1 rounded-md px-2 py-1.5 transition-colors ${
-              mode === 'switch' ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground'
-            }`}
-          >
-            {t('handoff.modeSwitch', { defaultValue: '同一任务切换' })}
-          </button>
-        </div>
+        <p className="mx-5 mb-3 rounded-lg bg-muted/40 px-3 py-2 text-xs leading-relaxed text-muted-foreground">
+          {t('handoff.sharedRecordsHint', {
+            defaultValue: '交接会带上本项目最近的共享工作记忆与笔记索引，新 Agent 可以接着已有结论继续。',
+          })}
+        </p>
+
+        {allowTaskSwitch && (
+          <div className="mx-5 mb-4 flex rounded-lg border border-border bg-muted/30 p-0.5 text-xs">
+            <button
+              type="button"
+              onClick={() => changeMode('handoff')}
+              disabled={isSubmitting}
+              className={`flex-1 rounded-md px-2 py-1.5 transition-colors ${
+                mode === 'handoff' ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground'
+              }`}
+            >
+              {t('handoff.modeHandoff', { defaultValue: '新建会话' })}
+            </button>
+            <button
+              type="button"
+              onClick={() => changeMode('switch')}
+              disabled={isSubmitting}
+              className={`flex-1 rounded-md px-2 py-1.5 transition-colors ${
+                mode === 'switch' ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground'
+              }`}
+            >
+              {t('handoff.modeSwitch', { defaultValue: '同一任务切换' })}
+            </button>
+          </div>
+        )}
 
         <>
             <div className="flex flex-col gap-2 px-5 pb-4">
+              {!targets.length && (
+                <p className="rounded-lg border border-dashed border-border px-3 py-4 text-center text-xs text-muted-foreground">
+                  请在设置 · Agents 中启用其他 Agent 后再切换。
+                </p>
+              )}
               {targets.map((provider) => (
                 <button
                   key={provider}

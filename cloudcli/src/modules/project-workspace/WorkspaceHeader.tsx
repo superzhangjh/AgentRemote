@@ -9,6 +9,7 @@ import WorkspaceTabs from '@/modules/project-workspace/WorkspaceTabs';
 import WorkspaceTitle from '@/modules/project-workspace/WorkspaceTitle';
 import ConnectionBanner from '@/modules/project-workspace/ConnectionBanner';
 import ContextUsageSummary from '@/modules/project-workspace/ContextUsageSummary';
+import WorkspaceAgentSwitch from '@/modules/project-workspace/WorkspaceAgentSwitch';
 
 type WorkspaceHeaderProps = {
   activeTab: AppTab;
@@ -108,6 +109,7 @@ export default function WorkspaceHeader({
         </div>
 
         <div className="flex min-w-0 items-center gap-2 sm:flex-1">
+          <WorkspaceAgentSwitch selectedSession={selectedSession} />
           <ContextUsageSummary sessionId={selectedSession?.id ?? null} />
           <div className="-mr-3 min-w-0 flex-1 sm:mr-0">
             <div className="relative ml-auto w-fit max-w-full">

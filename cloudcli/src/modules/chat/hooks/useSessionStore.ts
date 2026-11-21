@@ -285,6 +285,24 @@ function findServerTurnRangeByOrdinal(
   return { start, end };
 }
 
+function assistantTextRowsInServerTurn(
+  message: NormalizedMessage,
+  serverMessages: NormalizedMessage[],
+  realtimeMessages: NormalizedMessage[],
+): NormalizedMessage[] {
+  const turnOrdinal = getUserTurnOrdinalBefore(message, serverMessages, realtimeMessages);
+  const turnRange = findServerTurnRangeByOrdinal(serverMessages, turnOrdinal);
+  if (!turnRange) {
+    return [];
+  }
+
+  return serverMessages.slice(turnRange.start + 1, turnRange.end).filter((serverMessage) =>
+    serverMessage.kind === 'text'
+    && serverMessage.role === 'assistant'
+    && Boolean((serverMessage.content || '').trim()),
+  );
+}
+
 function isAssistantTextEchoedInSameTurnOnServer(
   message: NormalizedMessage,
   serverMessages: NormalizedMessage[],
@@ -295,19 +313,50 @@ function isAssistantTextEchoedInSameTurnOnServer(
     return false;
   }
 
-  const turnOrdinal = getUserTurnOrdinalBefore(message, serverMessages, realtimeMessages);
-  const turnRange = findServerTurnRangeByOrdinal(serverMessages, turnOrdinal);
-  if (!turnRange) {
+  return assistantTextRowsInServerTurn(message, serverMessages, realtimeMessages)
+    .some((serverMessage) => (serverMessage.content || '').trim() === assistantText);
+}
+
+/**
+ * Detects one live row that joined several persisted assistant text parts.
+ *
+ * Desktop OpenCode runs used to stream every assistant text part of a turn
+ * through a single accumulator, because their v2 transcript has no step-finish
+ * part to close each message. Once the run ended, the transcript refresh added
+ * the separate persisted rows while the joined live copy stayed unmatched, so
+ * the same paragraphs appeared twice. The joined copy is exactly the
+ * concatenation of two or more contiguous server text rows in its turn.
+ */
+function isAssistantTextConcatenationEchoedOnServer(
+  message: NormalizedMessage,
+  serverMessages: NormalizedMessage[],
+  realtimeMessages: NormalizedMessage[],
+): boolean {
+  const assistantText = (message.content || '').trim();
+  if (!assistantText) {
     return false;
   }
 
-  return serverMessages
-    .slice(turnRange.start + 1, turnRange.end)
-    .some((serverMessage) =>
-      serverMessage.kind === 'text'
-      && serverMessage.role === 'assistant'
-      && (serverMessage.content || '').trim() === assistantText,
-    );
+  const serverTexts = assistantTextRowsInServerTurn(message, serverMessages, realtimeMessages)
+    .map((serverMessage) => serverMessage.content || '');
+  if (serverTexts.length < 2) {
+    return false;
+  }
+
+  for (let start = 0; start < serverTexts.length - 1; start++) {
+    let joined = serverTexts[start];
+    for (let end = start + 1; end < serverTexts.length; end++) {
+      joined += serverTexts[end];
+      if (joined.length > assistantText.length + 32) {
+        break;
+      }
+      if (joined.trim() === assistantText) {
+        return true;
+      }
+    }
+  }
+
+  return false;
 }
 
 /**
@@ -381,7 +430,10 @@ function pruneRealtimeSupersededByServer(
     }
 
     if (message.kind === 'text' && message.role === 'assistant') {
-      if (isAssistantTextEchoedInSameTurnOnServer(message, serverMessages, realtimeMessages)) {
+      if (
+        isAssistantTextEchoedInSameTurnOnServer(message, serverMessages, realtimeMessages)
+        || isAssistantTextConcatenationEchoedOnServer(message, serverMessages, realtimeMessages)
+      ) {
         return false;
       }
       return true;
@@ -401,12 +453,62 @@ function pruneRealtimeSupersededByServer(
   });
 }
 
+/**
+ * Collapse the same user turn written twice by a provider or received through
+ * two reconciliation paths. Unlike a deliberate repeated prompt, these copies
+ * land back-to-back with the same text and attachments and almost the same
+ * timestamp, and no assistant reply separates them.
+ */
+const DUPLICATE_USER_ROW_WINDOW_MS = 3_000;
+
+function userAttachmentSignature(message: NormalizedMessage): string {
+  const images = Array.isArray(message.images) ? message.images : [];
+  const files = Array.isArray(message.files) ? message.files : [];
+  return JSON.stringify({
+    images: images.map((image) => image.path ?? image.name ?? ''),
+    files: files.map((file) => file.path ?? file.name ?? ''),
+  });
+}
+
+function dedupeAdjacentDuplicateUserRows(messages: NormalizedMessage[]): NormalizedMessage[] {
+  const out: NormalizedMessage[] = [];
+  for (const message of messages) {
+    const previous = out[out.length - 1];
+    if (
+      previous
+      && previous.kind === 'text'
+      && message.kind === 'text'
+      && previous.role === 'user'
+      && message.role === 'user'
+      && (previous.content || '').trim() === (message.content || '').trim()
+      && userAttachmentSignature(previous) === userAttachmentSignature(message)
+    ) {
+      const previousTime = readMessageTime(previous);
+      const messageTime = readMessageTime(message);
+      if (
+        previousTime !== null
+        && messageTime !== null
+        && Math.abs(messageTime - previousTime) <= DUPLICATE_USER_ROW_WINDOW_MS
+      ) {
+        continue;
+      }
+    }
+    out.push(message);
+  }
+  return out;
+}
+
+/** Final display projection: assistant echoes first, then duplicate user rows. */
+function dedupeMergedRows(messages: NormalizedMessage[]): NormalizedMessage[] {
+  return dedupeAdjacentDuplicateUserRows(dedupeAdjacentAssistantEchoes(messages));
+}
+
 function computeMerged(server: NormalizedMessage[], realtime: NormalizedMessage[]): NormalizedMessage[] {
   if (realtime.length === 0) {
-    return dedupeAdjacentAssistantEchoes(server);
+    return dedupeMergedRows(server);
   }
   if (server.length === 0) {
-    return dedupeAdjacentAssistantEchoes(realtime);
+    return dedupeMergedRows(realtime);
   }
 
   const serverIds = new Set(server.map((message) => message.id));
@@ -419,7 +521,7 @@ function computeMerged(server: NormalizedMessage[], realtime: NormalizedMessage[
   });
 
   if (extra.length === 0) {
-    return dedupeAdjacentAssistantEchoes(server);
+    return dedupeMergedRows(server);
   }
 
   // Interleave by timestamp so live rows stay with their turn instead of
@@ -430,7 +532,7 @@ function computeMerged(server: NormalizedMessage[], realtime: NormalizedMessage[
     (newest, message) => Math.max(newest, readMessageTime(message) ?? 0),
     0,
   );
-  return dedupeAdjacentAssistantEchoes(
+  return dedupeMergedRows(
     [...server, ...extra].sort(
       (a, b) => readSortTime(a, newestServerTime) - readSortTime(b, newestServerTime),
     ),

@@ -51,6 +51,34 @@ test('clicking a single-select option and submitting records the chosen label', 
   assert.equal((onDecision.mock.calls[0][1] as { allow: boolean }).allow, true);
 });
 
+test('submitting a question locks the button and shows a spinner until the request leaves', () => {
+  const onDecision = vi.fn();
+  render(
+    <AskUserQuestionPanel
+      request={{
+        requestId: 'req-pending',
+        toolName: 'AskUserQuestion',
+        input: {
+          questions: [
+            { question: 'Which language?', options: [{ label: 'TypeScript' }] },
+          ],
+        },
+      }}
+      onDecision={onDecision}
+    />,
+  );
+
+  fireEvent.click(screen.getByText('TypeScript'));
+  const submit = screen.getByRole('button', { name: /submit/i });
+  fireEvent.click(submit);
+  fireEvent.click(submit);
+
+  assert.equal(onDecision.mock.calls.length, 1, 'a double tap must send one decision');
+  assert.equal(submit.getAttribute('aria-busy'), 'true');
+  assert.equal((submit as HTMLButtonElement).disabled, true);
+  assert.ok(submit.querySelector('svg'), 'the pending button shows a spinner');
+});
+
 test('a multi-select question joins multiple clicked labels with ", "', () => {
   const onDecision = vi.fn();
   render(

@@ -9,6 +9,7 @@ import type { LLMProvider, PendingSidebarDeletion, Project, SessionWithProvider,
 import { normalizeProjectForSettings } from '@/modules/sidebar/utils/sidebarProjectFormatting';
 import { ProjectCreationWizard } from '@/modules/project-creation-wizard';
 import BatchDeleteSessionsDialog from '@/modules/sidebar/modals/BatchDeleteSessionsDialog';
+import BatchDeleteProjectsDialog from '@/modules/sidebar/modals/BatchDeleteProjectsDialog';
 import HandoffSessionModal from '@/modules/sidebar/modals/HandoffSessionModal';
 
 type SidebarModalsProps = {
@@ -24,10 +25,11 @@ type SidebarModalsProps = {
   onConfirmDeleteProject: (deleteData?: boolean) => void;
   onConfirmDeleteSession: (hardDelete?: boolean) => void;
   onConfirmBatchDeleteSessions: (sessionIds: string[], hardDelete: boolean) => void;
+  /** Projects listed in the batch project-delete dialog. */
+  projectsForBatchDelete: Project[];
+  onConfirmBatchDeleteProjects: (projectIds: string[], hardDelete: boolean) => void;
   /** Sessions with a run in flight; the batch dialog disables their checkboxes. */
   activeSessions: ReadonlySet<string>;
-  /** The provider the sidebar is listing, so the batch dialog loads the same slice. */
-  selectedProvider: LLMProvider;
   /** The session being handed off to another agent, or null when the picker is closed. */
   handoffSource: SessionWithProvider | null;
   onCancelHandoff: () => void;
@@ -68,8 +70,9 @@ export default function SidebarModals({
   onConfirmDeleteProject,
   onConfirmDeleteSession,
   onConfirmBatchDeleteSessions,
+  projectsForBatchDelete,
+  onConfirmBatchDeleteProjects,
   activeSessions,
-  selectedProvider,
   handoffSource,
   onCancelHandoff,
   onHandoffCompleted,
@@ -216,9 +219,18 @@ export default function SidebarModals({
       {pendingDeletion?.kind === 'batch-sessions' && (
         <BatchDeleteSessionsDialog
           project={pendingDeletion.project}
-          provider={selectedProvider}
           activeSessionIds={activeSessions}
           onConfirm={onConfirmBatchDeleteSessions}
+          onCancel={onCancelDeletion}
+          t={t}
+        />
+      )}
+
+      {pendingDeletion?.kind === 'batch-projects' && (
+        <BatchDeleteProjectsDialog
+          projects={projectsForBatchDelete}
+          activeSessionIds={activeSessions}
+          onConfirm={onConfirmBatchDeleteProjects}
           onCancel={onCancelDeletion}
           t={t}
         />

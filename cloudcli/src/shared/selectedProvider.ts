@@ -16,13 +16,14 @@ import { readUserPreference, writeUserPreference } from '@/shared/userSettings';
  * choice both reaches every reader at once and follows the user between devices.
  */
 
-const PROVIDERS: LLMProvider[] = ['claude', 'cursor', 'codex', 'gemini', 'antigravity', 'opencode'];
+/** Every chat agent the product supports, in the order pickers present them. */
+export const LLM_PROVIDERS: LLMProvider[] = ['claude', 'cursor', 'codex', 'gemini', 'antigravity', 'opencode'];
 
 const DEFAULT_PROVIDER: LLMProvider = 'claude';
 
 export function readSelectedProvider(): LLMProvider {
   const stored = readUserPreference<string | null>('selectedProvider', null);
-  return PROVIDERS.includes(stored as LLMProvider) ? (stored as LLMProvider) : DEFAULT_PROVIDER;
+  return LLM_PROVIDERS.includes(stored as LLMProvider) ? (stored as LLMProvider) : DEFAULT_PROVIDER;
 }
 
 export function writeSelectedProvider(provider: LLMProvider): void {
@@ -30,19 +31,25 @@ export function writeSelectedProvider(provider: LLMProvider): void {
 }
 
 /**
- * The agent whose sessions the sidebar tree currently lists.
+ * Agents the user enabled in Settings > Agents.
  *
- * This is a view-only filter, deliberately separate from `selectedProvider`:
- * the sidebar's agent tabs must be able to show another agent's sessions
- * without switching the open chat or its model. It defaults to the active
- * provider so the tree starts on the agent the user is chatting with.
+ * Disabled agents keep their existing conversations under their project, but do
+ * not appear as handoff targets or in the new-chat picker. An install that has
+ * never opened the enable switches keeps every agent available, so the change
+ * does not silently hide existing work.
  */
-export function readSidebarProvider(): LLMProvider {
-  const stored = readUserPreference<string | null>('sidebarProvider', null);
-  return PROVIDERS.includes(stored as LLMProvider) ? (stored as LLMProvider) : readSelectedProvider();
+export function readEnabledProviders(): LLMProvider[] {
+  const stored = readUserPreference<unknown>('enabledProviders', LLM_PROVIDERS);
+  if (!Array.isArray(stored)) return LLM_PROVIDERS;
+  const enabled = stored.filter((entry): entry is LLMProvider => LLM_PROVIDERS.includes(entry as LLMProvider));
+  return enabled.length ? enabled : LLM_PROVIDERS;
 }
 
-/** Sets which agent's sessions the sidebar tree lists; never affects the active chat. */
-export function writeSidebarProvider(provider: LLMProvider): void {
-  writeUserPreference('sidebarProvider', provider);
+/** Stores the enabled-agent list, keeping the active chat agent usable. */
+export function writeEnabledProviders(providers: LLMProvider[]): void {
+  const enabled = LLM_PROVIDERS.filter((provider) => providers.includes(provider));
+  writeUserPreference('enabledProviders', enabled);
+  if (enabled.length && !enabled.includes(readSelectedProvider())) {
+    writeSelectedProvider(enabled[0]);
+  }
 }

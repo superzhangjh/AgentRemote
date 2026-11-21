@@ -3,7 +3,7 @@ import { Activity, Archive, Folder, MessageSquare, RotateCcw, Search, Trash2, X 
 import type { TFunction } from 'i18next';
 
 import { Input, LLMProviderLogo, ScrollArea } from '@/shared/ui';
-import type { ArchivedProjectListItem, ArchivedSessionListItem, ConversationSearchResults, LLMProvider, Project, ProviderRunningSessionSummary, RecentConversationListItem, SearchProgress, SidebarProjectListProps, SidebarSearchMode } from '@/shared/types';
+import type { ArchivedProjectListItem, ArchivedSessionListItem, ConversationSearchResults, Project, RecentConversationListItem, SearchProgress, SidebarProjectListProps, SidebarSearchMode } from '@/shared/types';
 import { formatCompactAge, getAllSessions } from '@/modules/sidebar/utils/sidebarProjectFormatting';
 import SidebarFooter from '@/modules/sidebar/SidebarFooter';
 import SidebarHeader from '@/modules/sidebar/SidebarHeader';
@@ -87,9 +87,6 @@ function groupArchivedSessionsByProject(sessions: ArchivedSessionListItem[]): Ar
 }
 
 type SidebarContentProps = {
-  selectedProvider: LLMProvider;
-  onProviderChange: (provider: LLMProvider) => void;
-  runningSummaries: ReadonlyMap<LLMProvider, ProviderRunningSessionSummary>;
   isPWA: boolean;
   isMobile: boolean;
   isLoading: boolean;
@@ -125,6 +122,8 @@ type SidebarContentProps = {
   onRefresh: () => void;
   isRefreshing: boolean;
   onCreateProject: () => void;
+  /** Opens the multi-select dialog for deleting several projects. */
+  onBatchDeleteProjects: () => void;
   onCollapseSidebar: () => void;
   restartRequired: boolean;
   onShowSettings: () => void;
@@ -134,9 +133,6 @@ type SidebarContentProps = {
 
 /** Rendered by Sidebar as the expanded panel body: header, project list, conversation/archive search results, recent conversations and footer. */
 export default function SidebarContent({
-  selectedProvider,
-  onProviderChange,
-  runningSummaries,
   isPWA,
   isMobile,
   isLoading,
@@ -170,6 +166,7 @@ export default function SidebarContent({
   onRefresh,
   isRefreshing,
   onCreateProject,
+  onBatchDeleteProjects,
   onCollapseSidebar,
   restartRequired,
   onShowSettings,
@@ -197,9 +194,6 @@ export default function SidebarContent({
       style={{}}
     >
       <SidebarHeader
-        selectedProvider={selectedProvider}
-        onProviderChange={onProviderChange}
-        runningSummaries={runningSummaries}
         isPWA={isPWA}
         isMobile={isMobile}
         isLoading={isLoading}
@@ -212,6 +206,7 @@ export default function SidebarContent({
         onRefresh={onRefresh}
         isRefreshing={isRefreshing}
         onCreateProject={onCreateProject}
+        onBatchDeleteProjects={onBatchDeleteProjects}
         onCollapseSidebar={onCollapseSidebar}
         t={t}
       />
@@ -697,7 +692,7 @@ export default function SidebarContent({
           restartRequired={restartRequired}
           onShowSettings={onShowSettings}
           t={t}
-          quotaIndicator={<SidebarQuotaSummary selectedProvider={selectedProvider} />}
+          quotaIndicator={<SidebarQuotaSummary />}
           beforeSettings={showSearchTools ? (
             // Search lives at the very bottom of the panel, directly above the
             // Settings divider, so it stays reachable without pushing the list

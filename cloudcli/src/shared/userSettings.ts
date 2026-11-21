@@ -30,7 +30,8 @@ export type UserPreferences = {
   codeEditorSettings: unknown;
   uiPreferences: unknown;
   selectedProvider: string;
-  sidebarProvider: string;
+  /** Agents the user enabled in Settings > Agents; chat pickers and handoff targets follow it. */
+  enabledProviders: string[];
 };
 
 export type UserPreferenceKey = keyof UserPreferences;
@@ -72,9 +73,8 @@ const LEGACY_STORAGE_KEYS: Record<UserPreferenceKey, string> = {
   codeEditorSettings: '',
   uiPreferences: 'uiPreferences',
   selectedProvider: 'selected-provider',
-  // Unused: the sidebar's agent filter is a view preference that never had a
-  // legacy key. Its default is derived from `selectedProvider` instead.
-  sidebarProvider: '',
+  // Unused: enabled agents are a new server preference with no legacy key.
+  enabledProviders: '',
 };
 
 const PREFERENCE_KEYS = Object.keys(LEGACY_STORAGE_KEYS) as UserPreferenceKey[];

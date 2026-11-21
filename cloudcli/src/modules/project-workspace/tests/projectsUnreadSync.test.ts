@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, test, vi } from 'vitest';
 
-import type { Project, ProjectSession } from '@/shared/types';
+import type { Project, ProjectSession, ServerEvent } from '@/shared/types';
 
 /**
  * Cold-start unread sync.
@@ -44,7 +44,7 @@ const project: Project = {
   sessionMeta: { hasMore: false, total: 2 },
 };
 
-const renderProjectsState = async () => {
+const renderProjectsState = async (subscribe: (handler: (event: ServerEvent) => void) => () => void = () => () => {}) => {
   const { useProjectsState } = await import(
     '@/modules/project-workspace/hooks/useProjectsState'
   );
@@ -53,7 +53,7 @@ const renderProjectsState = async () => {
     useProjectsState({
       sessionId: undefined,
       navigate: vi.fn(),
-      subscribe: () => () => {},
+      subscribe,
       isMobile: false,
       isSessionProcessing: () => false,
     }),
@@ -78,6 +78,27 @@ test('an unread session from the server seeds the green dot on a cold start', as
     assert.ok(result.current.sidebarSharedProps.attentionSessionIds.has('server-unread'));
   });
   assert.equal(result.current.sidebarSharedProps.attentionSessionIds.has('server-read'), false);
+});
+
+test('a failed live run stamps lastRunOutcome so the dot can turn red', async () => {
+  let receive: ((event: ServerEvent) => void) | null = null;
+  const { result } = await renderProjectsState((handler) => {
+    receive = handler;
+    return () => {};
+  });
+
+  await waitFor(() => {
+    assert.ok(result.current.sidebarSharedProps.projects.length > 0);
+  });
+
+  await act(async () => {
+    receive?.({ kind: 'complete', sessionId: 'server-read', success: false });
+  });
+
+  const session = result.current.sidebarSharedProps.projects
+    .flatMap((entry) => entry.sessions ?? [])
+    .find((entry) => entry.id === 'server-read');
+  assert.equal(session?.lastRunOutcome, 'error');
 });
 
 test('opening a seeded session clears the dot and marks it read on the server', async () => {

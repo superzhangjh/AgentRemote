@@ -60,7 +60,6 @@ type HandoffSessionResult = {
 
 type UseSidebarControllerArgs = {
   projects: Project[];
-  selectedProvider: LLMProvider;
   selectedProject: Project | null;
   selectedSession: ProjectSession | null;
   activeSessions: ReadonlySet<string>;
@@ -83,7 +82,6 @@ type UseSidebarControllerArgs = {
 
 export function useSidebarController({
   projects,
-  selectedProvider,
   selectedProject,
   selectedSession: _selectedSession,
   activeSessions,
@@ -251,7 +249,7 @@ export function useSidebarController({
     setRecentConversationsError(false);
 
     try {
-      const response = await api.recentConversations({ limit: 40, offset, provider: selectedProvider });
+      const response = await api.recentConversations({ limit: 40, offset });
       if (!response.ok) {
         throw new Error(`Failed to load recent conversations: ${response.status}`);
       }
@@ -290,7 +288,7 @@ export function useSidebarController({
         setIsLoadingMoreRecentConversations(false);
       }
     }
-  }, [selectedProvider]);
+  }, []);
 
   const reloadRecentConversations = useCallback(() => {
     void fetchRecentConversationsPage(0, false);
@@ -731,7 +729,6 @@ export function useSidebarController({
   const filteredArchivedSessions = useMemo(() => {
     const normalizedSearch = debouncedSearchQuery.trim().toLowerCase();
     return archivedSessions.filter((session) => {
-      if (session.provider !== selectedProvider) return false;
       if (!normalizedSearch) return true;
       const searchableFields = [
         session.sessionTitle,
@@ -742,19 +739,13 @@ export function useSidebarController({
 
       return searchableFields.some((value) => value.toLowerCase().includes(normalizedSearch));
     });
-  }, [archivedSessions, debouncedSearchQuery, selectedProvider]);
+  }, [archivedSessions, debouncedSearchQuery]);
 
   const filteredArchivedProjects = useMemo(() => {
     const normalizedSearch = debouncedSearchQuery.trim().toLowerCase();
-    const providerProjects = archivedProjects
-      .filter((project) => getAllSessions(project).some((session) => session.__provider === selectedProvider))
-      .map((project) => ({
-        ...project,
-        sessions: (project.sessions ?? []).filter((session) => (session.__provider ?? session.provider) === selectedProvider),
-      }));
-    if (!normalizedSearch) return providerProjects;
+    if (!normalizedSearch) return archivedProjects;
 
-    return providerProjects.filter((project) => {
+    return archivedProjects.filter((project) => {
       const projectMatches = [
         project.displayName,
         project.fullPath || '',
@@ -778,25 +769,10 @@ export function useSidebarController({
         ].some((value) => value.toLowerCase().includes(normalizedSearch));
       });
     });
-  }, [archivedProjects, debouncedSearchQuery, selectedProvider]);
+  }, [archivedProjects, debouncedSearchQuery]);
 
-  const providerConversationResults = useMemo(() => {
-    if (!conversationResults) return null;
-    const titleResults = conversationResults.titleResults.filter((session) => session.provider === selectedProvider);
-    const results = conversationResults.results
-      .map((project) => ({
-        ...project,
-        sessions: project.sessions.filter((session) => (session.provider ?? 'claude') === selectedProvider),
-      }))
-      .filter((project) => project.sessions.length > 0);
-    return {
-      ...conversationResults,
-      titleResults,
-      results,
-      totalMatches: results.reduce((total, project) =>
-        total + project.sessions.reduce((count, session) => count + session.matches.length, 0), 0),
-    };
-  }, [conversationResults, selectedProvider]);
+  // Search results span every agent; the project tree is the unit users browse.
+  const visibleConversationResults = conversationResults;
 
   // Keyed by projectId so the rename survives display-name mutations that arrive
   // while the input is open.
@@ -908,6 +884,55 @@ export function useSidebarController({
   const requestBatchDeleteSessions = useCallback((project: Project) => {
     setPendingDeletion({ kind: 'batch-sessions', project });
   }, []);
+
+  /** Opens the batch dialog for several projects at once. */
+  const requestBatchDeleteProjects = useCallback(() => {
+    setPendingDeletion({ kind: 'batch-projects' });
+  }, []);
+
+  /**
+   * Applies the project batch dialog's selection through the existing per-project
+   * delete endpoint. Successful rows leave the sidebar immediately; failures are
+   * counted and reported after the dialog closes.
+   */
+  const confirmBatchDeleteProjects = useCallback(async (projectIds: string[], deleteData: boolean) => {
+    if (pendingDeletion?.kind !== 'batch-projects' || projectIds.length === 0) {
+      return;
+    }
+
+    const targets = [...new Set(projectIds)];
+    setDeletingProjects((previous) => new Set([...previous, ...targets]));
+    let failureCount = 0;
+
+    await Promise.all(targets.map(async (projectId) => {
+      try {
+        const response = await api.deleteProject(projectId, deleteData);
+        if (response.ok) {
+          onProjectDelete?.(projectId);
+          return;
+        }
+        failureCount += 1;
+      } catch (error) {
+        failureCount += 1;
+        console.error('[Sidebar] Error deleting project:', error);
+      }
+    }));
+
+    await fetchArchivedSessions();
+    setDeletingProjects((previous) => {
+      const next = new Set(previous);
+      for (const projectId of targets) next.delete(projectId);
+      return next;
+    });
+    setPendingDeletion(null);
+
+    if (failureCount > 0) {
+      void showWebDialog(t('messages.batchDeleteProjectPartial', {
+        count: failureCount,
+        defaultValue: '{{count}} 个项目未能删除，请稍后重试。',
+      }));
+    }
+  }, [fetchArchivedSessions, onProjectDelete, pendingDeletion, t]);
 
   /**
    * Applies the batch dialog's selection through the batch endpoint, then
@@ -1248,6 +1273,8 @@ export function useSidebarController({
     confirmDeleteProject,
     requestBatchDeleteSessions,
     confirmBatchDeleteSessions,
+    requestBatchDeleteProjects,
+    confirmBatchDeleteProjects,
     handleProjectSelect,
     openArchivedSession,
     restoreArchivedProject,
@@ -1259,7 +1286,7 @@ export function useSidebarController({
     setShowNewProject,
     searchMode,
     setSearchMode,
-    conversationResults: providerConversationResults,
+    conversationResults: visibleConversationResults,
     isSearching,
     searchProgress,
     clearConversationResults: useCallback(() => {

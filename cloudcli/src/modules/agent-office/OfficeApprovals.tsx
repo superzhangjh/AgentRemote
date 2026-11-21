@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { LoaderCircle } from 'lucide-react';
 
 import { RoleIdentity } from '@/modules/agent-office/RoleIdentity';
 import { api } from '@/shared/api';
@@ -15,6 +16,11 @@ export function OfficeApprovals({ task, approvals, external, disabled, error, dr
   const [selectedApprovalKey, setSelectedApprovalKey] = useState<string | null>(null);
   // Disable a submitted decision until its original runtime removes or restores the request.
   const [sentApprovals, setSentApprovals] = useState<string[]>([]);
+  // The request whose answer is currently in flight, so its button can spin
+  // from the first tap until the server accepts or rejects it.
+  const [sendingApprovalKey, setSendingApprovalKey] = useState<string | null>(null);
+  // Synchronous re-entry lock: two taps in one tick both see the pre-render state.
+  const decisionLock = useRef(false);
   const confirmationTimers = useRef(new Set<ReturnType<typeof setTimeout>>());
   const approvalKey = (approval: TaskApproval) => `${approval.executionId}:${approval.runId ?? ''}:${approval.requestId}`;
   // Resolve the request that has waited longest first; stable input order breaks ties and invalid timestamps.
@@ -38,8 +44,9 @@ export function OfficeApprovals({ task, approvals, external, disabled, error, dr
   const resourceText = resource == null ? null : typeof resource === 'string' ? resource
     : Array.isArray(resource) && resource.every((entry) => typeof entry === 'string') ? resource.join('\n') : JSON.stringify(resource, null, 2);
   const sent = activeApproval ? sentApprovals.includes(activeKey) : false;
+  const deciding = activeApproval ? sendingApprovalKey === activeKey : false;
   const externallyOwned = Boolean(activeApproval && external.includes(activeApproval.executionId));
-  const locked = disabled || sent || externallyOwned;
+  const locked = disabled || sent || externallyOwned || deciding;
   const worker = task.workItems.find((item) => item.workItemId === activeApproval?.workItemId || item.assigneeSessionId === activeApproval?.executionId);
   const role = task.selectedRoles?.find((entry) => worker ? entry.roleId === worker.roleId || (!worker.roleId && entry.name === worker.title) : entry.kind !== 'worker');
 
@@ -49,20 +56,27 @@ export function OfficeApprovals({ task, approvals, external, disabled, error, dr
   }, []);
 
   const decide = async (allow: boolean) => {
-    if (!activeApproval || locked) return;
+    if (!activeApproval || locked || decisionLock.current) return;
+    decisionLock.current = true;
+    setSendingApprovalKey(activeKey);
     const requestId = activeApproval.requestId;
     const answers = Object.fromEntries(questions.map((question, questionIndex) => [question.question, drafts[`${activeKey}:${questionIndex}`] ?? '']));
-    if (await act(() => api.tasks.resolveApproval(task.taskId, requestId, {
-      executionId: activeApproval.executionId, runId: activeApproval.runId, allow,
-      ...(allow && questions.length ? { updatedInput: { ...approvalInput, answers } } : {}),
-    }), allow ? '审批已发送，等待原执行确认' : '拒绝已发送，等待原执行确认')) {
-      setSentApprovals((previous) => [...previous, activeKey]);
-      // The gateway can restore a request after reply failure; permit a bounded retry.
-      const timer = setTimeout(() => {
-        setSentApprovals((previous) => previous.filter((id) => id !== activeKey));
-        confirmationTimers.current.delete(timer);
-      }, 10000);
-      confirmationTimers.current.add(timer);
+    try {
+      if (await act(() => api.tasks.resolveApproval(task.taskId, requestId, {
+        executionId: activeApproval.executionId, runId: activeApproval.runId, allow,
+        ...(allow && questions.length ? { updatedInput: { ...approvalInput, answers } } : {}),
+      }), allow ? '审批已发送，等待原执行确认' : '拒绝已发送，等待原执行确认')) {
+        setSentApprovals((previous) => [...previous, activeKey]);
+        // The gateway can restore a request after reply failure; permit a bounded retry.
+        const timer = setTimeout(() => {
+          setSentApprovals((previous) => previous.filter((id) => id !== activeKey));
+          confirmationTimers.current.delete(timer);
+        }, 10000);
+        confirmationTimers.current.add(timer);
+      }
+    } finally {
+      decisionLock.current = false;
+      setSendingApprovalKey(null);
     }
   };
 
@@ -96,8 +110,20 @@ export function OfficeApprovals({ task, approvals, external, disabled, error, dr
       </div>
       <footer className="office-approval-footer">
         {sent && <p role="status" className="office-muted">等待原执行确认；10 秒后仍未确认时可重试。</p>}
-        <button type="button" disabled={locked} onClick={() => { void decide(false); }}>拒绝</button>
-        <button type="button" className="primary" disabled={locked || questions.some((_, questionIndex) => !drafts[`${activeKey}:${questionIndex}`]?.trim())} onClick={() => { void decide(true); }}>{sent ? '已发送' : questions.length ? '发送回答' : '批准'}</button>
+        <button type="button" disabled={locked} aria-busy={deciding} onClick={() => { void decide(false); }}>
+          {deciding && <LoaderCircle size={14} className="office-composer-spin" aria-hidden />}
+          {deciding ? '拒绝中…' : '拒绝'}
+        </button>
+        <button
+          type="button"
+          className="primary"
+          disabled={locked || questions.some((_, questionIndex) => !drafts[`${activeKey}:${questionIndex}`]?.trim())}
+          aria-busy={deciding}
+          onClick={() => { void decide(true); }}
+        >
+          {deciding && <LoaderCircle size={14} className="office-composer-spin" aria-hidden />}
+          {sent ? '已发送' : deciding ? (questions.length ? '发送中…' : '批准中…') : questions.length ? '发送回答' : '批准'}
+        </button>
       </footer>
     </section>
   </article>;

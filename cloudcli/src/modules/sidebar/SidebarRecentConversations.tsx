@@ -113,6 +113,7 @@ export default function SidebarRecentConversations({
           const isAwaitingInput = sessionActions.awaitingInputSessionIds.has(conversation.sessionId);
           const showAttentionIndicator =
             sessionActions.attentionSessionIds.has(conversation.sessionId) && !isSelected;
+          const failedUnread = showAttentionIndicator && conversation.lastRunOutcome === 'error';
           // Resolved per row so a keystroke in one rename does not redraw the rest.
           const rename = sessionActions.activeRename;
           const sessionRename =
@@ -133,26 +134,33 @@ export default function SidebarRecentConversations({
           return (
             <div key={conversation.sessionId} className="group relative">
               {/*
-                * Blue when the run waits on the user, green when it finished
-                * with something unread — the same two meanings the project list
-                * uses, so one glance reads the same in either list.
+                * Blue when the run waits on the user, red when it finished with
+                * a failed run, green when it finished with something unread —
+                * the same meanings the project list uses, so one glance reads
+                * the same in either list.
                 */}
               {(isAwaitingInput || showAttentionIndicator) && (
                 <div className="absolute left-0 top-1/2 -translate-x-1 -translate-y-1/2 transform">
                   <Tooltip
                     content={isAwaitingInput
                       ? t('tooltips.awaitingInputIndicator', { defaultValue: 'Waiting for your answer' })
-                      : t('tooltips.completedUnreadIndicator', { defaultValue: 'Finished since you last looked' })}
+                      : failedUnread
+                        ? t('tooltips.failedUnreadIndicator', { defaultValue: 'Run failed since you last looked' })
+                        : t('tooltips.completedUnreadIndicator', { defaultValue: 'Finished since you last looked' })}
                     position="right"
                   >
                     <div
                       role="status"
                       aria-label={isAwaitingInput
                         ? t('tooltips.awaitingInputIndicator', { defaultValue: 'Waiting for your answer' })
-                        : t('tooltips.completedUnreadIndicator', { defaultValue: 'Finished since you last looked' })}
+                        : failedUnread
+                          ? t('tooltips.failedUnreadIndicator', { defaultValue: 'Run failed since you last looked' })
+                          : t('tooltips.completedUnreadIndicator', { defaultValue: 'Finished since you last looked' })}
                       className={cn(
                         'h-2 w-2 rounded-full',
-                        isAwaitingInput ? 'animate-pulse bg-blue-500 motion-reduce:animate-none' : 'bg-emerald-500',
+                        isAwaitingInput
+                          ? 'animate-pulse bg-blue-500 motion-reduce:animate-none'
+                          : failedUnread ? 'bg-red-500' : 'bg-emerald-500',
                       )}
                     />
                   </Tooltip>

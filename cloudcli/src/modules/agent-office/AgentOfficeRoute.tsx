@@ -27,6 +27,7 @@ import { ProjectCreateDialog } from '@/modules/agent-office/modals/ProjectCreate
 import { MultiProjectSelectDialog } from '@/modules/agent-office/modals/MultiProjectSelectDialog';
 import { useAgentOffice } from '@/modules/agent-office/hooks/useAgentOffice';
 import { useOfficeDraft } from '@/modules/agent-office/hooks/useOfficeDraft';
+import { confirmStopExecution } from '@/modules/agent-office/utils/stopExecutionConfirmation';
 import type { ChatAttachment, PermissionMode, TaskApproval, TaskDefaultAgent, TaskExecution, TaskHistoryMessage, TaskRoleTemplate, TaskTimelineEntry, TaskView, WorkItemView, WorkRecordView } from '@/shared/types';
 import { api, readApiJson } from '@/shared/api';
 import { UI_THEME_COLORS } from '@/shared/constants';
@@ -512,9 +513,16 @@ function OfficeWorkspace() {
   const runningTargets = activeTargets.filter((option) => option.running);
   // A disconnected native run still queues input, but is not an ordinary live turn with a stop/send toggle.
   const composerRunningTargets = runningTargets.filter((option) => !(option.id === 'boss' && primaryDisconnected));
-  const stopRole = (workerId?: string) => {
+  const stopRole = async (workerId?: string, targetLabel?: string) => {
     if (!task) return;
+    const label = targetLabel ?? (workerId ? task.workItems.find((item) => item.workItemId === workerId)?.title : leadName);
+    if (!(await confirmStopExecution('role', label))) return;
     void act(() => workerId ? api.tasks.stopWorkItem(workerId) : task.primarySessionId ? api.tasks.stopBoss(task.taskId, task.primarySessionId) : api.tasks.stop(task.taskId), workerId || task.primarySessionId ? '已请求停止所选角色；其他角色继续工作' : '已请求停止任务');
+  };
+  const stopAllRoles = async () => {
+    if (!task) return;
+    if (!(await confirmStopExecution('all'))) return;
+    void act(() => api.tasks.stop(task.taskId), soloRole ? '已请求停止 Agent' : '已请求停止全部 Agent');
   };
   const lastIntegration = task ? [...task.timeline].reverse().find((entry) => entry.type.startsWith('integration_') && !entry.type.startsWith('integration_coordination_')) : undefined;
   const integrationStage = lastIntegration ? task?.isRunning === false && ['integration_reviewing', 'integration_merging', 'integration_verifying'].includes(lastIntegration.type) ? '上次整合未结束，当前没有任务在执行，可重新提交审查。' : ({ integration_reviewing: 'Boss 正在审查', integration_merging: '正在串行整合改动', integration_verifying: '正在验证整合结果', integration_completed: '整合与验证完成', integration_failed: '整合或验证失败，请查看执行记录', integration_rework_required: 'Boss 要求返工，完成后再提交验收' } as Record<string, string>)[lastIntegration.type] : undefined;
@@ -1103,7 +1111,7 @@ function OfficeWorkspace() {
                 defaultAgent={office.defaultAgent}
                 onRoleConfigSaved={() => { void office.refresh(); }}
                 onSwitchAgent={(workerId) => setForm({ mode: 'switch', workerId })}
-                onStopAll={() => { void act(() => api.tasks.stop(task.taskId), soloRole ? '已请求停止 Agent' : '已请求停止全部 Agent'); }}
+                onStopAll={() => { void stopAllRoles(); }}
                 onQuoteTag={quoteTag}
                 onOpenTask={(recordTaskId) => navigate(`/office/${encodeURIComponent(recordTaskId)}`)}
                 primaryDisconnected={primaryDisconnected}
@@ -1129,7 +1137,7 @@ function OfficeWorkspace() {
           onSelect={(id) => { setWorkspaceOpen(false); setSelected(id); }}
           onSwitchAgent={(workerId) => { setWorkspaceOpen(false); setForm({ mode: 'switch', workerId }); }}
           onOpenRecords={() => { setWorkspaceOpen(false); setRecordsOpen(true); }}
-          onStopAll={() => { void act(() => api.tasks.stop(task.taskId), soloRole ? '已请求停止 Agent' : '已请求停止全部 Agent'); }}
+          onStopAll={() => { void stopAllRoles(); }}
           activity={Array.from(messageActivity.values()).flat()}
           events={task.timeline.filter((event) => CHAT_EVENT_TYPES.has(event.type))}
           decisions={decisions}

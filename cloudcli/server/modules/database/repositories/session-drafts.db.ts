@@ -23,7 +23,10 @@ type DraftRow = {
 export type QueuedSessionMessageRecord = {
   userId: number;
   sessionId: string;
+  /** The oldest queued turn, which is the one this claim will send. */
   queuedMessage: unknown;
+  /** Every queued turn at listing time, oldest first; the rest stay queued. */
+  queuedMessages: unknown[];
   claimToken: string;
 };
 
@@ -44,6 +47,20 @@ function parseQueuedMessage(raw: string | null): unknown | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * Reads the stored queue as an oldest-first list.
+ *
+ * Clients stored a single object before a session could queue several turns;
+ * accepting both shapes keeps an old pending queue dispatchable instead of
+ * stranding it.
+ */
+function normalizeQueuedMessages(value: unknown): unknown[] {
+  if (Array.isArray(value)) {
+    return value;
+  }
+  return value && typeof value === 'object' ? [value] : [];
 }
 
 function toRecord(row: DraftRow): SessionDraftRecord {
@@ -88,35 +105,72 @@ export const sessionDraftsDb = {
       )
       .all() as QueuedMessageRow[];
 
-    return rows.map((row) => ({
-      userId: row.user_id,
-      sessionId: row.draft_scope,
-      queuedMessage: parseQueuedMessage(row.queued_message),
-      claimToken: row.queued_message,
-    }));
+    return rows.flatMap((row) => {
+      const queuedMessages = normalizeQueuedMessages(parseQueuedMessage(row.queued_message));
+      return queuedMessages.length > 0
+        ? [{
+            userId: row.user_id,
+            sessionId: row.draft_scope,
+            queuedMessage: queuedMessages[0],
+            queuedMessages,
+            claimToken: row.queued_message,
+          }]
+        : [];
+    });
   },
 
-  /** Atomically removes a queued turn only if it has not been edited since listing. */
+  /**
+   * Atomically consumes the oldest queued turn, leaving the rest in place.
+   *
+   * The exact stored value is the claim token, so an edit or a newly queued
+   * turn between listing and claiming makes the update miss and the message is
+   * not sent twice.
+   */
   claimQueuedMessage(candidate: QueuedSessionMessageRecord): boolean {
+    const remaining = candidate.queuedMessages.slice(1);
     const result = getConnection()
       .prepare(
         `UPDATE session_drafts
-         SET queued_message = NULL, updated_at = CURRENT_TIMESTAMP
+         SET queued_message = ?, updated_at = CURRENT_TIMESTAMP
          WHERE user_id = ? AND draft_scope = ? AND queued_message = ?`
       )
-      .run(candidate.userId, candidate.sessionId, candidate.claimToken);
+      .run(
+        remaining.length > 0 ? JSON.stringify(remaining) : null,
+        candidate.userId,
+        candidate.sessionId,
+        candidate.claimToken,
+      );
     return result.changes > 0;
   },
 
   /** Restores a claim lost to the narrow race where another run starts first. */
   restoreQueuedMessage(candidate: QueuedSessionMessageRecord): void {
-    getConnection()
+    const db = getConnection();
+    const row = db
       .prepare(
-        `UPDATE session_drafts
-         SET queued_message = ?, updated_at = CURRENT_TIMESTAMP
-         WHERE user_id = ? AND draft_scope = ? AND queued_message IS NULL`
+        `SELECT draft_text, queued_message
+         FROM session_drafts
+         WHERE user_id = ? AND draft_scope = ?`
       )
-      .run(candidate.claimToken, candidate.userId, candidate.sessionId);
+      .get(candidate.userId, candidate.sessionId) as { draft_text: string; queued_message: string | null } | undefined;
+
+    // A new turn may have been queued while the claimed one was being started;
+    // put the claimed one back at the front so nothing is lost or reordered.
+    const current = normalizeQueuedMessages(parseQueuedMessage(row?.queued_message ?? null));
+    const restored = [candidate.queuedMessage, ...current];
+
+    db.prepare(
+      `INSERT INTO session_drafts (user_id, draft_scope, draft_text, queued_message, updated_at)
+       VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
+       ON CONFLICT(user_id, draft_scope) DO UPDATE SET
+         queued_message = excluded.queued_message,
+         updated_at = CURRENT_TIMESTAMP`
+    ).run(
+      candidate.userId,
+      candidate.sessionId,
+      row?.draft_text ?? '',
+      JSON.stringify(restored),
+    );
   },
 
   /** Removes the placeholder row left after its last queued turn is claimed. */

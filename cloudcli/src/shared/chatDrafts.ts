@@ -31,7 +31,8 @@ export type StoredQueuedMessage = {
 
 type DraftRecord = {
   text: string;
-  queuedMessage: StoredQueuedMessage | null;
+  /** Oldest first: the server dispatches one per idle turn. */
+  queuedMessages: StoredQueuedMessage[];
 };
 
 /** Fired after any draft changes, from a local write or from a hydrate. */
@@ -46,7 +47,7 @@ const MIRROR_STORAGE_KEY = 'chat-drafts';
  */
 const SERVER_WRITE_DEBOUNCE_MS = 1_000;
 
-const EMPTY_DRAFT: DraftRecord = { text: '', queuedMessage: null };
+const EMPTY_DRAFT: DraftRecord = { text: '', queuedMessages: [] };
 
 const listeners = new Set<() => void>();
 
@@ -62,8 +63,25 @@ const isRecord = (value: unknown): value is Record<string, unknown> => (
   Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 );
 
+/**
+ * Reads the stored queue in either shape.
+ *
+ * The wire format was a single object; it is an array now that a session can
+ * hold several queued turns. Objects are still accepted so a queue written by
+ * an older client, or by this one before the upgrade, is not dropped.
+ */
+const normalizeQueuedMessages = (value: unknown): StoredQueuedMessage[] => {
+  const entries = Array.isArray(value) ? value : isRecord(value) ? [value] : [];
+  return entries.filter(isRecord) as StoredQueuedMessage[];
+};
+
+/** One message keeps the legacy single-object shape; a real queue is an array. */
+const serializeQueuedMessages = (messages: StoredQueuedMessage[]): unknown => (
+  messages.length === 0 ? null : messages.length === 1 ? messages[0] : messages
+);
+
 const isEmptyDraft = (draft: DraftRecord): boolean => (
-  draft.text === '' && draft.queuedMessage === null
+  draft.text === '' && draft.queuedMessages.length === 0
 );
 
 function readMirror(): Map<string, DraftRecord> {
@@ -85,9 +103,7 @@ function readMirror(): Map<string, DraftRecord> {
       }
       restored.set(scope, {
         text: typeof value.text === 'string' ? value.text : '',
-        queuedMessage: isRecord(value.queuedMessage)
-          ? (value.queuedMessage as StoredQueuedMessage)
-          : null,
+        queuedMessages: normalizeQueuedMessages(value.queuedMessage),
       });
     }
     return restored;
@@ -135,7 +151,7 @@ function flushServerWrites(): void {
 
       void api.user.saveDraft(scope, {
         text: draft.text,
-        queuedMessage: draft.queuedMessage,
+        queuedMessage: serializeQueuedMessages(draft.queuedMessages),
       }).catch((error: unknown) => {
         console.error('Failed to save chat draft:', error);
       });
@@ -166,7 +182,7 @@ function updateDraft(scope: string, update: Partial<DraftRecord>): void {
   const current = drafts.get(scope) ?? EMPTY_DRAFT;
   const next: DraftRecord = { ...current, ...update };
 
-  if (next.text === current.text && next.queuedMessage === current.queuedMessage) {
+  if (next.text === current.text && next.queuedMessages === current.queuedMessages) {
     return;
   }
 
@@ -193,32 +209,60 @@ export function writeDraftText(scope: string, text: string): void {
   updateDraft(scope, { text });
 }
 
-export function readQueuedMessage(scope: string): StoredQueuedMessage | null {
-  const queued = drafts.get(scope)?.queuedMessage ?? null;
-  if (!queued) {
-    return null;
-  }
+/** Reads the scope's queued turns, oldest first; each has normalized attachments. */
+export function readQueuedMessages(scope: string): StoredQueuedMessage[] {
+  const queued = drafts.get(scope)?.queuedMessages ?? [];
 
-  const attachments = Array.isArray(queued.attachments)
-    ? queued.attachments
-    : Array.isArray(queued.images)
-      ? queued.images
+  return queued.flatMap((message) => {
+    const attachments = Array.isArray(message.attachments)
+      ? message.attachments
+      : Array.isArray(message.images)
+        ? message.images
+        : [];
+
+    // A queued message with neither text nor attachments has nothing to send.
+    return message.content.trim() || attachments.length > 0
+      ? [{ ...message, attachments }]
       : [];
-
-  // A queued message with neither text nor attachments has nothing to send.
-  return queued.content.trim() || attachments.length > 0
-    ? { ...queued, attachments }
-    : null;
+  });
 }
 
+/** The oldest queued turn, or null; convenience for callers that show one row. */
+export function readQueuedMessage(scope: string): StoredQueuedMessage | null {
+  return readQueuedMessages(scope)[0] ?? null;
+}
+
+/** Replaces the scope's queue with one message. */
 export function writeQueuedMessage(scope: string, message: StoredQueuedMessage): void {
-  updateDraft(scope, { queuedMessage: message });
+  writeQueuedMessages(scope, [message]);
+}
+
+/** Replaces the scope's whole queue, preserving its oldest-first order. */
+export function writeQueuedMessages(scope: string, messages: StoredQueuedMessage[]): void {
+  updateDraft(scope, { queuedMessages: messages });
   // Queueing is a send-like action, so persist it before the tab can close.
   flushServerWritesNow();
 }
 
+/** Adds one turn behind anything already queued. */
+export function appendQueuedMessage(scope: string, message: StoredQueuedMessage): void {
+  const current = drafts.get(scope)?.queuedMessages ?? [];
+  updateDraft(scope, { queuedMessages: [...current, message] });
+  // Queueing is a send-like action, so persist it before the tab can close.
+  flushServerWritesNow();
+}
+
+/** Drops one queued turn by position, leaving the rest of the queue intact. */
+export function removeQueuedMessage(scope: string, index: number): void {
+  const current = drafts.get(scope)?.queuedMessages ?? [];
+  if (index < 0 || index >= current.length) {
+    return;
+  }
+  writeQueuedMessages(scope, current.filter((_, messageIndex) => messageIndex !== index));
+}
+
 export function clearQueuedMessage(scope: string): void {
-  updateDraft(scope, { queuedMessage: null });
+  updateDraft(scope, { queuedMessages: [] });
   // Editing or cancelling must beat the server's next dispatcher poll.
   flushServerWritesNow();
 }
@@ -276,9 +320,7 @@ export async function hydrateChatDrafts(): Promise<void> {
 
     merged.set(scope, {
       text: typeof draft.text === 'string' ? draft.text : '',
-      queuedMessage: isRecord(draft.queuedMessage)
-        ? (draft.queuedMessage as StoredQueuedMessage)
-        : null,
+      queuedMessages: normalizeQueuedMessages(draft.queuedMessage),
     });
   }
 

@@ -9,7 +9,7 @@ import {
   sessionTranscriptService,
 } from '@/modules/providers/index.js';
 import { WS_OPEN_STATE, connectedClients } from '@/modules/websocket/index.js';
-import type { LLMProvider, RealtimeClientConnection } from '@/shared/types.js';
+import type { LLMProvider, RealtimeClientConnection, SessionRunOutcome } from '@/shared/types.js';
 import { AppError } from '@/shared/utils.js';
 
 type SessionSummary = {
@@ -18,8 +18,10 @@ type SessionSummary = {
   summary: string;
   messageCount: number;
   lastActivity: string;
-  /** Whether the session produced output after the requesting user last read it; drives the sidebar's green dot. */
+  /** Whether the session produced output after the requesting user last read it; drives the sidebar's unread dot. */
   hasUnread?: boolean;
+  /** Why the most recent run did not succeed; an unread `error` turns the sidebar's completion dot red. */
+  lastRunOutcome?: SessionRunOutcome | null;
   /** Whether the provider transcript is gone, so opening the session shows nothing; drives the sidebar's missing-history marker. */
   transcriptMissing?: boolean;
 };
@@ -32,6 +34,7 @@ type SessionRepositoryRow = {
   custom_name?: string | null;
   updated_at?: string | null;
   created_at?: string | null;
+  last_run_outcome?: string | null;
 };
 
 export type ProjectListItem = {
@@ -145,6 +148,10 @@ function toTranscriptCandidate(row: SessionRepositoryRow) {
   };
 }
 
+function normalizeRunOutcome(raw: string | null | undefined): SessionRunOutcome | null {
+  return raw === 'error' || raw === 'interrupted' ? raw : null;
+}
+
 function mapSessionRowToSummary(row: SessionRepositoryRow, missingTranscripts: Set<string>): SessionSummary {
   return {
     id: row.session_id,
@@ -152,6 +159,7 @@ function mapSessionRowToSummary(row: SessionRepositoryRow, missingTranscripts: S
     summary: row.custom_name || '',
     messageCount: 0,
     lastActivity: row.updated_at ?? row.created_at ?? new Date().toISOString(),
+    lastRunOutcome: normalizeRunOutcome(row.last_run_outcome),
     ...(missingTranscripts.has(row.session_id) ? { transcriptMissing: true } : {}),
   };
 }
@@ -221,13 +229,29 @@ function broadcastProgress(progress: ProgressUpdate) {
 }
 
 /**
+ * Refreshes the provider session index without holding the sidebar request open.
+ *
+ * The client polls `/api/projects` every few seconds. Awaiting a full provider
+ * scan here meant one slow or blocked transcript kept every project, chat
+ * history, and message-send request waiting behind it. The index is already
+ * populated at startup and kept current by the file watcher, so a scan is only
+ * a background refresh; the next poll picks up whatever it indexed.
+ */
+function refreshSessionIndexInBackground(): void {
+  void sessionSynchronizerService.synchronizeSessions().catch((error) => {
+    const message = error instanceof Error ? error.message : String(error);
+    console.warn('[Projects] Background session synchronization failed', { error: message });
+  });
+}
+
+/**
  * Reads all projects from DB and returns normalized session summaries.
  */
 export async function getProjectsWithSessions(
   options: GetProjectsWithSessionsOptions = {}
 ): Promise<ProjectListItem[]> {
   if (!options.skipSynchronization) {
-    await sessionSynchronizerService.synchronizeSessions();
+    refreshSessionIndexInBackground();
   }
 
   const projectRows = projectsDb.getProjectPaths();
@@ -302,7 +326,7 @@ export async function getArchivedProjectsWithSessions(
   options: Pick<GetProjectsWithSessionsOptions, 'skipSynchronization' | 'userId'> = {},
 ): Promise<ArchivedProjectListItem[]> {
   if (!options.skipSynchronization) {
-    await sessionSynchronizerService.synchronizeSessions();
+    refreshSessionIndexInBackground();
   }
 
   const projectRows = projectsDb.getArchivedProjectPaths();

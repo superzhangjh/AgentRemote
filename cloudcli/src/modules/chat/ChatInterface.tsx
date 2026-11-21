@@ -346,6 +346,7 @@ function ChatInterface({
     handleSubmit,
     isSubmitting,
     handleQuestionAnswer,
+    queuedDrafts,
     queuedDraft,
     editQueuedDraft,
     deleteQueuedDraft,
@@ -764,7 +765,7 @@ function ChatInterface({
           onClearInput={handleClearInput}
           onSubmit={handleSubmit}
           isDragActive={isDragActive}
-          queuedDraft={queuedDraft}
+          queuedDrafts={queuedDrafts}
           onEditQueuedDraft={editQueuedDraft}
           onDeleteQueuedDraft={deleteQueuedDraft}
           attachedFiles={attachedFiles}

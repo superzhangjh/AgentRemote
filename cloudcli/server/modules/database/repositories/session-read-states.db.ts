@@ -34,6 +34,30 @@ export const sessionReadStatesDb = {
   },
 
   /**
+   * Records one read instant for several sessions at once.
+   *
+   * Used by project-wide "mark all read": a project may hold more sessions than
+   * the sidebar has paged in, so the caller resolves ids from the database
+   * rather than from the rows the client happens to render. Ids without a
+   * `sessions` row are skipped by the `INSERT ... SELECT`, matching the
+   * single-session path.
+   */
+  markReadMany(userId: number, sessionIds: readonly string[], readAt: string): void {
+    if (sessionIds.length === 0) {
+      return;
+    }
+
+    const placeholders = sessionIds.map(() => '?').join(', ');
+    getConnection()
+      .prepare(
+        `INSERT INTO session_read_states (user_id, session_id, last_read_at)
+         SELECT ?, session_id, ? FROM sessions WHERE session_id IN (${placeholders})
+         ON CONFLICT(user_id, session_id) DO UPDATE SET last_read_at = excluded.last_read_at`
+      )
+      .run(userId, readAt, ...sessionIds);
+  },
+
+  /**
    * Returns the last-read instant for each requested session, keyed by id.
    *
    * Sessions the user has never read are absent from the map; callers treat a

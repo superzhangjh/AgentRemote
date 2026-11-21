@@ -30,7 +30,6 @@ type ProjectSessionsPagePayload = {
 
 type BatchDeleteSessionsDialogProps = {
   project: Project;
-  provider: LLMProvider;
   /** Sessions with a run in flight; their checkbox is disabled because a running session cannot be deleted. */
   activeSessionIds: ReadonlySet<string>;
   onConfirm: (sessionIds: string[], hardDelete: boolean) => Promise<void> | void;
@@ -47,7 +46,6 @@ type BatchDeleteSessionsDialogProps = {
  */
 export default function BatchDeleteSessionsDialog({
   project,
-  provider,
   activeSessionIds,
   onConfirm,
   onCancel,
@@ -79,7 +77,6 @@ export default function BatchDeleteSessionsDialog({
         const response = await api.projectSessions(project.projectId, {
           limit: SESSION_PAGE_SIZE,
           offset,
-          provider,
         });
         if (!response.ok) {
           throw new Error(`Failed to load sessions: HTTP ${response.status}`);
@@ -93,7 +90,7 @@ export default function BatchDeleteSessionsDialog({
             summary: session.summary,
             messageCount: session.messageCount,
             lastActivity: session.lastActivity,
-            __provider: session.provider ?? provider,
+            __provider: session.provider ?? 'claude',
             __projectId: project.projectId,
           });
         }
@@ -109,7 +106,7 @@ export default function BatchDeleteSessionsDialog({
       console.error('[Sidebar] Failed to load sessions for batch deletion:', error);
       setLoadFailed(true);
     }
-  }, [project.projectId, provider]);
+  }, [project.projectId]);
 
   useEffect(() => {
     void loadSessions();

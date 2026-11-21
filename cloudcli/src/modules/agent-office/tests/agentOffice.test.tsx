@@ -66,6 +66,9 @@ function open(path = '/office/task-a', controls: ReactNode = null) {
 
 function openMore() { fireEvent.click(screen.getByLabelText('更多操作')); }
 
+/** Accepts the office's second confirmation before a live run is interrupted. */
+async function confirmStop() { fireEvent.click(await screen.findByRole('button', { name: '确认' })); }
+
 async function openAgentWorkspace() {
   await screen.findByLabelText('消息内容');
   if (!screen.queryByRole('dialog', { name: 'Agent 工作区' })) fireEvent.click(screen.getByLabelText('打开 Agent 工作区'));
@@ -322,6 +325,7 @@ test('stopping one worker addresses only that worker without manual dispatch', a
   open();
   fireEvent.click((await teamRole('后端工程师')));
   fireEvent.click(await screen.findByRole('button', { name: '停止员工' }));
+  await confirmStop();
   await waitFor(() => expect(stopWorker).toHaveBeenCalledWith('work-a'));
   expect(stopTeam).not.toHaveBeenCalled();
   expect(dispatch).not.toHaveBeenCalled();
@@ -773,6 +777,7 @@ test('parallel roles keep status in their own messages and stopping the lead pre
   // Stopping through the role workbench still stops only the lead and keeps the draft.
   fireEvent.click((await teamRole('负责协调')));
   fireEvent.click(await screen.findByRole('button', { name: '停止Boss' }));
+  await confirmStop();
   await waitFor(() => expect(stop).toHaveBeenCalledWith('task-a', 'boss-a'));
   fireEvent.click(screen.getByRole('button', { name: '关闭员工详情' }));
   await showWorkspace('讨论');
@@ -791,11 +796,36 @@ test('a worker can be stopped in the room without stopping the team', async () =
   open();
   fireEvent.click((await teamRole('后端工程师')));
   fireEvent.click(await screen.findByRole('button', { name: '停止员工' }));
+  await confirmStop();
   await waitFor(() => expect(stop).toHaveBeenCalledWith('work-a'));
   fireEvent.click(await screen.findByRole('button', { name: '关闭员工详情' }));
   await screen.findByText('已停止此员工，其他员工继续执行');
   expect((await teamRole('后端工程师'))).toBeTruthy();
   expect(teamStop).not.toHaveBeenCalled();
+});
+
+test('stopping a running role needs a second confirmation and cancel leaves it working', async () => {
+  const stop = vi.spyOn(api.tasks, 'stopBoss').mockImplementation(() => ok({}));
+  open();
+  fireEvent.click(await screen.findByRole('button', { name: '停止当前角色' }));
+  const dialog = await screen.findByRole('dialog');
+  expect(dialog.textContent).toContain('仍在执行');
+  fireEvent.click(within(dialog).getByRole('button', { name: '取消' }));
+  expect(stop).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: '停止当前角色' }));
+  fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '确认' }));
+  await waitFor(() => expect(stop).toHaveBeenCalledWith('task-a', 'boss-a'));
+});
+
+test('stopping the whole team also asks for confirmation', async () => {
+  const stop = vi.spyOn(api.tasks, 'stop').mockImplementation(() => ok({}));
+  open();
+  await showWorkspace('动态');
+  fireEvent.click(within(screen.getByRole('dialog', { name: 'Agent 工作区' })).getByRole('button', { name: '全部停止' }));
+  const dialog = (await screen.findAllByRole('dialog')).find((item) => item.textContent?.includes('团队仍在执行'));
+  expect(dialog).toBeTruthy();
+  fireEvent.click(within(dialog!).getByRole('button', { name: '确认' }));
+  await waitFor(() => expect(stop).toHaveBeenCalledWith('task-a'));
 });
 
 test('slow history does not freeze fresh running status or keep a stop action locked', async () => {
@@ -886,8 +916,12 @@ test('accepted sends preserve newer typing and task drafts restore after returni
   fireEvent.click(screen.getByRole('switch', { name: '自动分配角色' }));
   openComposerOptions();
   fireEvent.change(input, { target: { value: '这一条已提交' } });
-  fireEvent.click(screen.getByRole('button', { name: '发送' }));
+  const sendButton = screen.getByRole('button', { name: '发送' });
+  fireEvent.click(sendButton);
+  // A second tap in the same burst must not dispatch another turn.
+  fireEvent.click(sendButton);
   await waitFor(() => expect(message).toHaveBeenCalledOnce());
+  expect(screen.getByRole('button', { name: '发送' }).querySelector('svg')).toBeTruthy();
   expect((input as HTMLTextAreaElement).disabled).toBe(false);
   fireEvent.change(input, { target: { value: '发送期间补充的新草稿' } });
   finishSend(new Response(JSON.stringify({ success: true, data: {} })));
@@ -1627,6 +1661,7 @@ test('concurrent work items sharing a role retain separate inline stop actions',
   await waitFor(() => expect(screen.getAllByLabelText('执行中的 Agent')).toHaveLength(2));
   const second = screen.getAllByLabelText('执行中的 Agent')[1];
   fireEvent.click(within(second).getByRole('button', { name: '停止' }));
+  await confirmStop();
   await waitFor(() => expect(stop).toHaveBeenCalledWith('work-b'));
 });
 

@@ -56,7 +56,6 @@ const renderDialog = (activeSessionIds: ReadonlySet<string> = new Set()) => {
   render(
     <BatchDeleteSessionsDialog
       project={PROJECT}
-      provider="claude"
       activeSessionIds={activeSessionIds}
       onConfirm={onConfirm}
       onCancel={noop}
@@ -79,7 +78,7 @@ beforeEach(() => {
   projectSessions.mockReset();
 });
 
-test('the dialog loads the viewed project and provider and disables running rows', async () => {
+test('the dialog loads the viewed project across every agent and disables running rows', async () => {
   projectSessions.mockResolvedValue(pagePayload([session('s1'), session('s2')]));
 
   renderDialog(new Set(['s2']));
@@ -89,7 +88,7 @@ test('the dialog loads the viewed project and provider and disables running rows
   assert.equal(checkboxes[0].disabled, false);
   assert.equal(checkboxes[1].disabled, true);
   assert.equal(projectSessions.mock.calls[0][0], 'project-1');
-  assert.equal((projectSessions.mock.calls[0][1] as { provider: string }).provider, 'claude');
+  assert.equal((projectSessions.mock.calls[0][1] as { provider?: string }).provider, undefined);
 });
 
 test('select all skips running sessions and archives the selection', async () => {

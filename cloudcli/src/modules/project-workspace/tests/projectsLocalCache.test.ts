@@ -24,37 +24,34 @@ beforeEach(() => {
   localStorage.clear();
 });
 
-test('a written snapshot is readable for the same provider only', () => {
-  const project = buildProject([buildSession(1)]);
-  writeCachedProjects('opencode', [project]);
+test('a written snapshot keeps every agent in the same project cache', () => {
+  writeCachedProjects([buildProject([
+    { ...buildSession(1), __provider: 'claude' },
+    { ...buildSession(2), __provider: 'codex' },
+  ])]);
 
-  assert.deepEqual(readCachedProjects('opencode')[0]?.projectId, 'project-1');
-  assert.deepEqual(readCachedProjects('claude'), []);
+  assert.equal(readCachedProjects()[0]?.projectId, 'project-1');
+  assert.deepEqual(readCachedProjects()[0]?.sessions?.map((session) => session.__provider), ['claude', 'codex']);
 });
 
 test('sessions per project are capped so one project cannot exhaust the quota', () => {
   const sessions = Array.from({ length: 150 }, (_, index) => buildSession(index));
-  writeCachedProjects('opencode', [buildProject(sessions)]);
+  writeCachedProjects([buildProject(sessions)]);
 
-  assert.equal(readCachedProjects('opencode')[0]?.sessions?.length, 100);
+  assert.equal(readCachedProjects()[0]?.sessions?.length, 100);
 });
 
 test('a corrupt snapshot is ignored instead of crashing the renderer', () => {
-  localStorage.setItem('cloudcli-projects-cache-v1-opencode', '{not json');
-  assert.deepEqual(readCachedProjects('opencode'), []);
-});
-
-test('a snapshot written under another provider is ignored', () => {
-  writeCachedProjects('opencode', [buildProject([{ ...buildSession(1), __provider: 'codex' }])]);
-  assert.deepEqual(readCachedProjects('opencode'), []);
+  localStorage.setItem('cloudcli-projects-cache-v2', '{not json');
+  assert.deepEqual(readCachedProjects(), []);
 });
 
 test('an empty snapshot clears the previous cache so deletions do not revive', () => {
-  writeCachedProjects('opencode', [buildProject([buildSession(1)])]);
-  assert.equal(readCachedProjects('opencode').length, 1);
+  writeCachedProjects([buildProject([buildSession(1)])]);
+  assert.equal(readCachedProjects().length, 1);
 
-  writeCachedProjects('opencode', []);
+  writeCachedProjects([]);
 
-  assert.deepEqual(readCachedProjects('opencode'), []);
-  assert.equal(localStorage.getItem('cloudcli-projects-cache-v1-opencode'), null);
+  assert.deepEqual(readCachedProjects(), []);
+  assert.equal(localStorage.getItem('cloudcli-projects-cache-v2'), null);
 });

@@ -127,6 +127,13 @@ export const sessionsDb = {
     const updatedAtValue = normalizeTimestamp(updatedAt);
     const normalizedProjectPath = normalizeProjectPathForProvider(provider, projectPath);
 
+    // A permanently deleted project path is tombstoned. Provider synchronizers
+    // must not re-import its sessions from files or provider-owned databases,
+    // or the next scan would recreate the project the user deleted.
+    if (projectsDb.isProjectPathDeleted(normalizedProjectPath)) {
+      return '';
+    }
+
     // First, ensure the project path is recorded in the projects table,
     // since it's a foreign key in the sessions table.
     projectsDb.createProjectPath(normalizedProjectPath);

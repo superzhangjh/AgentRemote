@@ -46,6 +46,7 @@ test('project sessions carry hasUnread from the requesting user read markers', a
     projectsDb.createProjectPath('/workspace/unread-project');
     sessionsDb.createAppSession('read-session', 'claude', '/workspace/unread-project');
     sessionsDb.createAppSession('unread-session', 'claude', '/workspace/unread-project');
+    sessionsDb.setLastRunOutcome('unread-session', 'error');
 
     // The read session is marked after it settled; the other never was.
     sessionReadService.markSessionRead(Number(user.id), 'read-session');
@@ -58,6 +59,8 @@ test('project sessions carry hasUnread from the requesting user read markers', a
 
     assert.equal(sessions.find((session) => session.id === 'read-session')?.hasUnread, false);
     assert.equal(sessions.find((session) => session.id === 'unread-session')?.hasUnread, true);
+    assert.equal(sessions.find((session) => session.id === 'unread-session')?.lastRunOutcome, 'error');
+    assert.equal(sessions.find((session) => session.id === 'read-session')?.lastRunOutcome, null);
 
     // Without a user (internal callers) the payload stays free of read state.
     const anonymousProjects = await getProjectsWithSessions({ skipSynchronization: true });

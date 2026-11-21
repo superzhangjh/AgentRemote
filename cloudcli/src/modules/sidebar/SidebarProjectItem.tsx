@@ -1,5 +1,5 @@
 import { memo, useEffect, useRef, useState } from 'react';
-import { Check, Edit3, Folder, ListChecks, Loader2, MoreHorizontal, Pin, SquarePen, Trash2, X } from 'lucide-react';
+import { Check, CheckCheck, Edit3, Folder, ListChecks, Loader2, MoreHorizontal, Pin, SquarePen, Trash2, X } from 'lucide-react';
 import type { TFunction } from 'i18next';
 
 import { Dialog, DialogContent, DialogTitle } from '@/shared/ui';
@@ -48,6 +48,8 @@ type SidebarProjectItemProps = {
   attentionSessionIds: ReadonlySet<string>;
   awaitingInputSessionIds: ReadonlySet<string>;
   onNewSession: (project: Project) => void;
+  /** Clears every unread marker in this project, including sessions not shown here. */
+  onMarkProjectRead?: (project: Project) => void;
   onStartEditingSession: (projectId: string, sessionId: string, initialName: string) => void;
   onCancelEditingSession: () => void;
   onSaveEditingSession: (projectName: string, sessionId: string, summary: string, provider: LLMProvider) => void;
@@ -102,6 +104,7 @@ function SidebarProjectItem({
   attentionSessionIds,
   awaitingInputSessionIds,
   onNewSession,
+  onMarkProjectRead,
   onStartEditingSession,
   onCancelEditingSession,
   onSaveEditingSession,
@@ -115,15 +118,15 @@ function SidebarProjectItem({
 
   const lastActivityLabel = getProjectLastActivityLabel(project, currentTime);
   const sessionCount = Number(project.sessionMeta?.total ?? sessions.length);
-  // Aggregated so a collapsed project still shows that something is happening
-  // inside it: a spinner while any of its sessions runs, an amber dot when one
-  // finished unread (the same signal the session rows use).
   // Aggregated for the collapsed row: blue when a child waits on the user,
-  // otherwise an amber spinner while a child works, otherwise a green dot for a
-  // child that finished unread.
+  // otherwise an amber spinner while a child works, otherwise a dot for a
+  // child that finished unread — red when that finish was a failure.
   const isAwaitingInput = sessions.some((session) => awaitingInputSessionIds.has(session.id));
   const isProcessing = sessions.some((session) => activeSessions.has(session.id));
   const hasUnread = sessions.some((session) => attentionSessionIds.has(session.id));
+  const hasFailed = sessions.some(
+    (session) => attentionSessionIds.has(session.id) && session.lastRunOutcome === 'error',
+  );
   const rowTitle = [
     project.displayName,
     project.fullPath,
@@ -208,9 +211,10 @@ function SidebarProjectItem({
         )}
       >
         {/* Leading edge, and the colours carry the meaning: blue = a child is
-            waiting on you, amber (collapsed only) = a child is working, green =
-            a child finished unread. When expanded the folder is enough, because
-            the sessions show their own dots. */}
+            waiting on you, amber (collapsed only) = a child is working, red =
+            a child finished with a failed run, green = a child finished unread.
+            When expanded the folder is enough, because the sessions show their
+            own dots. */}
         {isAwaitingInput ? (
           <span
             className="absolute -left-1.5 top-1/2 h-2 w-2 -translate-y-1/2 animate-pulse rounded-full bg-blue-500 motion-reduce:animate-none"
@@ -229,8 +233,13 @@ function SidebarProjectItem({
 
         {hasUnread && !isProcessing && !isAwaitingInput && (
           <span
-            className="absolute -left-1.5 top-1/2 h-2 w-2 -translate-y-1/2 rounded-full bg-emerald-500"
-            title={t('tooltips.completedUnreadIndicator', { defaultValue: 'Finished since you last looked' })}
+            className={cn(
+              'absolute -left-1.5 top-1/2 h-2 w-2 -translate-y-1/2 rounded-full',
+              hasFailed ? 'bg-red-500' : 'bg-emerald-500',
+            )}
+            title={hasFailed
+              ? t('tooltips.failedUnreadIndicator', { defaultValue: 'Run failed since you last looked' })
+              : t('tooltips.completedUnreadIndicator', { defaultValue: 'Finished since you last looked' })}
           />
         )}
 
@@ -378,6 +387,22 @@ function SidebarProjectItem({
                   : t('projects.pin', { defaultValue: '置顶' })}
               </span>
             </button>
+
+            {onMarkProjectRead && (
+              <button
+                type="button"
+                onClick={() => {
+                  setIsMobileOptionsOpen(false);
+                  onMarkProjectRead(project);
+                }}
+                className="flex min-h-12 w-full items-center gap-3 rounded-xl border border-border bg-muted/35 px-4 py-3 text-left text-foreground transition-colors active:bg-muted"
+              >
+                <CheckCheck className="h-5 w-5 flex-shrink-0" />
+                <span className="text-sm font-medium">
+                  {t('projects.markAllRead', { defaultValue: '一键已读' })}
+                </span>
+              </button>
+            )}
 
             <button
               type="button"

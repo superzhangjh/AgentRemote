@@ -83,6 +83,7 @@ export async function deleteOrArchiveProject(projectId: string, force: boolean):
 
   await deleteSessionJsonlFilesForProjectPath(row.project_path);
   sessionsDb.deleteSessionsByProjectPath(row.project_path);
+  projectsDb.markProjectPathDeleted(row.project_path);
   projectsDb.deleteProjectById(projectId);
 }
 

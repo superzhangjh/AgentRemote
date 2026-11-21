@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { closeConnection, initializeDatabase, sessionsDb } from '@/modules/database/index.js';
+import { closeConnection, initializeDatabase, projectsDb, sessionsDb } from '@/modules/database/index.js';
 import {
   broadcastSessionUpserted,
   broadcastSessionUpsertedBatch,
@@ -149,5 +149,21 @@ test('a closed socket is skipped', async () => {
 
     assert.equal(open.frames.length, 1);
     assert.deepEqual(closing.frames, []);
+  });
+});
+
+test('an archived or permanently deleted project never returns through a session update', async () => {
+  await withIsolatedDatabase(async () => {
+    sessionsDb.createAppSession('archived-session', 'claude', '/workspace/archived-project');
+    sessionsDb.createAppSession('deleted-session', 'claude', '/workspace/deleted-project');
+    projectsDb.updateProjectIsArchived('/workspace/archived-project', true);
+    projectsDb.markProjectPathDeleted('/workspace/deleted-project');
+
+    const connection = new FakeConnection();
+    connectedClients.add(connection as never);
+
+    await broadcastSessionUpsertedBatch(['archived-session', 'deleted-session']);
+
+    assert.deepEqual(connection.frames, []);
   });
 });

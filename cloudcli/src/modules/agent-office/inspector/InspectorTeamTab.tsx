@@ -6,6 +6,7 @@ import { agentKindFor } from '@/modules/agent-office/modals/AgentIcon';
 import { RoleFatigueBadge } from '@/modules/agent-office/modals/RoleFatigue';
 import { RoleDisciplinePriority, DisciplineChip } from '@/modules/agent-office/RoleDisciplinePriority';
 import { RoleAgentConfigDialog } from '@/modules/agent-office/modals/RoleAgentConfigDialog';
+import { confirmStopExecution } from '@/modules/agent-office/utils/stopExecutionConfirmation';
 import { api } from '@/shared/api';
 import { formatAgentTuning, getAgentDisplayName, roleDisplayName } from '@/shared/utils';
 import type { CredentialProfile, TaskApproval, TaskDefaultAgent, TaskRoleTemplate, TaskView, WorkItemView } from '@/shared/types';
@@ -71,14 +72,17 @@ export function InspectorTeamTab({
   const workerRoles = (task.selectedRoles ?? []).filter((r) => r.kind === 'worker');
   const workItems = task.workItems ?? [];
 
-  const handleStopWorker = (workItemId: string) => {
+  const handleStopWorker = async (workItemId: string) => {
+    const item = workItems.find((entry) => entry.workItemId === workItemId);
+    const role = task.selectedRoles?.find((entry) => (item?.roleId ? entry.roleId === item.roleId : entry.name === item?.title));
+    if (!(await confirmStopExecution('role', item ? roleDisplayName(role, item.title) : undefined))) return;
     void act(() => api.tasks.stopWorkItem(workItemId), '已请求停止该员工');
   };
 
-  const handleStopBoss = () => {
-    if (task.primarySessionId) {
-      void act(() => api.tasks.stopBoss(task.taskId, task.primarySessionId!), '已请求停止主 Agent');
-    }
+  const handleStopBoss = async () => {
+    if (!task.primarySessionId) return;
+    if (!(await confirmStopExecution('role', leadRole?.name ?? 'Boss'))) return;
+    void act(() => api.tasks.stopBoss(task.taskId, task.primarySessionId!), '已请求停止主 Agent');
   };
 
   return (
@@ -144,7 +148,7 @@ export function InspectorTeamTab({
               type="button"
               className="inspector-action-btn inspector-action-danger"
               disabled={disabled}
-              onClick={handleStopBoss}
+              onClick={() => { void handleStopBoss(); }}
             >
               <Square size={12} />
               <span>停止</span>
@@ -296,7 +300,7 @@ export function InspectorTeamTab({
                           type="button"
                           className="inspector-action-btn inspector-action-danger"
                           disabled={disabled}
-                          onClick={() => handleStopWorker(item.workItemId)}
+                          onClick={() => { void handleStopWorker(item.workItemId); }}
                         >
                           <Square size={12} />
                           <span>停止员工</span>

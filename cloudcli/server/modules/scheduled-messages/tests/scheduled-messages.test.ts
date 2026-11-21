@@ -105,6 +105,32 @@ test('a queued message is sent by the server without a browser connection', asyn
   });
 });
 
+test('a queue sends its messages oldest first, one turn per idle pass', async () => {
+  await withIsolatedDatabase(async (userId) => {
+    sessionDraftsDb.saveDraft(userId, SESSION_ID, {
+      text: '',
+      queuedMessage: [
+        { content: 'first queued', attachments: [] },
+        { content: 'second queued', attachments: [] },
+      ],
+    });
+
+    const runs: RunCall[] = [];
+    assert.equal(await dispatchQueuedMessages(createRuntime(runs)), 1);
+    assert.deepEqual(runs.map((run) => run.command), ['first queued']);
+    const remaining = sessionDraftsDb.getDrafts(userId)[0]?.queuedMessage;
+    assert.ok(Array.isArray(remaining));
+    assert.deepEqual(
+      remaining.map((message: { content: string }) => message.content),
+      ['second queued'],
+    );
+
+    assert.equal(await dispatchQueuedMessages(createRuntime(runs)), 1);
+    assert.deepEqual(runs.map((run) => run.command), ['first queued', 'second queued']);
+    assert.equal(sessionDraftsDb.getDrafts(userId).length, 0);
+  });
+});
+
 test('a queued message stays pending while its session is busy', async () => {
   await withIsolatedDatabase(async (userId) => {
     sessionDraftsDb.saveDraft(userId, SESSION_ID, {

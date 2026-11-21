@@ -1,4 +1,5 @@
 import { readFile, realpath, stat } from 'node:fs/promises';
+import { setTimeout as delay } from 'node:timers/promises';
 
 import { createOpencodeClient } from '@opencode-ai/sdk/v2';
 
@@ -20,7 +21,7 @@ import { createCompleteMessage, createNormalizedMessage, isOpenCodeRemoteGateway
 
 type OpenCodeClient = ReturnType<typeof createOpencodeClient>;
 
-/** Runtime and its tests share this read-only monitor; reconnects never submit a second prompt. */
+/** Native and desktop runtimes share this read-only monitor; reconnects never submit a second prompt. */
 export async function monitorOpenCodeDesktopTurn(input: {
   readMessages: () => Promise<AnyRecord>;
   inspect: (messages: AnyRecord) => boolean;
@@ -32,7 +33,13 @@ export async function monitorOpenCodeDesktopTurn(input: {
   wait?: (delay: number) => Promise<void>;
 }): Promise<void> {
   const now = input.now ?? Date.now;
-  const wait = input.wait ?? ((delay: number) => new Promise<void>((resolve) => setTimeout(resolve, delay)));
+  const wait = input.wait ?? (async (milliseconds: number) => {
+    try {
+      await delay(milliseconds, undefined, { signal: input.signal });
+    } catch (error) {
+      if (!input.signal.aborted) throw error;
+    }
+  });
   let activeMs = 0;
   let previousAt = now();
   let wasWaiting = input.awaitingApproval();
@@ -60,6 +67,7 @@ export async function monitorOpenCodeDesktopTurn(input: {
       // Never retry a prompt POST here, even if its response was lost.
       if (!/fetch failed|network|timeout|timed out|ECONNRESET|ECONNREFUSED|ETIMEDOUT|UND_ERR_|OpenCode request failed \((?:408|429|5\d\d)\)/i.test(`${message} ${code ?? ''}`) || ++failures >= 5) throw new Error(`OpenCode execution monitoring disconnected: ${message}${code ? ` (${code})` : ''}. The native Agent may still be running.`, { cause: error });
     }
+    if (input.signal.aborted) return;
     if (messages && !promptConfirmed) {
       promptConfirmed = input.confirmPrompt?.(messages) === true;
       if (!promptConfirmed && ++confirmationReads >= 5) throw new Error('OpenCode execution monitoring disconnected: prompt response was lost and acceptance could not be confirmed. The native Agent may still be running; the prompt was not replayed.');
@@ -564,7 +572,6 @@ async function runOpenCodeSession(
   let sessionCreatedSent = false;
   let completeSent = false;
   let terminalNotificationSent = false;
-  let terminal = false;
   let tokenBudget: AnyRecord | null = null;
   let contextWindow: number | undefined;
   // Session cost includes previous turns; repeated snapshots of one assistant message replace its counter.
@@ -573,6 +580,16 @@ async function runOpenCodeSession(
   let streamError: string | null = null;
   const seenTextLengths = new Map<string, number>();
   const toolStates = new Map<string, string>();
+  /**
+   * Assistant messages whose live text segment has already been closed.
+   *
+   * Desktop v2 transcripts expose no `step-finish` part. Without a boundary per
+   * completed assistant message, the frontend's single accumulator joined
+   * every text part of a turn into one bubble; once the run finished, the
+   * persisted transcript was rendered beside that joined copy and the same
+   * paragraphs appeared twice.
+   */
+  const closedTextSegments = new Set<string>();
   /**
    * Message ids OpenCode reported as user messages during this run.
    *
@@ -731,6 +748,28 @@ async function runOpenCodeSession(
     if (type === 'step-finish') {
       emit({ id: partId, kind: 'stream_end' });
     }
+  };
+
+  const isAssistantMessageComplete = (message: Record<string, unknown> | null): boolean => Boolean(
+    message && (message.finish != null || Number(readRecord(message.time)?.completed) > 0),
+  );
+
+  /**
+   * Closes the live text segment of one completed assistant message.
+   *
+   * The native event stream ends each step with a `step-finish` part, but the
+   * desktop v2 transcript only exposes finished `{ info, content }` messages.
+   * Synthesizing the same boundary keeps one live bubble per assistant message,
+   * so the persisted copy can replace it exactly on the post-run refresh. It
+   * is emitted once per id because desktop polling revisits the same rows.
+   */
+  const closeAssistantTextSegment = (messageId: string | null, completed: boolean): void => {
+    if (!completed || !messageId || closedTextSegments.has(messageId)) {
+      return;
+    }
+
+    closedTextSegments.add(messageId);
+    handlePart({ id: `${messageId}:step-finish`, type: 'step-finish' });
   };
 
   const reportBudget = (info: Record<string, unknown>): void => {
@@ -994,6 +1033,7 @@ async function runOpenCodeSession(
           });
           reportBudget(message);
           if (message.error) streamError = formatRuntimeError(message.error);
+          closeAssistantTextSegment(messageId, isAssistantMessageComplete(message));
           if (message.finish && message.finish !== 'tool-calls') settled = true;
         }
           return settled;
@@ -1001,25 +1041,6 @@ async function runOpenCodeSession(
       });
       if (controller.signal.aborted) return;
     } else {
-    // Subscribe before prompting so no streamed part is missed between the
-    // prompt being admitted and the stream attaching.
-    const { stream } = await client.event.subscribe(
-      { directory: workingDir },
-      { signal: controller.signal, sseMaxRetryAttempts: 1 },
-    );
-
-    const consumeEvents = (async () => {
-      for await (const rawEvent of stream as AsyncGenerator<unknown>) {
-        if (run.aborted) {
-          break;
-        }
-        if (handleEvent(rawEvent)) {
-          terminal = true;
-          break;
-        }
-      }
-    })();
-
     // Keep stable stored references for the existing history adapters. Native
     // file parts below add image bytes when the server and model accept them;
     // otherwise this path block is how the CLI finds the uploaded files.
@@ -1046,9 +1067,106 @@ async function runOpenCodeSession(
       promptBody.agent = 'plan';
     }
 
-    await client.session.promptAsync(promptBody as never);
-    reportStatus('消息已提交，等待 OpenCode 响应');
-    await consumeEvents;
+    const readNativeMessages = (signal = controller.signal) => client.session.messages(
+      { sessionID: runProviderSessionId, directory: workingDir },
+      { throwOnError: true, signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]) },
+    );
+    const previousMessages = await readNativeMessages();
+    const previousIds = new Set((previousMessages.data ?? []).map((entry) => entry.info.id));
+    const acceptedUserIds = new Set<string>();
+    const inspectNativeMessages = (messages: AnyRecord): boolean => {
+      const entries = (Array.isArray(messages.data) ? messages.data : []).map(readRecord)
+        .sort((left, right) => {
+          const leftInfo = readRecord(left?.info);
+          const rightInfo = readRecord(right?.info);
+          return Number(readRecord(leftInfo?.time)?.created ?? 0) - Number(readRecord(rightInfo?.time)?.created ?? 0)
+            || String(leftInfo?.id ?? '').localeCompare(String(rightInfo?.id ?? ''));
+        });
+      for (const entry of entries) {
+        const info = readRecord(entry?.info);
+        const id = readString(info?.id);
+        if (info?.role !== 'user' || !id || previousIds.has(id)) continue;
+        const text = (Array.isArray(entry?.parts) ? entry.parts : []).map(readRecord)
+          .filter((part) => part?.type === 'text').map((part) => String(part?.text ?? '')).join('\n');
+        if (text.trim() === promptText.trim()) {
+          acceptedUserIds.add(id);
+          userMessageIds.add(id);
+        }
+      }
+      let latestAssistant: Record<string, unknown> | null = null;
+      for (const entry of entries) {
+        const info = readRecord(entry?.info);
+        if (info?.role !== 'assistant' || !acceptedUserIds.has(readString(info.parentID) ?? '')) continue;
+        latestAssistant = info;
+        handleAssistantMessage(info);
+        for (const part of (Array.isArray(entry?.parts) ? entry.parts : []).map(readRecord)) {
+          if (part) handlePart({ ...part, messageID: info.id });
+        }
+      }
+      // A finished tool step, compaction, old answer, or idle-before-acceptance
+      // cannot settle this turn. Only a completed terminal assistant can.
+      return Boolean(latestAssistant && latestAssistant.summary !== true
+        && Number(readRecord(latestAssistant.time)?.completed) > 0
+        && (latestAssistant.error != null || ['stop', 'length', 'content-filter'].includes(String(latestAssistant.finish))));
+    };
+    const eventController = new AbortController();
+    const monitorController = new AbortController();
+    const eventSignal = AbortSignal.any([controller.signal, eventController.signal]);
+    const monitorSignal = AbortSignal.any([controller.signal, monitorController.signal]);
+    // Subscribe before prompting; a quiet or truncated SSE connection is not
+    // proof of completion, so the native transcript remains a fallback.
+    const { stream } = await client.event.subscribe(
+      { directory: workingDir },
+      { signal: eventSignal, sseMaxRetryAttempts: 1 },
+    );
+    const consumeEvents = (async (): Promise<boolean> => {
+      try {
+        for await (const rawEvent of stream as AsyncGenerator<unknown>) {
+          if (run.aborted || eventSignal.aborted) break;
+          if (handleEvent(rawEvent)) return true;
+        }
+      } catch (error) {
+        if (!eventSignal.aborted) console.warn('[OpenCode] Event stream disconnected; monitoring the native transcript:', error);
+      }
+      return false;
+    })();
+    let monitorNative: Promise<void> | undefined;
+    try {
+      await client.session.promptAsync(promptBody as never, { throwOnError: true, signal: controller.signal });
+      reportStatus('消息已提交，等待 OpenCode 响应');
+      monitorNative = monitorOpenCodeDesktopTurn({
+        signal: monitorSignal,
+        awaitingApproval: () => permissions.listPending(finalSessionId()).length > 0,
+        readMessages: async () => {
+          const messages = await readNativeMessages(monitorSignal);
+          const status = await client.session.status(
+            { directory: workingDir },
+            { throwOnError: true, signal: AbortSignal.any([monitorSignal, AbortSignal.timeout(15_000)]) },
+          );
+          const states = readRecord(status.data);
+          if (!states) throw new Error('OpenCode returned an invalid session status snapshot.');
+          return { data: messages.data, idle: !states[runProviderSessionId] || readRecord(states[runProviderSessionId])?.type === 'idle' };
+        },
+        inspect: (messages) => {
+          const completed = inspectNativeMessages(messages);
+          return completed && messages.idle === true && permissions.listPending(finalSessionId()).length === 0;
+        },
+      });
+      await Promise.race([
+        consumeEvents.then((settled) => settled ? undefined : monitorNative),
+        monitorNative,
+      ]);
+    } finally {
+      eventController.abort();
+      monitorController.abort();
+      await Promise.allSettled([consumeEvents, ...(monitorNative ? [monitorNative] : [])]);
+    }
+    if (!controller.signal.aborted) {
+      // Idle can arrive ahead of the last part event. Reconcile persisted text
+      // and errors before emitting the single terminal completion.
+      try { inspectNativeMessages(await readNativeMessages()); }
+      catch (error) { console.warn('[OpenCode] Unable to drain the final transcript:', error); }
+    }
     }
 
     if (run.aborted) {
@@ -1113,6 +1231,7 @@ async function runOpenCodeSession(
     notifyTerminalState({ error: message });
     throw credentialId ? new Error(message) : error instanceof Error ? error : new Error(message);
   } finally {
+    controller.abort();
     activeOpenCodeRuns.delete(processKey);
   }
 }

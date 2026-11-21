@@ -381,7 +381,14 @@ export class OpenCodeSessionsProvider implements IProviderSessions {
     directory?: string,
   ): Promise<OpenCodeMessageRow[] | null> {
     const stored = sessionsDb.getSessionByProviderSessionId(providerSessionId, 'opencode');
-    const servers = createOpenCodeServerClients().filter((server) => !server.config.credentialId || server.config.id === stored?.open_code_server_id);
+    const servers = createOpenCodeServerClients()
+      .filter((server) => !server.config.credentialId || server.config.id === stored?.open_code_server_id)
+      // The server that created the session answers immediately; probing a
+      // different, busy desktop instance first used to consume its whole
+      // request timeout before falling through to the owner.
+      .sort((left, right) =>
+        Number(right.config.id === stored?.open_code_server_id)
+        - Number(left.config.id === stored?.open_code_server_id));
     const failed: Array<{ server: OpenCodeServer; error: string }> = [];
     let serverRows: OpenCodeMessageRow[] | null = null;
 
@@ -409,8 +416,14 @@ export class OpenCodeSessionsProvider implements IProviderSessions {
       }
     }
 
+    if (serverRows !== null && serverRows.length > 0) {
+      return serverRows;
+    }
+
     // The shared store keeps an old conversation after its server exits, so a
-    // stored transcript outranks an empty or unknown server answer.
+    // stored transcript outranks an empty or unknown server answer. Only read
+    // it when the live server produced nothing: opening the same SQLite store
+    // on every history request doubled the work for large conversations.
     const persisted = await this.readPersistedMessages(providerSessionId);
     if (persisted && persisted.length > 0) {
       return persisted;

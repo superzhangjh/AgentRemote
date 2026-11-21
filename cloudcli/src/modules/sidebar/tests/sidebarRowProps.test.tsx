@@ -157,6 +157,15 @@ test('a session rename does not put a same-id project row into edit mode', () =>
   assert.equal(recordedProjectRowProps[0].isEditing, false);
 });
 
+test('the project mark-all-read callback reaches the project rows', () => {
+  // The action lives in the project options sheet, so a dropped prop would not
+  // fail any type check and would simply remove the button.
+  const onMarkProjectRead = () => {};
+  render(React.createElement(SidebarProjectList, { ...listProps(null), onMarkProjectRead }));
+
+  assert.equal(recordedProjectRowProps[0].onMarkProjectRead, onMarkProjectRead);
+});
+
 test('the fork callback reaches the rows that render the fork action', () => {
   // `onForkSession` is optional on every component between Sidebar and the
   // session row, so dropping it type-checks perfectly and shows up only as a

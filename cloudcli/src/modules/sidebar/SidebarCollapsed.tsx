@@ -1,5 +1,4 @@
-import { Settings, PanelLeftOpen, AlertTriangle, Users } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { Settings, PanelLeftOpen, AlertTriangle } from 'lucide-react';
 import type { TFunction } from 'i18next';
 
 
@@ -30,10 +29,6 @@ export default function SidebarCollapsed({
       </button>
 
       <div className="nav-divider my-1 w-6" />
-
-      <Link to="/office" className="flex h-11 w-11 items-center justify-center rounded-lg hover:bg-accent" aria-label="协作办公室" title="协作办公室">
-        <Users className="h-4 w-4" />
-      </Link>
 
       {/* Settings */}
       <button

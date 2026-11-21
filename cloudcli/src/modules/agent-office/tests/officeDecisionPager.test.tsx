@@ -31,7 +31,10 @@ test('a failed submission keeps the answer for retry and submitted questions can
   render(<OfficeDecisionPager {...props} onSubmit={onSubmit} />);
   fireEvent.click(screen.getByRole('button', { name: '选择建议 1：保留现有改动' }));
   fireEvent.click(screen.getByRole('button', { name: '确认提交' }));
-  fireEvent.click(screen.getByRole('button', { name: '提交中…' }));
+  const pendingButton = screen.getByRole('button', { name: '提交中…' });
+  expect(pendingButton.querySelector('svg')).toBeTruthy();
+  expect(pendingButton.getAttribute('aria-busy')).toBe('true');
+  fireEvent.click(pendingButton);
   expect(onSubmit).toHaveBeenCalledOnce();
   await act(async () => { reject(new Error('网络暂时不可用')); });
   expect(screen.getByRole('alert').textContent).toBe('网络暂时不可用');

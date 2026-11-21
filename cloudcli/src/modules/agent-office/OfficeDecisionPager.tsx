@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
+import { LoaderCircle } from 'lucide-react';
+
 import { OfficeEventCard } from '@/modules/agent-office/OfficeEventCard';
 import type { CredentialProfile, TaskTimelineEntry, TaskView } from '@/shared/types';
 
@@ -113,8 +115,14 @@ export function OfficeDecisionPager({ task, events, credentials, disabled, runti
       <div>
         {events.length > 1 && <><button type="button" disabled={currentIndex === 0} onClick={() => setCurrentEventId(events[currentIndex - 1].eventId)}>上一项</button><button type="button" disabled={currentIndex === events.length - 1} onClick={() => setCurrentEventId(events[currentIndex + 1].eventId)}>下一项</button></>}
         <div className="office-decision-actions">
-          <button type="button" className="office-btn-ignore" disabled={answerDisabled} onClick={() => { void ignore(); }}>{answer.status === 'sending' ? '处理中…' : '忽略'}</button>
-          <button type="button" className="office-btn-primary" disabled={answerDisabled || !selectedAnswer} onClick={() => { void submit(); }}>{answer.status === 'sending' ? '提交中…' : answer.status === 'submitted' ? '已提交' : '确认提交'}</button>
+          <button type="button" className="office-btn-ignore" disabled={answerDisabled} aria-busy={answer.status === 'sending'} onClick={() => { void ignore(); }}>
+            {answer.status === 'sending' && <LoaderCircle size={14} className="office-composer-spin" aria-hidden />}
+            {answer.status === 'sending' ? '处理中…' : '忽略'}
+          </button>
+          <button type="button" className="office-btn-primary" disabled={answerDisabled || !selectedAnswer} aria-busy={answer.status === 'sending'} onClick={() => { void submit(); }}>
+            {answer.status === 'sending' && <LoaderCircle size={14} className="office-composer-spin" aria-hidden />}
+            {answer.status === 'sending' ? '提交中…' : answer.status === 'submitted' ? '已提交' : '确认提交'}
+          </button>
         </div>
       </div>
     </footer>

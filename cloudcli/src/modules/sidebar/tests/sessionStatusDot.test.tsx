@@ -9,9 +9,9 @@ import SidebarSessionItem from '@/modules/sidebar/SidebarSessionItem';
 
 /**
  * The sidebar encodes session state in one leading dot, one colour per meaning:
- * blue while a run waits on the user, amber while it works, green when it has
- * finished with something unread. These assertions are the contract; the
- * colours had already drifted once.
+ * blue while a run waits on the user, amber while it works, red when it failed
+ * with something unread, green when it finished with something unread. These
+ * assertions are the contract; the colours had already drifted once.
  */
 const PROJECT = {
   projectId: 'project-1',
@@ -30,11 +30,16 @@ const SESSION = {
 const t = ((key: string) => key) as never;
 const noop = () => {};
 
-const renderRow = (state: { isProcessing?: boolean; needsAttention?: boolean; isAwaitingInput?: boolean }) => {
+const renderRow = (state: {
+  isProcessing?: boolean;
+  needsAttention?: boolean;
+  isAwaitingInput?: boolean;
+  lastRunOutcome?: 'error' | 'interrupted' | null;
+}) => {
   const { container } = render(
     React.createElement(SidebarSessionItem, {
       project: PROJECT,
-      session: SESSION,
+      session: { ...SESSION, lastRunOutcome: state.lastRunOutcome ?? null },
       selectedSession: null,
       isProcessing: state.isProcessing ?? false,
       needsAttention: state.needsAttention ?? false,
@@ -72,6 +77,18 @@ test('a finished unread run shows the green dot, which does not animate', () => 
   const className = renderRow({ needsAttention: true }) ?? '';
   assert.match(className, /bg-emerald-500/);
   assert.doesNotMatch(className, /animate-/);
+});
+
+test('an unread run that failed shows the red dot instead of green', () => {
+  const className = renderRow({ needsAttention: true, lastRunOutcome: 'error' }) ?? '';
+  assert.match(className, /bg-red-500/);
+  assert.doesNotMatch(className, /bg-emerald-500/);
+  assert.doesNotMatch(className, /animate-/);
+});
+
+test('an interrupted run keeps the green unread dot', () => {
+  const className = renderRow({ needsAttention: true, lastRunOutcome: 'interrupted' }) ?? '';
+  assert.match(className, /bg-emerald-500/);
 });
 
 test('an idle, read session shows no dot', () => {

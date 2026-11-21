@@ -1,19 +1,14 @@
-import { Plus, RefreshCw, PanelLeftClose, Users } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { Plus, RefreshCw, PanelLeftClose, ListChecks } from 'lucide-react';
 import type { TFunction } from 'i18next';
 
 import { CLOUDCLI_WORDMARK_FONT_FAMILY } from '@/shared/constants';
 import { IS_PLATFORM, cn } from '@/shared/utils';
-import type { LLMProvider, ProviderRunningSessionSummary, SidebarSearchMode } from '@/shared/types';
+import type { SidebarSearchMode } from '@/shared/types';
 import GitHubStarBadge from '@/modules/sidebar/GitHubStarBadge';
-import SidebarAgentSelector from '@/modules/sidebar/SidebarAgentSelector';
 import SidebarSearchModeTabs from '@/modules/sidebar/SidebarSearchModeTabs';
 import ConnectionStatusButton from '@/modules/sidebar/ConnectionStatusButton';
 
 type SidebarHeaderProps = {
-  selectedProvider: LLMProvider;
-  onProviderChange: (provider: LLMProvider) => void;
-  runningSummaries: ReadonlyMap<LLMProvider, ProviderRunningSessionSummary>;
   isPWA: boolean;
   isMobile: boolean;
   isLoading: boolean;
@@ -26,6 +21,8 @@ type SidebarHeaderProps = {
   onRefresh: () => void;
   isRefreshing: boolean;
   onCreateProject: () => void;
+  /** Opens the multi-select dialog for deleting several projects. */
+  onBatchDeleteProjects: () => void;
   onCollapseSidebar: () => void;
   t: TFunction;
 };
@@ -55,9 +52,6 @@ function LogoBlock({ t }: { t: TFunction }) {
  * which is what the user is looking at.
  */
 export default function SidebarHeader({
-  selectedProvider,
-  onProviderChange,
-  runningSummaries,
   isPWA,
   isMobile,
   isLoading,
@@ -70,6 +64,7 @@ export default function SidebarHeader({
   onRefresh,
   isRefreshing,
   onCreateProject,
+  onBatchDeleteProjects,
   onCollapseSidebar,
   t,
 }: SidebarHeaderProps) {
@@ -115,6 +110,20 @@ export default function SidebarHeader({
           >
             <RefreshCw className={cn(isMobile ? 'h-4 w-4' : 'h-3.5 w-3.5', isRefreshing && 'animate-spin')} />
           </button>
+          {projectsCount > 0 && (
+            <button
+              type="button"
+              className={cn(
+                'flex items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent/80 hover:text-foreground',
+                isMobile ? 'h-8 w-8 bg-muted/50' : 'h-7 w-7',
+              )}
+              onClick={onBatchDeleteProjects}
+              title={t('tooltips.batchDeleteProjects', { defaultValue: '批量删除项目' })}
+              aria-label={t('tooltips.batchDeleteProjects', { defaultValue: '批量删除项目' })}
+            >
+              <ListChecks className={isMobile ? 'h-4 w-4' : 'h-3.5 w-3.5'} />
+            </button>
+          )}
           <button
             type="button"
             className={cn(
@@ -145,18 +154,8 @@ export default function SidebarHeader({
 
       <GitHubStarBadge />
 
-      <Link to="/office" className="mx-3 my-2 flex min-h-11 items-center gap-2 rounded-xl border border-primary/15 bg-primary/5 px-3 text-sm font-semibold text-primary hover:bg-primary/10">
-        <Users className="h-4 w-4" />
-        协作办公室
-      </Link>
-
-      {/* Agent switcher and list view on one row */}
+      {/* List view tabs; conversations are grouped by project, not by agent. */}
       <div className="flex items-center gap-1.5 px-3 pt-1">
-        <SidebarAgentSelector
-          selectedProvider={selectedProvider}
-          onProviderChange={onProviderChange}
-          runningSummaries={runningSummaries}
-        />
         {showSearchTools && (
           <SidebarSearchModeTabs
             searchMode={searchMode}

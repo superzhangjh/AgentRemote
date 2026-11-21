@@ -90,6 +90,11 @@ export type ProjectSession = {
    */
   hasUnread?: boolean;
   /**
+   * Why the most recent run did not succeed. Combined with `hasUnread`, an
+   * `error` turns the sidebar's completion dot red instead of green.
+   */
+  lastRunOutcome?: 'error' | 'interrupted' | null;
+  /**
    * Whether the provider transcript is gone, so opening the session shows no
    * history. Drives the sidebar's "history missing" marker; absent on payloads
    * that do not resolve transcript availability.
@@ -1504,6 +1509,8 @@ export type SidebarProjectListProps = SessionRowActions & {
   onBatchDeleteSessions: (project: Project) => void;
   onSessionSelect: (session: SessionWithProvider, projectName: string) => void;
   onNewSession: (project: Project) => void;
+  /** Clears every session's unread marker in one project. */
+  onMarkProjectRead?: (project: Project) => void;
   t: TFunction;
 };
 
@@ -1926,6 +1933,8 @@ export type RecentConversationListItem = Pick<
 > & {
   /** Whether the provider transcript is gone, so the row can be marked as unopenable. */
   transcriptMissing?: boolean;
+  /** Why the most recent run did not succeed; an unread `error` turns the row's completion dot red. */
+  lastRunOutcome?: 'error' | 'interrupted' | null;
 };
 
 /**
@@ -1953,7 +1962,8 @@ export type ActiveSidebarRename =
 export type PendingSidebarDeletion =
   | { kind: 'project'; project: Project; sessionCount: number }
   | { kind: 'session'; sessionId: string; sessionTitle: string; isArchived: boolean }
-  | { kind: 'batch-sessions'; project: Project };
+  | { kind: 'batch-sessions'; project: Project }
+  | { kind: 'batch-projects' };
 
 /** Whether a TaskMaster MCP server is present and configured for a project, or null while that status is still unknown. */
 export type MCPServerStatus = {

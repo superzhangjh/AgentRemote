@@ -74,6 +74,77 @@ const pruneOrphanedSessions = async (): Promise<number> => {
 let inFlightSynchronization: Promise<SessionSynchronizeResult> | null = null;
 
 /**
+ * Minimum time between two full provider scans.
+ *
+ * `synchronizeSessions()` is awaited by the sidebar's `/api/projects` poll,
+ * which runs every few seconds while the client is connected. Without a floor,
+ * every poll walked and stat'ed every provider transcript, keeping the shared
+ * filesystem thread pool busy and letting one slow transcript stall unrelated
+ * chat requests. The session watcher still indexes individual file changes
+ * immediately, so this floor only delays discovery of artifacts written while
+ * no watcher event arrived.
+ */
+const DEFAULT_MINIMUM_SYNC_INTERVAL_MS = 15_000;
+
+/**
+ * How long a caller waits for an in-flight full scan before falling back to the
+ * existing index. A wedged scan must never make every later project or message
+ * request wait forever.
+ */
+const SYNCHRONIZATION_WAIT_TIMEOUT_MS = 30_000;
+
+/**
+ * Reads the full-scan floor, allowing tests and operators to tune it without a
+ * rebuild. Zero disables throttling and restores scan-per-call behavior.
+ */
+function readMinimumSyncIntervalMs(): number {
+  const configured = Number.parseInt(process.env.SESSION_SYNC_MIN_INTERVAL_MS ?? '', 10);
+  return Number.isFinite(configured) && configured >= 0
+    ? configured
+    : DEFAULT_MINIMUM_SYNC_INTERVAL_MS;
+}
+
+/** Result used when a scan is throttled or a caller gives up waiting for one. */
+function createEmptySynchronizeResult(): SessionSynchronizeResult {
+  return {
+    processedByProvider: {
+      claude: 0,
+      codex: 0,
+      cursor: 0,
+      gemini: 0,
+      antigravity: 0,
+      opencode: 0,
+    },
+    prunedOrphans: 0,
+    failures: [],
+  };
+}
+
+/** Time the scan that last completed, used by the throttle above. */
+let lastSynchronizationCompletedAt = 0;
+
+/**
+ * Awaits a scan but stops waiting after the bounded interval. The scan itself
+ * keeps running and still advances the cursor when it eventually settles.
+ */
+function awaitSynchronization(
+  scan: Promise<SessionSynchronizeResult>,
+): Promise<SessionSynchronizeResult> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<SessionSynchronizeResult>((resolve) => {
+    timer = setTimeout(() => {
+      console.warn('[Sessions] Session synchronization is still running; serving the existing index.');
+      resolve(createEmptySynchronizeResult());
+    }, SYNCHRONIZATION_WAIT_TIMEOUT_MS);
+    timer.unref();
+  });
+
+  return Promise.race([scan, timeout]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
+
+/**
  * Runs all provider synchronizers and updates scan_state.last_scanned_at.
  */
 async function runSessionSynchronization(): Promise<SessionSynchronizeResult> {
@@ -135,14 +206,23 @@ export const sessionSynchronizerService = {
    */
   async synchronizeSessions(): Promise<SessionSynchronizeResult> {
     if (inFlightSynchronization) {
-      return inFlightSynchronization;
+      return awaitSynchronization(inFlightSynchronization);
     }
 
-    inFlightSynchronization = runSessionSynchronization().finally(() => {
-      inFlightSynchronization = null;
-    });
+    if (Date.now() - lastSynchronizationCompletedAt < readMinimumSyncIntervalMs()) {
+      return createEmptySynchronizeResult();
+    }
 
-    return inFlightSynchronization;
+    inFlightSynchronization = runSessionSynchronization()
+      .then((result) => {
+        lastSynchronizationCompletedAt = Date.now();
+        return result;
+      })
+      .finally(() => {
+        inFlightSynchronization = null;
+      });
+
+    return awaitSynchronization(inFlightSynchronization);
   },
 
   /**

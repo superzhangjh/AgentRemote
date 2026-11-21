@@ -23,6 +23,7 @@
     "lastActiveLabel": "{{age}} ago",
     "pin": "Pin to top",
     "unpin": "Unpin",
+    "markAllRead": "Mark all as read",
     "batchDeleteSessions": "Batch delete sessions"
   },
   "app": {
@@ -75,7 +76,8 @@
     "clearSearch": "Clear search",
     "openCommandPalette": "Open command palette",
     "attentionRequiredIndicator": "Session needs attention",
-    "missingTranscriptIndicator": "Conversation history is missing"
+    "missingTranscriptIndicator": "Conversation history is missing",
+    "failedUnreadIndicator": "The last run failed and you have not looked yet"
   },
   "agentSelector": {
     "label": "Agent",

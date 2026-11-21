@@ -1,16 +1,18 @@
-import type { LLMProvider, Project } from '@/shared/types';
+import type { Project } from '@/shared/types';
 
 /**
  * Bump when the cached `Project`/`ProjectSession` shape changes so entries
  * written by an older frontend are ignored instead of crashing the renderer.
+ *
+ * Version 2 stores every agent's sessions for a project under one key; version
+ * 1 kept one snapshot per agent, which would hide the other agents' chats.
  */
-const PROJECTS_CACHE_VERSION = 1;
+const PROJECTS_CACHE_VERSION = 2;
 
 /** Most sessions kept per project in the snapshot, so one huge project cannot exhaust the storage quota. */
 const MAX_CACHED_SESSIONS_PER_PROJECT = 100;
 
-const cacheKey = (provider: LLMProvider): string =>
-  `cloudcli-projects-cache-v${PROJECTS_CACHE_VERSION}-${provider}`;
+const CACHE_KEY = `cloudcli-projects-cache-v${PROJECTS_CACHE_VERSION}`;
 
 /** Trims the snapshot to the fields the sidebar needs before persisting. */
 const toPersistableProjects = (projects: Project[]): Project[] =>
@@ -22,37 +24,29 @@ const toPersistableProjects = (projects: Project[]): Project[] =>
   }));
 
 /**
- * Reads the last project/session snapshot for one provider.
+ * Reads the last project/session snapshot.
  *
  * Used by `useProjectsState` to seed the sidebar from localStorage so a slow
  * connection (for example a phone over Tailscale) paints the session list
  * immediately while `/api/projects` is still in flight. Returns an empty array
  * when nothing valid is cached or storage is unavailable.
  */
-export function readCachedProjects(provider: LLMProvider): Project[] {
+export function readCachedProjects(): Project[] {
   try {
-    const raw = localStorage.getItem(cacheKey(provider));
+    const raw = localStorage.getItem(CACHE_KEY);
     if (!raw) {
       return [];
     }
 
     const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    // Older builds could store the outgoing agent's list under the incoming
-    // agent's key during a provider switch. Drop that poisoned snapshot.
-    return parsed.some((project: Project) =>
-      project.sessions?.some((session) =>
-        (session.__provider ?? session.provider) &&
-        (session.__provider ?? session.provider) !== provider,
-      ),
-    ) ? [] : parsed as Project[];
+    return Array.isArray(parsed) ? parsed as Project[] : [];
   } catch {
     return [];
   }
 }
 
 /**
- * Persists the latest project/session snapshot for one provider.
+ * Persists the latest project/session snapshot.
  *
  * An empty list clears the snapshot instead of keeping the previous one, so a
  * session or project deleted locally cannot be resurrected from a stale cache
@@ -61,14 +55,14 @@ export function readCachedProjects(provider: LLMProvider): Project[] {
  * Best-effort: quota errors and unavailable storage are swallowed because the
  * cache only accelerates the next paint and never replaces the network result.
  */
-export function writeCachedProjects(provider: LLMProvider, projects: Project[]): void {
+export function writeCachedProjects(projects: Project[]): void {
   try {
     if (!Array.isArray(projects) || projects.length === 0) {
-      localStorage.removeItem(cacheKey(provider));
+      localStorage.removeItem(CACHE_KEY);
       return;
     }
 
-    localStorage.setItem(cacheKey(provider), JSON.stringify(toPersistableProjects(projects)));
+    localStorage.setItem(CACHE_KEY, JSON.stringify(toPersistableProjects(projects)));
   } catch {
     // Ignore quota and serialization errors; the network result remains authoritative.
   }

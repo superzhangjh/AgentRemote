@@ -7,6 +7,7 @@ import { AppError, asyncHandler, createApiSuccessResponse } from '@/shared/utils
 import { getArchivedProjectsWithSessions, getProjectSessionsPage, getProjectsWithSessions } from '@/modules/projects/services/projects-with-sessions-fetch.service.js';
 import { deleteOrArchiveProject, restoreArchivedProject } from '@/modules/projects/services/project-delete.service.js';
 import { applyLegacyStarredProjectIds, toggleProjectStar } from '@/modules/projects/services/project-star.service.js';
+import { markProjectSessionsRead } from '@/modules/projects/services/project-read.service.js';
 import type { LLMProvider } from '@/shared/types.js';
 
 const router = express.Router();
@@ -286,6 +287,29 @@ router.post(
     const projectId = typeof req.params.projectId === 'string' ? req.params.projectId : '';
     const { isStarred } = toggleProjectStar(projectId);
     res.json({ success: true, isStarred });
+  }),
+);
+
+/**
+ * Clears the caller's unread markers for every session in the project.
+ *
+ * The sidebar action applies to the whole project, not just the page of
+ * sessions currently rendered, so the session ids are resolved server-side.
+ */
+router.post(
+  '/:projectId/read',
+  asyncHandler(async (req, res) => {
+    const projectId = typeof req.params.projectId === 'string' ? req.params.projectId : '';
+    const userId = readAuthenticatedUserId(req);
+    if (!userId) {
+      throw new AppError('Authenticated user is required', {
+        code: 'AUTHENTICATION_REQUIRED',
+        statusCode: 401,
+      });
+    }
+
+    const sessionIds = markProjectSessionsRead(projectId, userId);
+    res.json(createApiSuccessResponse({ projectId, sessionIds }));
   }),
 );
 

@@ -14,6 +14,7 @@ import { sessionConversationsSearchService } from '@/modules/providers/services/
 import { sessionReadService } from '@/modules/providers/services/session-read.service.js';
 import { sessionsService } from '@/modules/providers/services/sessions.service.js';
 import { findOpenCodeServerConfig, listOpenCodeServers } from '@/modules/providers/list/opencode/opencode-server.js';
+import { officeMemoryService } from '@/modules/office-memory/index.js';
 import { broadcastSessionUpserted } from '@/modules/websocket/index.js';
 import type {
   CustomProviderModelInput,
@@ -29,6 +30,18 @@ import type {
 import { AppError, asyncHandler, createApiSuccessResponse } from '@/shared/utils.js';
 
 const router = express.Router();
+
+/**
+ * Obsidian work records shared by every agent in one project.
+ *
+ * A handoff carries these alongside the transcript so the receiving agent can
+ * continue prior conclusions instead of rediscovering them. An empty vault or a
+ * project without records simply yields an empty block.
+ */
+function sharedProjectRecords(projectPath: string): string {
+  if (!projectPath.trim()) return '';
+  return officeMemoryService.summarizeRecordsForPrompt(officeMemoryService.recentRecords(projectPath));
+}
 
 router.get(
   '/quota',
@@ -1104,7 +1117,7 @@ router.get(
   asyncHandler(async (req: Request, res: Response) => {
     const sessionId = parseSessionId(req.params.sessionId);
     const provider = parseProvider(req.query.provider);
-    const result = await sessionsService.previewHandoff(sessionId, provider);
+    const result = await sessionsService.previewHandoff(sessionId, provider, sharedProjectRecords);
     res.json(createApiSuccessResponse(result));
   }),
 );
@@ -1176,7 +1189,7 @@ router.post(
     const sessionId = parseSessionId(req.params.sessionId);
     const result = await sessionsService.handoffSessionById(
       sessionId,
-      parseSessionHandoffPayload(req.body),
+      { ...parseSessionHandoffPayload(req.body), sharedRecords: sharedProjectRecords },
       providerRuntimeService,
     );
     res.status(201).json(createApiSuccessResponse(result));

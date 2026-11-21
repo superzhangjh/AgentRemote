@@ -153,3 +153,13 @@ test('a session that finished unread gets the green dot', () => {
   const dots = container.querySelectorAll('[role="status"].bg-emerald-500');
   assert.equal(dots.length, 1);
 });
+
+test('an unread session whose run failed gets the red dot instead', () => {
+  const { container } = renderList(
+    [conversation('s1'), conversation('s2', { lastRunOutcome: 'error' })],
+    makeActions({ attentionSessionIds: new Set(['s2']) }),
+  );
+
+  assert.equal(container.querySelectorAll('[role="status"].bg-red-500').length, 1);
+  assert.equal(container.querySelectorAll('[role="status"].bg-emerald-500').length, 0);
+});

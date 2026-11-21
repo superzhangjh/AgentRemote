@@ -371,9 +371,60 @@ function readDelivery(item: WorkItemRow): WorkItemDelivery | null {
   };
 }
 
-function toView(item: WorkItemRow, isRunning: boolean): WorkItemView {
+type WorkItemSelectionOverrides = {
+  serverId?: string;
+  credentialId?: string | null;
+};
+
+/**
+ * Reads the newest server and credential selection for every work item in one
+ * pass over the task's events.
+ *
+ * Work item views used to scan the full event log twice per row to find these
+ * overrides, which made rendering a task view cost work-items × events. A large
+ * task therefore blocked the main thread on every sidebar poll. One ordered
+ * pass reproduces the same newest-event-wins result with a single read.
+ */
+function readWorkItemSelectionOverrides(taskId: string): Map<string, WorkItemSelectionOverrides> {
+  const overrides = new Map<string, WorkItemSelectionOverrides>();
+
+  for (const event of tasksDb.listEvents(taskId)) {
+    if (!event.work_item_id) {
+      continue;
+    }
+
+    const payload = JSON.parse(event.payload) as {
+      openCodeServerId?: string | null;
+      credentialId?: string | null;
+    };
+    const selection = overrides.get(event.work_item_id) ?? {};
+
+    // Server selection resets when either field is explicitly cleared; an
+    // unrelated event without these fields must not reset it.
+    if (payload.openCodeServerId) {
+      selection.serverId = payload.openCodeServerId;
+    } else if (payload.openCodeServerId === null || payload.credentialId === null) {
+      selection.serverId = undefined;
+    }
+
+    if (payload.credentialId !== undefined) {
+      selection.credentialId = payload.credentialId;
+    }
+
+    overrides.set(event.work_item_id, selection);
+  }
+
+  return overrides;
+}
+
+function toView(
+  item: WorkItemRow,
+  isRunning: boolean,
+  overrides?: Map<string, WorkItemSelectionOverrides>,
+): WorkItemView {
   const snapshotRole = readTaskRoleSnapshot(tasksDb.getTaskById(item.task_id)?.selected_roles ?? '[]').find((role) => role.roleId === item.role_id);
   const run = workItemsDb.getLatestRun(item.work_item_id);
+  const selection = overrides?.get(item.work_item_id);
   const parseTime = (value: string) => Date.parse(value.endsWith('Z') ? value : `${value.replace(' ', 'T')}Z`);
   return {
     workItemId: item.work_item_id,
@@ -391,8 +442,16 @@ function toView(item: WorkItemRow, isRunning: boolean): WorkItemView {
     assigneeSessionId: item.assignee_session_id,
     provider: (item.provider as LLMProvider | null) ?? null,
     model: item.model,
-    credentialId: readWorkItemCredential(item.task_id, item.work_item_id, snapshotRole?.provider === item.provider ? snapshotRole.credentialId : null),
-    openCodeServerId: readWorkItemServer(item.task_id, item.work_item_id) ?? null,
+    credentialId: overrides
+      ? selection?.credentialId !== undefined
+        ? selection.credentialId
+        : snapshotRole?.provider === item.provider
+          ? snapshotRole.credentialId
+          : null
+      : readWorkItemCredential(item.task_id, item.work_item_id, snapshotRole?.provider === item.provider ? snapshotRole.credentialId : null),
+    openCodeServerId: overrides
+      ? selection?.serverId ?? null
+      : readWorkItemServer(item.task_id, item.work_item_id) ?? null,
     worktreePath: item.worktree_path,
     branch: item.branch,
     delivery: readDelivery(item),
@@ -861,8 +920,11 @@ export function createWorkItemsService(dependencyOverrides: Partial<WorkItemsSer
     return { worktreePath: created.worktreePath, branch: created.branch };
   };
 
-  const listWorkItems = (taskId: string, options: { currentPlanOnly?: boolean } = {}): WorkItemView[] =>
-    (options.currentPlanOnly ? currentPlanItems(taskId) : workItemsDb.listWorkItems(taskId)).map((item) => toView(item, isRunning(item.work_item_id)));
+  const listWorkItems = (taskId: string, options: { currentPlanOnly?: boolean } = {}): WorkItemView[] => {
+    const items = options.currentPlanOnly ? currentPlanItems(taskId) : workItemsDb.listWorkItems(taskId);
+    const overrides = readWorkItemSelectionOverrides(taskId);
+    return items.map((item) => toView(item, isRunning(item.work_item_id), overrides));
+  };
 
   const dependenciesSatisfied = (item: WorkItemRow, byId: Map<string, WorkItemRow>): boolean =>
     parseDependencies(item.dependencies).every((dependencyId) =>

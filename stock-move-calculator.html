@@ -1,0 +1,867 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>个股移动计算器 · 涨幅 × 速度 × 超额</title>
+<style>
+  :root{
+    --bg:#090c13;
+    --panel:#111724;
+    --panel2:#161d2c;
+    --line:#232d41;
+    --text:#e9edf6;
+    --muted:#8e99af;
+    --dim:#616d85;
+    --up:#ff5a5f;
+    --down:#1fbf75;
+    --accent:#5b8cff;
+    --gold:#f5b544;
+    --fast:#ff6b3d;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  body{
+    min-height:100vh;
+    background:
+      radial-gradient(1100px 600px at 12% -10%, rgba(91,140,255,.16), transparent 60%),
+      radial-gradient(900px 500px at 100% 0%, rgba(255,90,95,.10), transparent 55%),
+      var(--bg);
+    color:var(--text);
+    font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif;
+    font-size:14px;
+    line-height:1.5;
+    -webkit-font-smoothing:antialiased;
+  }
+  .wrap{max-width:1180px;margin:0 auto;padding:28px 22px 64px}
+  header.top{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:22px;flex-wrap:wrap}
+  .brand{display:flex;align-items:center;gap:14px;min-width:0}
+  .mark{
+    width:46px;height:46px;border-radius:14px;flex:0 0 auto;
+    display:flex;align-items:center;justify-content:center;
+    font-size:24px;font-weight:700;color:#fff;
+    background:linear-gradient(145deg,#ff6b3d,#ff2f6d 55%,#b23bff);
+    box-shadow:0 10px 30px rgba(255,73,100,.28);
+  }
+  h1{font-size:23px;line-height:1.2;margin:0;letter-spacing:-.4px}
+  .brand p{margin:4px 0 0;color:var(--muted);font-size:12.5px}
+  .offline{
+    font-size:11.5px;color:#9fb4a8;border:1px solid #264036;background:#14241d;
+    padding:6px 11px;border-radius:999px;white-space:nowrap;
+  }
+  .tabs{display:inline-flex;gap:4px;background:#0d1220;border:1px solid var(--line);padding:4px;border-radius:12px;margin-bottom:16px}
+  .tab{
+    appearance:none;border:0;background:transparent;color:var(--muted);
+    font:inherit;font-weight:600;font-size:13.5px;padding:8px 18px;border-radius:9px;cursor:pointer;
+    transition:.16s;
+  }
+  .tab:hover{color:var(--text)}
+  .tab.active{background:linear-gradient(180deg,#222c44,#1a2235);color:#fff;box-shadow:0 1px 0 rgba(255,255,255,.06) inset}
+  .card{
+    background:linear-gradient(180deg,rgba(22,29,44,.92),rgba(15,20,31,.92));
+    border:1px solid var(--line);border-radius:16px;padding:18px 18px;
+    box-shadow:0 18px 50px -30px rgba(0,0,0,.9);
+  }
+  .card h2{font-size:13px;letter-spacing:.4px;color:var(--muted);text-transform:uppercase;margin:0 0 14px;font-weight:700}
+  .cfg{margin-bottom:16px;display:flex;gap:22px;align-items:flex-end;flex-wrap:wrap}
+  .cfg .field{min-width:118px}
+  .cfg .field input{max-width:130px}
+  .cfg-note{margin-left:auto;color:var(--dim);font-size:12px;max-width:340px}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+  .grid4{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+  .span2{grid-column:span 2}
+  .field{display:flex;flex-direction:column;gap:6px;min-width:0}
+  .field label{font-size:12px;color:var(--muted);font-weight:600}
+  .field .unit{position:relative}
+  .field .unit span{position:absolute;right:11px;top:50%;transform:translateY(-50%);font-size:11.5px;color:var(--dim);pointer-events:none}
+  .field .unit input{padding-right:30px}
+  input,textarea{
+    width:100%;background:#0a0f1a;border:1px solid #283349;border-radius:10px;
+    color:var(--text);font:inherit;font-size:14px;padding:10px 12px;outline:none;
+    transition:border-color .15s,box-shadow .15s;
+  }
+  input:hover,textarea:hover{border-color:#35435f}
+  input:focus,textarea:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(91,140,255,.16)}
+  input[type=date]{color-scheme:dark}
+  .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:14px}
+  .hint{color:var(--dim);font-size:11.5px;margin:10px 0 0;line-height:1.6}
+  .hint b{color:var(--muted);font-weight:600}
+  .btn{
+    appearance:none;border:1px solid var(--line);background:#161e2e;color:var(--text);
+    font:inherit;font-size:13px;font-weight:600;padding:9px 16px;border-radius:10px;cursor:pointer;
+    transition:.15s;white-space:nowrap;
+  }
+  .btn:hover{background:#1d2739;border-color:#33415c}
+  .btn.primary{background:linear-gradient(180deg,#4f7dff,#3f68e0);border-color:#4f7dff;box-shadow:0 8px 22px -12px rgba(79,125,255,.9)}
+  .btn.primary:hover{background:linear-gradient(180deg,#5d89ff,#4a72e8)}
+  .btn:disabled{opacity:.45;cursor:not-allowed}
+  .tabpane{display:none}
+  .tabpane.active{display:block}
+  .card-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap}
+  .card-head h2{margin:0}
+  .actions{display:flex;gap:8px}
+
+  /* ---- result ---- */
+  #singleOut,#batchOut{display:flex;flex-direction:column;gap:16px;margin-top:16px}
+  .hero{
+    display:flex;align-items:center;justify-content:space-between;gap:20px;flex-wrap:wrap;
+    background:
+      radial-gradient(600px 220px at 0% 0%, rgba(255,90,95,.12), transparent 70%),
+      linear-gradient(180deg,rgba(24,31,47,.95),rgba(15,20,31,.95));
+  }
+  .hero-label{font-size:12.5px;color:var(--muted);display:flex;align-items:center;gap:8px;font-weight:600}
+  .chip{font-size:11px;color:#cfe0ff;background:#1b2740;border:1px solid #2b3b5c;border-radius:999px;padding:2px 9px;font-weight:600}
+  .hero-num{font-size:46px;font-weight:750;letter-spacing:-1.5px;line-height:1.1;margin:6px 0 4px;font-variant-numeric:tabular-nums}
+  .hero-sub{color:var(--muted);font-size:12.5px;font-variant-numeric:tabular-nums}
+  .hero-side{display:flex;flex-direction:column;align-items:flex-end;gap:7px;text-align:right}
+  .badge{font-size:12px;font-weight:700;padding:7px 13px;border-radius:999px;border:1px solid transparent;white-space:nowrap}
+  .badge.fast{color:#ffd7cc;background:linear-gradient(180deg,rgba(255,107,61,.28),rgba(255,59,92,.18));border-color:rgba(255,107,61,.55);box-shadow:0 0 20px -6px rgba(255,107,61,.55)}
+  .badge.warm{color:#ffe6b5;background:rgba(245,181,68,.16);border-color:rgba(245,181,68,.45)}
+  .badge.ok{color:#cfe0ff;background:rgba(91,140,255,.16);border-color:rgba(91,140,255,.45)}
+  .badge.none{color:var(--muted);background:#151c2a;border-color:var(--line)}
+  .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(168px,1fr));gap:12px}
+  .kpi{background:linear-gradient(180deg,#151c2b,#111724);border:1px solid var(--line);border-radius:14px;padding:14px 15px}
+  .kpi .k{font-size:11.5px;color:var(--muted);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .kpi .v{font-size:21px;font-weight:700;letter-spacing:-.4px;margin-top:5px;font-variant-numeric:tabular-nums}
+  .kpi .s{font-size:11px;color:var(--dim);margin-top:4px;font-variant-numeric:tabular-nums}
+  .up{color:var(--up)}
+  .down{color:var(--down)}
+  .flat{color:var(--muted)}
+  .bar-row{margin:14px 0 0}
+  .bar-row:first-of-type{margin-top:0}
+  .bar-top{display:flex;justify-content:space-between;font-size:12px;color:var(--muted);margin-bottom:6px;font-variant-numeric:tabular-nums}
+  .bar-top b{color:var(--text);font-weight:600}
+  .bar{height:8px;border-radius:999px;background:#0a0f1a;border:1px solid #212b3e;overflow:hidden;position:relative}
+  .bar i{display:block;height:100%;border-radius:999px;background:linear-gradient(90deg,#ff8a3d,#ff3d72);transition:width .35s}
+  .bar.blue i{background:linear-gradient(90deg,#5b8cff,#9a6bff)}
+  .bar-legend{display:flex;justify-content:space-between;font-size:11px;color:var(--dim);margin-top:5px}
+  .card-title{font-size:13px;color:var(--muted);font-weight:700;margin:0 0 12px}
+  .kv{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+  .kv td{padding:9px 0;border-bottom:1px solid #1b2436;font-size:13px}
+  .kv tr:last-child td{border-bottom:0}
+  .kv td:first-child{color:var(--muted)}
+  .kv td:last-child{text-align:right;font-weight:650}
+  .kv .big td:last-child{font-size:16px}
+  .forecast{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+  .fc{background:#0b1019;border:1px solid #1e2739;border-radius:12px;padding:12px 14px}
+  .fc .k{font-size:11.5px;color:var(--muted)}
+  .fc .v{font-size:18px;font-weight:700;margin-top:4px;font-variant-numeric:tabular-nums}
+  .fc .s{font-size:11px;color:var(--dim);margin-top:2px}
+  .empty{padding:26px;text-align:center;color:var(--dim);font-size:13px}
+  .errors{color:#ffb4a8;background:rgba(255,90,95,.07);border:1px solid rgba(255,90,95,.28);border-radius:12px;padding:12px 16px;font-size:12.5px}
+  .errors ul{margin:6px 0 0;padding-left:18px}
+
+  /* ---- batch ---- */
+  textarea{
+    min-height:154px;resize:vertical;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+    font-size:12.5px;line-height:1.7;white-space:pre;tab-size:2;
+  }
+  .summary{display:flex;gap:10px;flex-wrap:wrap}
+  .pill{background:#111827;border:1px solid var(--line);border-radius:10px;padding:8px 13px;font-size:12px;color:var(--muted)}
+  .pill b{color:var(--text);font-size:14px;font-weight:700;margin-left:5px;font-variant-numeric:tabular-nums}
+  .tablewrap{overflow:auto;border:1px solid var(--line);border-radius:14px}
+  table.result{width:100%;border-collapse:separate;border-spacing:0;font-size:12.5px;white-space:nowrap;font-variant-numeric:tabular-nums}
+  table.result th{
+    position:sticky;top:0;background:#131a29;color:var(--muted);font-weight:650;font-size:11.5px;
+    text-align:right;padding:11px 12px;border-bottom:1px solid var(--line);cursor:pointer;user-select:none;z-index:1;
+  }
+  table.result th:first-child,table.result td:first-child{text-align:left}
+  table.result th:hover{color:var(--text)}
+  table.result th .arw{opacity:.55;font-size:10px;margin-left:3px}
+  table.result td{padding:11px 12px;border-bottom:1px solid #1a2233;text-align:right}
+  table.result tbody tr:last-child td{border-bottom:0}
+  table.result tbody tr:hover{background:#131a29}
+  table.result .nm{color:var(--text);font-weight:600}
+  table.result .cd{color:var(--dim);font-size:11px;margin-left:6px}
+  .tag{font-size:11px;font-weight:700;padding:3px 8px;border-radius:999px;border:1px solid transparent;white-space:nowrap}
+  .tag.fast{color:#ffd7cc;background:rgba(255,107,61,.16);border-color:rgba(255,107,61,.4)}
+  .tag.warm{color:#ffe6b5;background:rgba(245,181,68,.13);border-color:rgba(245,181,68,.35)}
+  .tag.ok{color:#cfe0ff;background:rgba(91,140,255,.13);border-color:rgba(91,140,255,.35)}
+  .tag.none{color:var(--dim);background:#141b29;border-color:#232d41}
+  .score{font-weight:700}
+  .mini{color:var(--dim);font-size:11px}
+  footer{margin-top:34px;color:var(--dim);font-size:11.5px;line-height:1.8;border-top:1px solid #1a2233;padding-top:16px}
+  footer b{color:var(--muted)}
+  footer ul{margin:6px 0 0;padding-left:18px}
+
+  @media (max-width:860px){
+    .grid2{grid-template-columns:1fr}
+    .grid4{grid-template-columns:1fr 1fr}
+    .hero-num{font-size:38px}
+  }
+  @media (max-width:560px){
+    .wrap{padding:20px 14px 48px}
+    h1{font-size:19px}
+    .brand p{font-size:11.5px}
+    .grid4{grid-template-columns:1fr}
+    .span2{grid-column:span 1}
+    .cfg{gap:12px}
+    .cfg-note{margin-left:0;max-width:none}
+    .hero{padding:16px}
+    .hero-num{font-size:34px}
+    .hero-side{align-items:flex-start;text-align:left}
+    .offline{display:none}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header class="top">
+    <div class="brand">
+      <div class="mark">↗</div>
+      <div>
+        <h1>个股移动计算器</h1>
+        <p>7天翻倍 / 月内翻倍 / 同期跑赢大盘 —— 一次算清</p>
+      </div>
+    </div>
+    <span class="offline">本地离线 · 数据不上传</span>
+  </header>
+
+  <nav class="tabs" id="tabs">
+    <button class="tab active" data-tab="single">单股计算</button>
+    <button class="tab" data-tab="batch">批量筛选</button>
+  </nav>
+
+  <section class="cfg card">
+    <div class="field">
+      <label for="cfgTarget">目标涨幅</label>
+      <div class="unit"><input id="cfgTarget" type="number" min="0" step="1" value="100"><span>%</span></div>
+    </div>
+    <div class="field">
+      <label for="cfgFast">快周期</label>
+      <div class="unit"><input id="cfgFast" type="number" min="1" step="1" value="7"><span>交易日</span></div>
+    </div>
+    <div class="field">
+      <label for="cfgMonth">月周期</label>
+      <div class="unit"><input id="cfgMonth" type="number" min="1" step="1" value="22"><span>交易日</span></div>
+    </div>
+    <div class="cfg-note">默认口径：在 ≤7 个交易日内完成 +100% 记为「7天翻倍」，≤22 个交易日记为「月内翻倍」。</div>
+  </section>
+
+  <main>
+    <!-- ================= single ================= -->
+    <section class="tabpane active" id="tab-single">
+      <div class="grid2">
+        <div class="card">
+          <h2>个股</h2>
+          <div class="grid2">
+            <div class="field">
+              <label for="sName">名称（可选）</label>
+              <input id="sName" type="text" placeholder="例如：某某科技">
+            </div>
+            <div class="field">
+              <label for="sCode">代码（可选）</label>
+              <input id="sCode" type="text" placeholder="例如：300000">
+            </div>
+          </div>
+          <div class="grid2" style="margin-top:12px">
+            <div class="field">
+              <label for="sStart">起始日期</label>
+              <input id="sStart" type="date">
+            </div>
+            <div class="field">
+              <label for="sEnd">结束日期</label>
+              <input id="sEnd" type="date">
+            </div>
+          </div>
+          <div class="grid4" style="margin-top:12px">
+            <div class="field span2">
+              <label for="sDays">交易日数</label>
+              <div class="unit"><input id="sDays" type="number" min="1" step="1" value="7"><span>日</span></div>
+            </div>
+            <div class="field">
+              <label for="sP0">起始价</label>
+              <div class="unit"><input id="sP0" type="number" min="0" step="0.01" value="10"><span>元</span></div>
+            </div>
+            <div class="field">
+              <label for="sP1">最新价</label>
+              <div class="unit"><input id="sP1" type="number" min="0" step="0.01" value="20"><span>元</span></div>
+            </div>
+          </div>
+          <p class="hint" id="daysHint">填了起止日期后，会按工作日自动估算交易日数，可手动修正。</p>
+        </div>
+
+        <div class="card">
+          <h2>大盘（同一时间窗口）</h2>
+          <div class="field">
+            <label for="iName">指数</label>
+            <input id="iName" type="text" value="上证指数" placeholder="上证指数 / 深证成指 / 创业板指 …">
+          </div>
+          <div class="grid2" style="margin-top:12px">
+            <div class="field">
+              <label for="iP0">起点点位</label>
+              <input id="iP0" type="number" min="0" step="0.01" value="3200">
+            </div>
+            <div class="field">
+              <label for="iP1">终点点位</label>
+              <input id="iP1" type="number" min="0" step="0.01" value="3296">
+            </div>
+          </div>
+          <p class="hint">与个股使用<b>同一段区间</b>，才能比较同期强弱。指数留空则不计算超额收益。</p>
+        </div>
+      </div>
+
+      <div id="singleOut"></div>
+    </section>
+
+    <!-- ================= batch ================= -->
+    <section class="tabpane" id="tab-batch">
+      <div class="card">
+        <div class="card-head">
+          <h2 style="margin:0">批量数据</h2>
+          <div class="actions">
+            <button class="btn ghost" id="btnSample">载入示例</button>
+            <button class="btn ghost" id="btnClear">清空</button>
+          </div>
+        </div>
+        <div style="margin-top:12px">
+          <label class="hint" for="batchText" style="display:block;margin:0 0 6px">每行一只：名称,代码,起始价,最新价,交易日（可选再填大盘起点,大盘终点；# 开头为注释）</label>
+          <textarea id="batchText" spellcheck="false" placeholder="某某科技,300000,10.00,20.00,7
+某某资源,600000,20.00,24.00,10,3200,3296"></textarea>
+        </div>
+        <div class="grid4" style="margin-top:12px">
+          <div class="field">
+            <label for="bIName">默认指数</label>
+            <input id="bIName" type="text" value="上证指数">
+          </div>
+          <div class="field">
+            <label for="bIP0">大盘起点</label>
+            <input id="bIP0" type="number" min="0" step="0.01" value="3200">
+          </div>
+          <div class="field">
+            <label for="bIP1">大盘终点</label>
+            <input id="bIP1" type="number" min="0" step="0.01" value="3296">
+          </div>
+          <div class="field">
+            <label for="bDays">默认交易日</label>
+            <div class="unit"><input id="bDays" type="number" min="1" step="1" value="22"><span>日</span></div>
+          </div>
+        </div>
+        <div class="row">
+          <button class="btn primary" id="btnRun">开始计算</button>
+          <button class="btn ghost" id="btnExport" disabled>导出 CSV</button>
+          <span class="mini" id="batchMeta"></span>
+        </div>
+        <p class="hint">行内填了大盘起止就按行内算，否则用上面的默认大盘。价格请使用<b>前复权</b>收盘价。</p>
+      </div>
+
+      <div id="batchOut"></div>
+    </section>
+  </main>
+
+  <footer>
+    <b>口径说明</b>
+    <ul>
+      <li>交易日按工作日估算（周末跳过，不剔除法定节假日），填了起止日期后可手动修正交易日数。</li>
+      <li>区间涨幅 = 最新价 ÷ 起始价 − 1；日均涨幅为几何平均；年化按 250 个交易日折算，几个交易日就翻倍时年化会极大，仅作参考。</li>
+      <li>超额收益 = 个股涨幅 − 大盘同期涨幅（单位为百分点 pp）；相对强度 = (1 + 个股涨幅) ÷ (1 + 大盘涨幅)。</li>
+      <li>大盘贡献占比是按涨幅的简单拆解，不是 CAPM Beta 归因；个股涨幅 = 大盘涨幅 + 超额涨幅。</li>
+      <li>请使用前复权价格，避免除权除息造成的假跌；本工具不上传任何数据。</li>
+    </ul>
+  </footer>
+</div>
+
+<script>
+(function(){
+  "use strict";
+
+  const $  = (s, r) => (r || document).querySelector(s);
+  const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
+
+  /* ---------- formatters ---------- */
+  const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+
+  function parseNum(v){
+    if (v === null || v === undefined) return null;
+    const s = String(v).replace(/[,，\s¥￥元%]/g, "").trim();
+    if (!s) return null;
+    const n = Number(s);
+    return Number.isFinite(n) ? n : null;
+  }
+
+  function pct(x, d){
+    if (x === null || x === undefined || !Number.isFinite(x)) return "—";
+    d = (d === undefined) ? 2 : d;
+    return (x >= 0 ? "+" : "") + (x * 100).toFixed(d) + "%";
+  }
+
+  function pp(x){
+    if (!Number.isFinite(x)) return "—";
+    return (x >= 0 ? "+" : "") + (x * 100).toFixed(2) + "pp";
+  }
+
+  const compact = new Intl.NumberFormat("zh-CN", { notation: "compact", maximumFractionDigits: 1 });
+
+  function fmtPrice(x){
+    if (!Number.isFinite(x)) return "—";
+    return x.toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+
+  function fmtAnnual(x){
+    if (!Number.isFinite(x)) return "—";
+    if (x >= 1e4) return compact.format(x + 1) + "倍";
+    return pct(x, 1);
+  }
+
+  function fmtMult(x){
+    if (!Number.isFinite(x)) return "—";
+    return x.toFixed(2) + "×";
+  }
+
+  function toneClass(x){ return x > 0 ? "up" : (x < 0 ? "down" : "flat"); }
+
+  function esc(s){
+    return String(s == null ? "" : s).replace(/[&<>"']/g, c => ({
+      "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;"
+    }[c]));
+  }
+
+  /* ---------- config ---------- */
+  function readCfg(){
+    const targetPct = parseNum($("#cfgTarget").value);
+    const fast = parseNum($("#cfgFast").value);
+    const month = parseNum($("#cfgMonth").value);
+    return {
+      target: (targetPct === null || targetPct <= 0) ? 1 : targetPct / 100,
+      fastDays: Math.max(1, Math.round(fast === null ? 7 : fast)),
+      monthDays: Math.max(1, Math.round(month === null ? 22 : month))
+    };
+  }
+
+  /* ---------- core math ---------- */
+  function core(p0, p1, n, cfg){
+    if (!(p0 > 0) || !(p1 > 0) || !(n >= 1)) return null;
+    const ratio   = p1 / p0;
+    const ret     = ratio - 1;
+    const dGeo    = Math.pow(ratio, 1 / n) - 1;
+    const annual  = Math.pow(ratio, 250 / n) - 1;
+    const logR    = Math.log(ratio);
+    const daysToTarget = (logR > 0 && cfg.target > 0) ? (Math.log(1 + cfg.target) * n) / logR : null;
+    const daysToDouble = (logR > 0) ? (Math.LN2 * n) / logR : null;
+    const needToDouble = 2 * p0 / p1 - 1;
+    const targetDailyGeo = Math.pow(1 + cfg.target, 1 / cfg.fastDays) - 1;
+    return { ratio, ret, dGeo, annual, daysToTarget, daysToDouble, needToDouble, targetDailyGeo };
+  }
+
+  function verdict(ret, n, cfg){
+    if (ret >= cfg.target && n <= cfg.fastDays)  return { cls:"fast", label:"快周期达标", rank:2 };
+    if (ret >= cfg.target && n <= cfg.monthDays) return { cls:"warm", label:"月内达标",  rank:1 };
+    if (ret >= cfg.target)                       return { cls:"ok",   label:"翻倍·超周期", rank:0 };
+    return { cls:"none", label:"未达标", rank:-1 };
+  }
+
+  function scoreOf(m, indexRet, cfg){
+    let s = 0;
+    if (indexRet === null || indexRet === undefined || !Number.isFinite(indexRet)) {
+      s += clamp(m.ret / cfg.target, 0, 1) * 55;
+      s += clamp(m.dGeo / m.targetDailyGeo, 0, 1) * 45;
+    } else {
+      s += clamp(m.ret / cfg.target, 0, 1) * 40;
+      s += clamp(m.dGeo / m.targetDailyGeo, 0, 1) * 35;
+      s += clamp((m.ret - indexRet + 0.3) / 0.8, 0, 1) * 25;
+    }
+    return Math.round(clamp(s, 0, 100));
+  }
+
+  /* ---------- weekday estimate ---------- */
+  function estimateDays(startStr, endStr){
+    if (!startStr || !endStr) return null;
+    const s = new Date(startStr + "T00:00:00");
+    const e = new Date(endStr + "T00:00:00");
+    if (isNaN(s.getTime()) || isNaN(e.getTime()) || e < s) return null;
+    let count = 0;
+    const d = new Date(s.getTime());
+    while (d < e) {
+      d.setDate(d.getDate() + 1);
+      const wd = d.getDay();
+      if (wd !== 0 && wd !== 6) count++;
+    }
+    return Math.max(1, count);
+  }
+
+  /* ---------- single ---------- */
+  function renderSingle(){
+    const cfg = readCfg();
+    const out = $("#singleOut");
+    const name = $("#sName").value.trim();
+    const code = $("#sCode").value.trim();
+    const p0 = parseNum($("#sP0").value);
+    const p1 = parseNum($("#sP1").value);
+    const n  = Math.round(parseNum($("#sDays").value) || 0);
+    const m  = core(p0, p1, n, cfg);
+
+    if (!m) {
+      out.innerHTML = '<div class="card empty">填写起始价、最新价和交易日数后自动计算。</div>';
+      return;
+    }
+
+    const iName = $("#iName").value.trim() || "大盘";
+    const i0 = parseNum($("#iP0").value);
+    const i1 = parseNum($("#iP1").value);
+    const hasIndex = i0 > 0 && i1 > 0;
+    const iRet = hasIndex ? (i1 / i0 - 1) : null;
+    const excess = hasIndex ? (m.ret - iRet) : null;
+    const relMult = hasIndex ? (1 + m.ret) / (1 + iRet) : null;
+    const share = (hasIndex && m.ret > 0.0001) ? (iRet / m.ret) : null;
+
+    const v = verdict(m.ret, n, cfg);
+    const score = scoreOf(m, iRet, cfg);
+    const scoreColor = score >= 70 ? "var(--up)" : (score >= 45 ? "var(--gold)" : "var(--muted)");
+    const daysText = (m.daysToTarget !== null && m.ret < cfg.target)
+      ? `${Math.ceil(m.daysToTarget)} 个交易日`
+      : (m.ret >= cfg.target ? "已达成" : "—");
+
+    const badgeSub = v.cls === "fast" ? `≤${cfg.fastDays} 个交易日，目标 +${(cfg.target*100).toFixed(0)}%`
+      : v.cls === "warm" ? `≤${cfg.monthDays} 个交易日，目标 +${(cfg.target*100).toFixed(0)}%`
+      : v.cls === "ok" ? "已完成目标，但超出周期"
+      : `目标 +${(cfg.target*100).toFixed(0)}%，还差 ${m.ret < cfg.target ? (cfg.target*100 - m.ret*100).toFixed(1) + "pp" : ""}`;
+
+    const kpis = [
+      { k:"换算倍数", v: fmtMult(m.ratio), s: m.ratio >= 2 ? "已翻倍" : "距翻倍 " + pct(2 / m.ratio - 1, 1) },
+      { k:"日均涨幅（几何）", v: pct(m.dGeo, 2), s: "每交易日", tone: m.dGeo },
+      { k:"年化涨幅", v: fmtAnnual(m.annual), s: "250 日折算 · 短线仅参考", tone: m.annual },
+      { k:"按当前速度翻倍需", v: m.daysToDouble ? m.daysToDouble.toFixed(1) + " 日" : "—", s: "以本次速度外推" },
+      { k:"距翻倍还差", v: m.needToDouble > 0 ? pct(m.needToDouble, 2) : "已翻倍", s: "翻倍价 ¥" + fmtPrice(p0 * 2) }
+    ];
+
+    const kpiHtml = kpis.map(x =>
+      `<div class="kpi">
+        <div class="k">${esc(x.k)}</div>
+        <div class="v ${x.tone !== undefined ? toneClass(x.tone) : ""}">${esc(x.v)}</div>
+        <div class="s">${esc(x.s)}</div>
+      </div>`
+    ).join("");
+
+    const compareHtml = !hasIndex
+      ? '<p class="hint" style="margin:0">未填写大盘起止点位，暂不计算超额收益。</p>'
+      : `<table class="kv">
+          <tr><td>${esc(iName)} 同期涨幅</td><td class="${toneClass(iRet)}">${pct(iRet)}</td></tr>
+          <tr class="big"><td>个股超额收益</td><td class="${toneClass(excess)}">${pp(excess)}</td></tr>
+          <tr><td>相对强度 (1+个股)/(1+大盘)</td><td>${fmtMult(relMult)}</td></tr>
+          <tr><td>大盘贡献占比</td><td>${share === null ? "—" : pct(share, 1)}</td></tr>
+          <tr><td>个股自身贡献</td><td>${share === null ? "—" : pct(1 - share, 1)}</td></tr>
+        </table>
+        <p class="hint" style="margin-top:10px">${excess >= 0 ? "同期跑赢大盘" : "同期跑输大盘"} ${Math.abs(excess * 100).toFixed(2)} 个百分点。</p>`;
+
+    // progress
+    const pGain = clamp(m.ret / cfg.target, 0, 1) * 100;
+    const pSpeed = clamp(m.dGeo / m.targetDailyGeo, 0, 1) * 100;
+    const speedNote = m.dGeo > 0
+      ? (m.ret >= cfg.target
+          ? `已完成目标：用 ${n} 个交易日`
+          : (m.daysToTarget !== null
+              ? `按当前速度，约还需 ${Math.ceil(m.daysToTarget)} 个交易日达到 +${(cfg.target*100).toFixed(0)}%`
+              : "—"))
+      : "当前速度为负，无法外推到达时间";
+
+    const fcs = [cfg.fastDays, cfg.monthDays, 60].map((k, i) => {
+      const price = p1 * Math.pow(1 + m.dGeo, k);
+      const label = i === 0 ? `再 ${k} 个交易日` : i === 1 ? `再 ${k} 个交易日` : "再 60 个交易日";
+      return `<div class="fc"><div class="k">${label}</div><div class="v">¥${fmtPrice(price)}</div><div class="s">${pct(price / p1 - 1, 1)} · 按当前日均速度</div></div>`;
+    }).join("");
+
+    out.innerHTML = `
+      <div class="card hero">
+        <div>
+          <div class="hero-label">区间涨幅 ${(name || code) ? `<span class="chip">${esc(name)}${code ? " · " + esc(code) : ""}</span>` : ""}</div>
+          <div class="hero-num ${toneClass(m.ret)}">${pct(m.ret)}</div>
+          <div class="hero-sub">¥${fmtPrice(p0)} → ¥${fmtPrice(p1)} · ${n} 个交易日 ${hasIndex ? "· " + esc(iName) + " " + pct(iRet) : ""}</div>
+        </div>
+        <div class="hero-side">
+          <span class="badge ${v.cls}">${esc(v.label)}</span>
+          <div class="hint" style="margin:0">${esc(badgeSub)}</div>
+          <div style="margin-top:6px;font-size:12px;color:var(--muted)">强度 <b style="color:${scoreColor};font-size:15px">${score}</b> / 100</div>
+          <div class="bar" style="width:150px;margin-top:5px"><i style="width:${score}%;background:linear-gradient(90deg,${scoreColor},#ff3d72)"></i></div>
+        </div>
+      </div>
+
+      <div class="kpis">${kpiHtml}</div>
+
+      <div class="grid2">
+        <div class="card">
+          <p class="card-title">达标进度</p>
+          <div class="bar-row">
+            <div class="bar-top"><span>涨幅 <b class="${toneClass(m.ret)}">${pct(m.ret)}</b></span><span>目标 +${(cfg.target*100).toFixed(0)}%</span></div>
+            <div class="bar"><i style="width:${pGain}%"></i></div>
+            <div class="bar-legend"><span>0%</span><span>${pGain >= 100 ? "已越过目标线" : (pGain >= 60 ? "接近目标" : "距离目标较远")}</span></div>
+          </div>
+          <div class="bar-row">
+            <div class="bar-top"><span>日速度 <b class="${toneClass(m.dGeo)}">${pct(m.dGeo, 2)}</b> / 日</span><span>目标日速度 +${(m.targetDailyGeo*100).toFixed(2)}%</span></div>
+            <div class="bar blue"><i style="width:${pSpeed}%"></i></div>
+            <div class="bar-legend"><span>0</span><span>${pSpeed >= 100 ? "达到快周期速度线" : "未达快周期速度线"}</span></div>
+          </div>
+          <p class="hint" style="margin-top:12px">${esc(speedNote)}</p>
+        </div>
+
+        <div class="card">
+          <p class="card-title">对比大盘</p>
+          ${compareHtml}
+        </div>
+      </div>
+
+      <div class="card">
+        <p class="card-title">按当前速度外推（仅为线性外推，不代表预测）</p>
+        <div class="forecast">${fcs}</div>
+      </div>
+    `;
+  }
+
+  /* ---------- date auto-fill ---------- */
+  function syncDays(){
+    const est = estimateDays($("#sStart").value, $("#sEnd").value);
+    if (est !== null) {
+      $("#sDays").value = est;
+      $("#daysHint").textContent = `已按工作日估算为 ${est} 个交易日（未剔除法定节假日，可手动修正）。`;
+    } else {
+      $("#daysHint").textContent = "填了起止日期后，会按工作日自动估算交易日数，可手动修正。";
+    }
+    renderSingle();
+  }
+
+  /* ---------- batch ---------- */
+  let lastRows = [];
+  let sortKey = "ret";
+  let sortDir = -1;
+  let hasBatch = false;
+
+  function parseBatch(text){
+    const rows = [], errors = [];
+    const lines = text.split(/\r?\n/);
+    lines.forEach((line, idx) => {
+      const t = line.trim();
+      if (!t || t.startsWith("#")) return;
+      const parts = t.split(/[,，\t]+/).map(s => s.trim());
+      if (/^(名称|name)$/i.test(parts[0])) return;
+      if (parts.length < 4) { errors.push(`第 ${idx + 1} 行：字段不足（至少 名称,代码,起始价,最新价）`); return; }
+      const name = parts[0], code = parts[1] || "";
+      const p0 = parseNum(parts[2]), p1 = parseNum(parts[3]);
+      const nRaw = parts[4];
+      const n = nRaw !== undefined && String(nRaw).trim() !== "" ? Math.round(parseNum(nRaw)) :
+                Math.round(parseNum($("#bDays").value) || 0);
+      const i0 = parts[5] !== undefined ? parseNum(parts[5]) : null;
+      const i1 = parts[6] !== undefined ? parseNum(parts[6]) : null;
+      if (!(p0 > 0)) { errors.push(`第 ${idx + 1} 行：起始价无效`); return; }
+      if (!(p1 > 0)) { errors.push(`第 ${idx + 1} 行：最新价无效`); return; }
+      if (!(n >= 1)) { errors.push(`第 ${idx + 1} 行：交易日无效`); return; }
+      rows.push({ name, code, p0, p1, n, i0, i1 });
+    });
+    return { rows, errors };
+  }
+
+  function computeBatch(){
+    const cfg = readCfg();
+    const { rows, errors } = parseBatch($("#batchText").value);
+    const gName = $("#bIName").value.trim() || "大盘";
+    const gI0 = parseNum($("#bIP0").value);
+    const gI1 = parseNum($("#bIP1").value);
+    const gHas = gI0 > 0 && gI1 > 0;
+
+    lastRows = rows.map(r => {
+      const m = core(r.p0, r.p1, r.n, cfg);
+      const hasIdx = (r.i0 > 0 && r.i1 > 0) || gHas;
+      const i0 = (r.i0 > 0 && r.i1 > 0) ? r.i0 : gI0;
+      const i1 = (r.i0 > 0 && r.i1 > 0) ? r.i1 : gI1;
+      const iRet = hasIdx ? (i1 / i0 - 1) : null;
+      const v = verdict(m.ret, r.n, cfg);
+      return {
+        ...r,
+        ret: m.ret,
+        ratio: m.ratio,
+        dGeo: m.dGeo,
+        iRet,
+        excess: hasIdx ? m.ret - iRet : null,
+        verdict: v,
+        score: scoreOf(m, iRet, cfg)
+      };
+    });
+
+    hasBatch = true;
+    $("#btnExport").disabled = lastRows.length === 0;
+
+    const out = $("#batchOut");
+    if (!lastRows.length && !errors.length) {
+      out.innerHTML = '<div class="card empty">粘贴数据后点击「开始计算」。</div>';
+      $("#batchMeta").textContent = "";
+      return;
+    }
+
+    const total = lastRows.length;
+    const fast = lastRows.filter(r => r.verdict.cls === "fast").length;
+    const month = lastRows.filter(r => r.verdict.cls === "warm").length;
+    const beat = lastRows.filter(r => r.excess !== null && r.excess > 0).length;
+    const rets = lastRows.map(r => r.ret).sort((a, b) => a - b);
+    const median = rets.length ? rets[Math.floor((rets.length - 1) / 2)] : null;
+    const top = lastRows.slice().sort((a, b) => b.ret - a.ret)[0];
+
+    const summary = `
+      <div class="summary">
+        <span class="pill">共<b>${total}</b>只</span>
+        <span class="pill">快周期达标<b>${fast}</b></span>
+        <span class="pill">月内达标<b>${month}</b></span>
+        <span class="pill">跑赢大盘<b>${beat}</b></span>
+        <span class="pill">中位涨幅<b class="${median !== null ? toneClass(median) : ""}">${median !== null ? pct(median) : "—"}</b></span>
+        ${top ? `<span class="pill">最强<b class="${toneClass(top.ret)}">${esc(top.name || top.code)} ${pct(top.ret)}</b></span>` : ""}
+      </div>`;
+
+    const errHtml = errors.length
+      ? `<div class="errors">有 ${errors.length} 行未计入：<ul>${errors.map(e => `<li>${esc(e)}</li>`).join("")}</ul></div>`
+      : "";
+
+    out.innerHTML = summary + errHtml + '<div class="card" style="padding:0;overflow:hidden"><div class="tablewrap" id="batchTableWrap"></div></div>';
+
+    $("#batchMeta").textContent = total ? `已计算 ${total} 只${errors.length ? "，" + errors.length + " 行有误" : ""}` : "";
+    renderBatchTable(cfg, gName);
+  }
+
+  function renderBatchTable(cfg, gName){
+    const wrap = $("#batchTableWrap");
+    if (!wrap) return;
+
+    const sorted = lastRows.slice().sort((a, b) => {
+      let va, vb;
+      switch (sortKey) {
+        case "name":  va = (a.name || a.code); vb = (b.name || b.code); break;
+        case "excess": va = a.excess === null ? -Infinity : a.excess; vb = b.excess === null ? -Infinity : b.excess; break;
+        default: va = a[sortKey]; vb = b[sortKey];
+      }
+      if (sortKey === "name") return va.localeCompare(vb, "zh-CN") * sortDir;
+      return (va - vb) * sortDir;
+    });
+
+    const cols = [
+      { key:"name",   label:"名称",   sortable:true },
+      { key:"ret",    label:"区间涨幅", sortable:true },
+      { key:"n",      label:"交易日", sortable:true },
+      { key:"dGeo",   label:"日均",   sortable:true },
+      { key:"ratio",  label:"倍数",   sortable:true },
+      { key:"iRet",   label:"大盘同期", sortable:true },
+      { key:"excess", label:"超额",   sortable:true },
+      { key:null,     label:"判定",   sortable:false },
+      { key:"score",  label:"强度",   sortable:true }
+    ];
+
+    const head = cols.map(c => {
+      if (!c.sortable) return `<th>${c.label}</th>`;
+      const active = sortKey === c.key;
+      const arw = active ? (sortDir === -1 ? "▼" : "▲") : "↕";
+      return `<th data-key="${c.key}">${c.label}<span class="arw">${arw}</span></th>`;
+    }).join("");
+
+    const body = sorted.map((r, i) => `
+      <tr>
+        <td><span class="nm">${esc(r.name || "—")}</span>${r.code ? `<span class="cd">${esc(r.code)}</span>` : ""}</td>
+        <td class="${toneClass(r.ret)}" style="font-weight:700">${pct(r.ret)}</td>
+        <td>${r.n}</td>
+        <td class="${toneClass(r.dGeo)}">${pct(r.dGeo, 2)}</td>
+        <td>${fmtMult(r.ratio)}</td>
+        <td class="${toneClass(r.iRet)}">${r.iRet === null ? "—" : pct(r.iRet)}</td>
+        <td class="${toneClass(r.excess)}" style="font-weight:600">${r.excess === null ? "—" : pp(r.excess)}</td>
+        <td><span class="tag ${r.verdict.cls}">${r.verdict.label}</span></td>
+        <td class="score" style="color:${r.score >= 70 ? "var(--up)" : (r.score >= 45 ? "var(--gold)" : "var(--muted)")}">${r.score}</td>
+      </tr>`).join("");
+
+    wrap.innerHTML = `<table class="result"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
+
+    $$("th[data-key]", wrap).forEach(th => {
+      th.addEventListener("click", () => {
+        const k = th.getAttribute("data-key");
+        if (sortKey === k) sortDir *= -1;
+        else { sortKey = k; sortDir = -1; }
+        renderBatchTable(cfg, gName);
+      });
+    });
+  }
+
+  function exportCsv(){
+    if (!lastRows.length) return;
+    const cfg = readCfg();
+    const header = ["名称","代码","起始价","最新价","交易日","区间涨幅%","日均%","倍数","大盘同期%","超额pp","判定","强度"];
+    const lines = lastRows.map(r => [
+      r.name, r.code, r.p0, r.p1, r.n,
+      (r.ret * 100).toFixed(2),
+      (r.dGeo * 100).toFixed(2),
+      r.ratio.toFixed(3),
+      r.iRet === null ? "" : (r.iRet * 100).toFixed(2),
+      r.excess === null ? "" : (r.excess * 100).toFixed(2),
+      r.verdict.label,
+      r.score
+    ].map(v => {
+      const s = String(v == null ? "" : v);
+      return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+    }).join(","));
+    const blob = new Blob(["\ufeff" + header.join(",") + "\n" + lines.join("\n")], { type: "text/csv;charset=utf-8" });
+    const a = document.createElement("a");
+    const d = new Date();
+    const stamp = d.getFullYear() + String(d.getMonth() + 1).padStart(2, "0") + String(d.getDate()).padStart(2, "0");
+    a.href = URL.createObjectURL(blob);
+    a.download = "个股移动筛选_" + stamp + ".csv";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+    void cfg;
+  }
+
+  /* ---------- sample ---------- */
+  const SAMPLE = `# 名称,代码,起始价,最新价,交易日[,大盘起点,大盘终点]
+示例·光模块,300000,88.00,176.00,7
+示例·题材龙头,600000,10.00,17.50,14
+示例·资源股,601000,20.00,24.00,10
+示例·慢牛,000000,15.00,18.60,22
+示例·跑输,002000,30.00,28.50,22`;
+
+  /* ---------- events ---------- */
+  function bind(){
+    // tabs
+    $$(".tab").forEach(btn => {
+      btn.addEventListener("click", () => {
+        $$(".tab").forEach(b => b.classList.toggle("active", b === btn));
+        const tab = btn.getAttribute("data-tab");
+        $$(".tabpane").forEach(p => p.classList.toggle("active", p.id === "tab-" + tab));
+        if (tab === "single") renderSingle();
+      });
+    });
+
+    // single inputs
+    ["#sName","#sCode","#sP0","#sP1","#sDays","#iName","#iP0","#iP1"].forEach(sel => {
+      $(sel).addEventListener("input", renderSingle);
+    });
+    ["#sStart","#sEnd"].forEach(sel => $(sel).addEventListener("change", syncDays));
+
+    // config
+    ["#cfgTarget","#cfgFast","#cfgMonth"].forEach(sel => {
+      $(sel).addEventListener("input", () => {
+        renderSingle();
+        if (hasBatch) computeBatch();
+      });
+    });
+
+    // batch
+    $("#btnRun").addEventListener("click", computeBatch);
+    $("#btnSample").addEventListener("click", () => {
+      $("#batchText").value = SAMPLE;
+      computeBatch();
+    });
+    $("#btnClear").addEventListener("click", () => {
+      $("#batchText").value = "";
+      lastRows = []; hasBatch = false;
+      $("#batchOut").innerHTML = '<div class="card empty">粘贴数据后点击「开始计算」。</div>';
+      $("#batchMeta").textContent = "";
+      $("#btnExport").disabled = true;
+    });
+    $("#btnExport").addEventListener("click", exportCsv);
+    ["#bIP0","#bIP1"].forEach(sel => {
+      $(sel).addEventListener("input", () => { if (hasBatch) computeBatch(); });
+    });
+    $("#bDays").addEventListener("input", () => { if (hasBatch) computeBatch(); });
+    $("#bIName").addEventListener("input", () => { if (hasBatch) computeBatch(); });
+  }
+
+  bind();
+  renderSingle();
+  $("#batchOut").innerHTML = '<div class="card empty">粘贴数据后点击「开始计算」。</div>';
+})();
+</script>
+</body>
+</html>

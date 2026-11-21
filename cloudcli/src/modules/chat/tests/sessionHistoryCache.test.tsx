@@ -95,6 +95,61 @@ describe('persisted session store', () => {
     expect(writeHistory).toHaveBeenCalledTimes(1);
   });
 
+  it('drops a live copy that joined several persisted assistant text rows', async () => {
+    const user = {
+      ...row(0), role: 'user' as const, content: 'question',
+      timestamp: '2026-01-01T00:00:00.000Z',
+    };
+    const intro = {
+      ...row(1), role: 'assistant' as const, content: 'I will check the data.',
+      timestamp: '2026-01-01T00:00:01.000Z',
+    };
+    const answer = {
+      ...row(2), role: 'assistant' as const, content: 'Here is the answer.',
+      timestamp: '2026-01-01T00:00:02.000Z',
+    };
+    histories.set(key(), {
+      cacheKey: key(), sessionId: 'session-a', messages: [user, intro, answer],
+      realtimeMessages: [{
+        ...row(3), id: 'text_live', role: 'assistant' as const,
+        content: 'I will check the data.Here is the answer.',
+        timestamp: '2026-01-01T00:00:03.000Z',
+      }],
+      hasMore: false, total: 3, fetchedAt: Date.now(),
+    });
+
+    const view = renderHook(() => useSessionStore('account-a'));
+    await act(async () => { await view.result.current.hydrateFromCache('session-a', 'claude'); });
+
+    expect(view.result.current.getMessages('session-a').map((message) => message.content))
+      .toEqual(['question', 'I will check the data.', 'Here is the answer.']);
+  });
+
+  it('keeps a live assistant row that only repeats one persisted text part', async () => {
+    const user = {
+      ...row(0), role: 'user' as const, content: 'question',
+      timestamp: '2026-01-01T00:00:00.000Z',
+    };
+    const answer = {
+      ...row(1), role: 'assistant' as const, content: 'Answer',
+      timestamp: '2026-01-01T00:00:01.000Z',
+    };
+    histories.set(key(), {
+      cacheKey: key(), sessionId: 'session-a', messages: [user, answer],
+      realtimeMessages: [{
+        ...row(2), id: 'text_live', role: 'assistant' as const, content: 'Answer',
+        timestamp: '2026-01-01T00:00:02.000Z',
+      }],
+      hasMore: false, total: 2, fetchedAt: Date.now(),
+    });
+
+    const view = renderHook(() => useSessionStore('account-a'));
+    await act(async () => { await view.result.current.hydrateFromCache('session-a', 'claude'); });
+
+    expect(view.result.current.getMessages('session-a').map((message) => message.content))
+      .toEqual(['question', 'Answer']);
+  });
+
   it('isolates providers and accounts and rejects misrouted realtime rows', async () => {
     seed([row(0)]);
     const view = renderHook(({ account }) => useSessionStore(account), { initialProps: { account: 'account-a' } });

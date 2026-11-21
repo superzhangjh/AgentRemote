@@ -19,13 +19,13 @@ import { readUserPreference } from '@/shared/userSettings';
 import type { CommandModalPayload, CostCommandData, HelpCommandData, MarkSessionProcessing, ModelCommandData, QueuedDraft, SessionActivityMap, StatusCommandData,QueuedSendOptions,ChatAttachment,ChatMessage,PendingPermissionRequest,PermissionMode,SessionEstablishedContext,Project,ProjectSession,LLMProvider,SlashCommand,RunFailure } from '@/shared/types';
 import { grantClaudeToolPermission } from '@/modules/chat/utils/chatPermissions';
 import {
-  clearQueuedMessage,
+  appendQueuedMessage,
   hydrateChatDrafts,
   readDraftText,
-  readQueuedMessage,
+  readQueuedMessages,
+  removeQueuedMessage,
   subscribeToChatDrafts,
   writeDraftText,
-  writeQueuedMessage,
 } from '@/shared/chatDrafts';
 import { escapeRegExp } from '@/modules/chat/utils/chatFormatting';
 import { useFileMentions } from '@/modules/chat/hooks/useFileMentions';
@@ -128,17 +128,24 @@ const uploadAttachmentFiles = async (files: File[]): Promise<unknown[]> => {
 };
 
 
-const restoreQueuedDraft = (sessionKey: string): QueuedDraft | null => {
-  const saved = readQueuedMessage(sessionKey);
-  return saved
-    ? {
-        content: saved.content,
-        attachments: [],
-        uploadedAttachments: saved.attachments ?? saved.images,
-        options: saved.options,
-      }
-    : null;
-};
+const restoreQueuedDrafts = (sessionKey: string): QueuedDraft[] => (
+  readQueuedMessages(sessionKey).map((saved) => ({
+    content: saved.content,
+    attachments: [],
+    uploadedAttachments: saved.attachments ?? saved.images,
+    options: saved.options,
+  }))
+);
+
+/** Avoids replacing the queue state with a fresh, equal array on every poll. */
+const queuedDraftsEqual = (left: QueuedDraft[], right: QueuedDraft[]): boolean => (
+  left.length === right.length
+  && left.every((draft, index) => (
+    draft.content === right[index].content
+    && JSON.stringify(draft.options) === JSON.stringify(right[index].options)
+    && (draft.uploadedAttachments?.length ?? 0) === (right[index].uploadedAttachments?.length ?? 0)
+  ))
+);
 
 const getNotificationSessionSummary = (
   selectedSession: ProjectSession | null,
@@ -298,12 +305,17 @@ export function useChatComposerState({
     scope: draftScope,
   });
 
-  const [queuedDraft, setQueuedDraft] = useState<QueuedDraft | null>(() => {
+  // Every queued turn for the open session, oldest first. The server dispatches
+  // one per idle turn, so the list must survive a composer being closed or the
+  // user switching sessions mid-run.
+  const [queuedDrafts, setQueuedDrafts] = useState<QueuedDraft[]>(() => {
     if (typeof window === 'undefined' || !queuedDraftScope) {
-      return null;
+      return [];
     }
-    return restoreQueuedDraft(queuedDraftScope);
+    return restoreQueuedDrafts(queuedDraftScope);
   });
+  /** The head of the queue, kept for callers that only need to know one is waiting. */
+  const queuedDraft = queuedDrafts[0] ?? null;
 
   const handleBuiltInCommand = useCallback(
     (result: CommandExecutionResult) => {
@@ -657,10 +669,13 @@ export function useChatComposerState({
     if (!targetSessionId || !content.trim()) return false;
     const options = buildSendOptions(content);
     if (isLoading) {
-      // There is one durable queue slot per session; never overwrite another message.
-      if (readQueuedMessage(targetSessionId)) return false;
-      writeQueuedMessage(targetSessionId, { content, options, attachments: [] });
-      setQueuedDraft({ content, options, attachments: [], uploadedAttachments: [] });
+      // Answers wait their turn like any other queued message; the queue keeps
+      // every answer instead of replacing the previous one.
+      appendQueuedMessage(targetSessionId, { content, options, attachments: [] });
+      setQueuedDrafts((previous) => [
+        ...previous,
+        { content, options, attachments: [], uploadedAttachments: [] },
+      ]);
     } else {
       addMessage({ type: 'user', content, timestamp: new Date() });
       onSessionProcessing?.(targetSessionId, { statusText: null, canInterrupt: true });
@@ -787,7 +802,11 @@ export function useChatComposerState({
         // queued submission. Put the same durable draft back without uploading
         // its files again.
         if (queuedSubmission) {
-          setQueuedDraft(queuedSubmission);
+          setQueuedDrafts((previous) => (
+            previous.some((draft) => draft.content === queuedSubmission.content)
+              ? previous
+              : [...previous, queuedSubmission]
+          ));
           return;
         }
 
@@ -815,8 +834,9 @@ export function useChatComposerState({
         };
         if (queuedSessionKey) {
           // Write the claim ticket synchronously after upload; this closes the
-          // gap before React's persistence effect runs.
-          writeQueuedMessage(queuedSessionKey, {
+          // gap before React's persistence effect runs. Appending keeps the
+          // messages the user queued earlier.
+          appendQueuedMessage(queuedSessionKey, {
             content: durableDraft.content,
             options: durableDraft.options,
             attachments: durableDraft.uploadedAttachments,
@@ -836,7 +856,7 @@ export function useChatComposerState({
           return;
         }
 
-        setQueuedDraft(durableDraft);
+        setQueuedDrafts((previous) => [...previous, durableDraft]);
         return;
       }
 
@@ -1063,20 +1083,23 @@ export function useChatComposerState({
     handleSubmitRef.current = handleSubmit;
   }, [handleSubmit]);
 
-  // The VPS dispatcher owns sending. While the card is visible, reconcile only
-  // its removal so the UI notices when the server claims it. The mirror the card
-  // was restored from is display-only: re-persisting it here would resurrect a
-  // queue the server has already dispatched, leaving the card stuck forever.
+  // The VPS dispatcher owns sending. While a card is visible, reconcile the
+  // displayed queue against the server so claimed turns leave and turns queued
+  // on another device appear. The mirror the cards were restored from is
+  // display-only: re-persisting it here would resurrect a queue the server has
+  // already dispatched, leaving the card stuck forever.
   useEffect(() => {
-    if (!queuedDraftScope || !queuedDraft) {
+    if (!queuedDraftScope || queuedDrafts.length === 0) {
       return;
     }
     let cancelled = false;
     const reconcile = async () => {
       await hydrateChatDrafts();
-      if (!cancelled && !readQueuedMessage(queuedDraftScope)) {
-        setQueuedDraft(null);
+      if (cancelled) {
+        return;
       }
+      const restored = restoreQueuedDrafts(queuedDraftScope);
+      setQueuedDrafts((previous) => (queuedDraftsEqual(previous, restored) ? previous : restored));
     };
     const timer = setInterval(() => void reconcile(), 5_000);
     // A suspended WebView misses the poll and comes back with the mirror still
@@ -1094,7 +1117,7 @@ export function useChatComposerState({
       document.removeEventListener('visibilitychange', onVisible);
       window.removeEventListener('focus', onVisible);
     };
-  }, [queuedDraft, queuedDraftScope]);
+  }, [queuedDrafts.length, queuedDraftScope]);
 
   // Once the resolved session catches up, the establishment fallback is no
   // longer needed; leaving it armed would let a later navigation reuse this id.
@@ -1104,27 +1127,29 @@ export function useChatComposerState({
     }
   }, [selectedSession?.id, establishedSessionId]);
 
-  const editQueuedDraft = useCallback(() => {
-    if (!queuedDraft) {
+  const editQueuedDraft = useCallback((index = 0) => {
+    const target = queuedDrafts[index];
+    if (!target) {
       return;
     }
-    // Editing is a cancel of the queued turn: drop it on the server now, or the
-    // dispatcher sends it while the user rewrites the text.
+    // Editing is a cancel of that one queued turn: drop it on the server now,
+    // or the dispatcher sends it while the user rewrites the text. The turns
+    // queued behind it stay in place.
     if (queuedDraftScope) {
-      clearQueuedMessage(queuedDraftScope);
+      removeQueuedMessage(queuedDraftScope, index);
     }
-    setQueuedDraft(null);
-    setInput(queuedDraft.content);
-    inputValueRef.current = queuedDraft.content;
-    setAttachedFiles(queuedDraft.attachments);
+    setQueuedDrafts((previous) => previous.filter((_, draftIndex) => draftIndex !== index));
+    setInput(target.content);
+    inputValueRef.current = target.content;
+    setAttachedFiles(target.attachments);
     textareaRef.current?.focus();
-  }, [queuedDraft, queuedDraftScope]);
+  }, [queuedDrafts, queuedDraftScope]);
 
-  const deleteQueuedDraft = useCallback(() => {
+  const deleteQueuedDraft = useCallback((index = 0) => {
     if (queuedDraftScope) {
-      clearQueuedMessage(queuedDraftScope);
+      removeQueuedMessage(queuedDraftScope, index);
     }
-    setQueuedDraft(null);
+    setQueuedDrafts((previous) => previous.filter((_, draftIndex) => draftIndex !== index));
   }, [queuedDraftScope]);
 
   // A voice transcript either fills the input (to edit before sending) or, when the
@@ -1173,15 +1198,15 @@ export function useChatComposerState({
     writeDraftText(draftScope, inputState.value);
   }, [inputState, draftScope]);
 
-  // Switching sessions swaps in that session's queued draft. Browser File
+  // Switching sessions swaps in that session's queued turns. Browser File
   // objects are local to the mounted composer, while their already-uploaded
   // descriptors restore from storage and remain sendable.
   useEffect(() => {
     if (!queuedDraftScope) {
-      setQueuedDraft(null);
+      setQueuedDrafts([]);
       return;
     }
-    setQueuedDraft(restoreQueuedDraft(queuedDraftScope));
+    setQueuedDrafts(restoreQueuedDrafts(queuedDraftScope));
   }, [queuedDraftScope]);
 
   useEffect(() => {
@@ -1415,6 +1440,9 @@ export function useChatComposerState({
     isSubmitting,
     handleQuestionAnswer,
     handleResendMessage,
+    /** Every queued turn for the open session, oldest first. */
+    queuedDrafts,
+    /** The head of the queue, or null when nothing is waiting. */
     queuedDraft,
     editQueuedDraft,
     deleteQueuedDraft,

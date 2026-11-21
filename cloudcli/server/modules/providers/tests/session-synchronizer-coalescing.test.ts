@@ -117,6 +117,8 @@ test('concurrent synchronizeSessions callers share one provider scan', async () 
 test('a synchronizeSessions call after the shared scan settles starts a new scan', async () => {
   await withIsolatedDatabase(async () => {
     const providerStub = stubSlowProvider();
+    const previousInterval = process.env.SESSION_SYNC_MIN_INTERVAL_MS;
+    process.env.SESSION_SYNC_MIN_INTERVAL_MS = '0';
 
     try {
       const first = sessionSynchronizerService.synchronizeSessions();
@@ -130,6 +132,41 @@ test('a synchronizeSessions call after the shared scan settles starts a new scan
 
       assert.equal(providerStub.getSynchronizeCalls(), 2);
     } finally {
+      if (previousInterval === undefined) {
+        delete process.env.SESSION_SYNC_MIN_INTERVAL_MS;
+      } else {
+        process.env.SESSION_SYNC_MIN_INTERVAL_MS = previousInterval;
+      }
+      providerStub.restore();
+    }
+  });
+});
+
+test('synchronizeSessions throttles repeated scans inside the minimum interval', async () => {
+  await withIsolatedDatabase(async () => {
+    const providerStub = stubSlowProvider();
+    const previousInterval = process.env.SESSION_SYNC_MIN_INTERVAL_MS;
+
+    try {
+      process.env.SESSION_SYNC_MIN_INTERVAL_MS = '0';
+      const first = sessionSynchronizerService.synchronizeSessions();
+      await providerStub.scanStarted;
+      providerStub.release();
+      await first;
+      assert.equal(providerStub.getSynchronizeCalls(), 1);
+
+      // The sidebar polls /api/projects repeatedly; those polls must reuse the
+      // index instead of walking every provider transcript again.
+      process.env.SESSION_SYNC_MIN_INTERVAL_MS = '600000';
+      const throttled = await sessionSynchronizerService.synchronizeSessions();
+      assert.equal(providerStub.getSynchronizeCalls(), 1);
+      assert.equal(throttled.processedByProvider.claude, 0);
+    } finally {
+      if (previousInterval === undefined) {
+        delete process.env.SESSION_SYNC_MIN_INTERVAL_MS;
+      } else {
+        process.env.SESSION_SYNC_MIN_INTERVAL_MS = previousInterval;
+      }
       providerStub.restore();
     }
   });

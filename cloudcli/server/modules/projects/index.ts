@@ -9,3 +9,5 @@ export { createProject } from './services/project-management.service.js';
 export { deleteOrArchiveProject, deleteSessionJsonlFilesForProjectPath } from './services/project-delete.service.js';
 // restoreArchivedProject: used by the worktrees module to re-activate an archived project when its worktree is reopened.
 export { restoreArchivedProject } from './services/project-delete.service.js';
+// markProjectSessionsRead: used by the Projects routes for the sidebar's project-wide "mark all read" action.
+export { markProjectSessionsRead } from './services/project-read.service.js';

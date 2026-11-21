@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 
 import { beforeEach, test } from 'vitest';
 
-import { readSelectedProvider, readSidebarProvider, writeSelectedProvider, writeSidebarProvider } from '@/shared/selectedProvider';
+import { readEnabledProviders, readSelectedProvider, writeEnabledProviders, writeSelectedProvider } from '@/shared/selectedProvider';
 import { subscribeToUserPreferences, writeUserPreference, resetUserPreferences } from '@/shared/userSettings';
 
 /**
@@ -67,17 +67,24 @@ test('a change to an unrelated preference does not read as a provider switch', (
   assert.equal(observed, 'codex');
 });
 
-test('an unset sidebar filter falls back to the active provider', () => {
-  writeSelectedProvider('opencode');
-  assert.equal(readSidebarProvider(), 'opencode');
+test('every agent is enabled until the user configures the switch list', () => {
+  assert.equal(readEnabledProviders().length, 6);
 });
 
-test('the sidebar filter is independent from the active provider', () => {
-  // Browsing another agent's sessions is view-only: it must not change which
-  // agent the chat sends with.
+test('enabled agents are stored independently from the active provider', () => {
   writeSelectedProvider('claude');
-  writeSidebarProvider('codex');
+  writeEnabledProviders(['claude', 'codex']);
 
-  assert.equal(readSidebarProvider(), 'codex');
+  assert.deepEqual(readEnabledProviders(), ['claude', 'codex']);
+  assert.equal(readSelectedProvider(), 'claude');
+
+  writeSelectedProvider('opencode');
+  assert.deepEqual(readEnabledProviders(), ['claude', 'codex']);
+});
+
+test('disabling the active agent falls back to the first enabled agent', () => {
+  writeSelectedProvider('codex');
+  writeEnabledProviders(['claude', 'opencode']);
+
   assert.equal(readSelectedProvider(), 'claude');
 });

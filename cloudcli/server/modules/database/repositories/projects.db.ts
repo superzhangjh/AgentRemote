@@ -16,20 +16,26 @@ function normalizeProjectDisplayName(projectPath: string, customProjectName: str
 }
 
 export const projectsDb = {
-    createProjectPath(projectPath: string, customProjectName: string | null = null, provider: LLMProvider | null = null): CreateProjectPathResult {
+    createProjectPath(projectPath: string, customProjectName: string | null = null, provider: LLMProvider | null = null, reactivateArchived = false): CreateProjectPathResult {
         const db = getConnection();
         const normalizedProjectPath = normalizeProjectPath(projectPath);
         const normalizedProjectName = normalizeProjectDisplayName(normalizedProjectPath, customProjectName);
         const attemptedId = randomUUID();
+        // Session synchronizers must not revive a project the user archived:
+        // merely re-indexing an existing transcript is not a new workspace.
+        // Only an explicit project creation passes `reactivateArchived`.
+        const conflictClause = reactivateArchived
+            ? `DO UPDATE SET
+                isArchived = 0,
+                custom_project_name = CASE WHEN excluded.provider IS NOT NULL
+                    THEN excluded.custom_project_name ELSE projects.custom_project_name END,
+                provider = COALESCE(excluded.provider, projects.provider)
+              WHERE projects.isArchived = 1`
+            : 'DO NOTHING';
         const row = db.prepare(`
         INSERT INTO projects (project_id, project_path, custom_project_name, provider, isArchived)
             VALUES (?, ?, ?, ?, 0)
-            ON CONFLICT(project_path) DO UPDATE SET
-            isArchived = 0,
-            custom_project_name = CASE WHEN excluded.provider IS NOT NULL
-                THEN excluded.custom_project_name ELSE projects.custom_project_name END,
-            provider = COALESCE(excluded.provider, projects.provider)
-            WHERE projects.isArchived = 1
+            ON CONFLICT(project_path) ${conflictClause}
             RETURNING project_id, project_path, custom_project_name, provider, isStarred, isArchived
         `).get(attemptedId, normalizedProjectPath, normalizedProjectName, provider) as ProjectRepositoryRow | undefined;
 
@@ -95,6 +101,10 @@ export const projectsDb = {
             SELECT project_id, project_path, custom_project_name, provider, isStarred, isArchived
             FROM projects
             WHERE isArchived = 0
+              AND NOT EXISTS (
+                SELECT 1 FROM deleted_project_paths
+                WHERE deleted_project_paths.project_path = projects.project_path
+              )
         `).all() as ProjectRepositoryRow[];
     },
 
@@ -108,7 +118,37 @@ export const projectsDb = {
             SELECT project_id, project_path, custom_project_name, provider, isStarred, isArchived
             FROM projects
             WHERE isArchived = 1
+              AND NOT EXISTS (
+                SELECT 1 FROM deleted_project_paths
+                WHERE deleted_project_paths.project_path = projects.project_path
+              )
         `).all() as ProjectRepositoryRow[];
+    },
+
+    /** True when the user permanently deleted this project path. */
+    isProjectPathDeleted(projectPath: string): boolean {
+        const normalizedProjectPath = normalizeProjectPath(projectPath);
+        const row = getConnection().prepare(`
+            SELECT 1 FROM deleted_project_paths WHERE project_path = ? LIMIT 1
+        `).get(normalizedProjectPath);
+        return Boolean(row);
+    },
+
+    /** Records a permanent project deletion so provider sync cannot recreate it. */
+    markProjectPathDeleted(projectPath: string): void {
+        const normalizedProjectPath = normalizeProjectPath(projectPath);
+        getConnection().prepare(`
+            INSERT INTO deleted_project_paths (project_path) VALUES (?)
+            ON CONFLICT(project_path) DO UPDATE SET deleted_at = CURRENT_TIMESTAMP
+        `).run(normalizedProjectPath);
+    },
+
+    /** Lets an explicit project creation reuse a path the user previously deleted. */
+    clearProjectPathDeleted(projectPath: string): void {
+        const normalizedProjectPath = normalizeProjectPath(projectPath);
+        getConnection().prepare(`
+            DELETE FROM deleted_project_paths WHERE project_path = ?
+        `).run(normalizedProjectPath);
     },
 
     getCustomProjectName(projectPath: string): string | null {

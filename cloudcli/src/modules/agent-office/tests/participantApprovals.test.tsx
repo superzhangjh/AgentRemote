@@ -50,6 +50,7 @@ test('workbench keeps responsibility, state, model and role actions visible whil
   expect(identity.textContent).toContain('强度：未记录');
   expect(identity.textContent).toContain('快速模式：未记录');
   fireEvent.click(stop);
+  fireEvent.click(await screen.findByRole('button', { name: '确认' }));
   await waitFor(() => expect(api.tasks.stopWorkItem).toHaveBeenCalledWith('work-a'));
 });
 
@@ -101,6 +102,26 @@ test('request switching retains answers and sends each decision to its originati
   fireEvent.click(screen.getByRole('button', { name: '发送回答' }));
   await waitFor(() => expect(api.tasks.resolveApproval).toHaveBeenCalledWith('task-a', 'question-a', { executionId: 'worker-a', runId: 'run-a', allow: true, updatedInput: { ...question.input as object, answers: { '使用哪种数据库？': 'SQLite' } } }));
   expect((screen.getByRole('button', { name: '已发送' }) as HTMLButtonElement).disabled).toBe(true);
+});
+
+test('approval submission ignores a double tap and spins until the server accepts it', async () => {
+  const deferred: { finish?: (accepted: boolean) => void } = {};
+  const act = vi.fn(() => new Promise<boolean>((resolve) => { deferred.finish = resolve; }));
+
+  render(<Harness approvals={[tool]} act={act} />);
+
+  fireEvent.click(screen.getByRole('button', { name: '批准' }));
+  const pending = screen.getByRole('button', { name: '批准中…' });
+  fireEvent.click(pending);
+
+  expect(act).toHaveBeenCalledTimes(1);
+  expect(pending.getAttribute('aria-busy')).toBe('true');
+  expect(pending.querySelector('svg')).toBeTruthy();
+
+  deferred.finish?.(true);
+  await waitFor(() => {
+    expect((screen.getByRole('button', { name: '已发送' }) as HTMLButtonElement).disabled).toBe(true);
+  });
 });
 
 test('the approval action bar is outside the scroll body and only the current request is rendered', () => {

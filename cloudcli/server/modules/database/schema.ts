@@ -97,6 +97,21 @@ CREATE TABLE IF NOT EXISTS projects (
 );
 `;
 
+/**
+ * Paths the user permanently deleted.
+ *
+ * Provider synchronizers keep discovering sessions from files and provider
+ * databases that CloudCLI does not own, so a deleted project would otherwise be
+ * recreated by the next index pass. A tombstone makes the deletion final until
+ * the user explicitly creates that path again.
+ */
+export const DELETED_PROJECT_PATHS_TABLE_SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS deleted_project_paths (
+    project_path TEXT PRIMARY KEY NOT NULL,
+    deleted_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+`;
+
 export const SCHEDULED_MESSAGES_TABLE_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS scheduled_messages (
     id TEXT PRIMARY KEY,
@@ -592,6 +607,8 @@ CREATE INDEX IF NOT EXISTS idx_notification_channel_endpoints_enabled ON notific
 ${PROJECTS_TABLE_SCHEMA_SQL}
 -- NOTE: These indexes are created in migrations after legacy table-shape repairs.
 -- Creating them here can fail on upgraded installs where projects lacks those columns.
+
+${DELETED_PROJECT_PATHS_TABLE_SCHEMA_SQL}
 
 ${SESSIONS_TABLE_SCHEMA_SQL}
 CREATE INDEX IF NOT EXISTS idx_session_ids_lookup ON sessions(session_id);

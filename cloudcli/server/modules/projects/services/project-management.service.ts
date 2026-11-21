@@ -56,8 +56,12 @@ const defaultDependencies: CreateProjectDependencies = {
       });
     }
   },
-  persistProjectPath: (projectPath: string, customName: string | null, provider: LLMProvider | null): CreateProjectPathResult =>
-    projectsDb.createProjectPath(projectPath, customName, provider),
+  persistProjectPath: (projectPath: string, customName: string | null, provider: LLMProvider | null): CreateProjectPathResult => {
+    // Re-creating a path is an explicit request: it may restore an archived
+    // project and clears the permanent-deletion tombstone from an earlier delete.
+    projectsDb.clearProjectPathDeleted(projectPath);
+    return projectsDb.createProjectPath(projectPath, customName, provider, true);
+  },
   getProjectByPath: (projectPath: string): ProjectRepositoryRow | null =>
     projectsDb.getProjectPath(projectPath),
 };

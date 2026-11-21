@@ -1,6 +1,6 @@
 import React, { useState, useCallback, useRef, useEffect, useId } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ChevronDown, ChevronUp } from 'lucide-react';
+import { ChevronDown, ChevronUp, LoaderCircle } from 'lucide-react';
 
 import type { PermissionPanelProps, Question } from '@/shared/types';
 import '@/modules/chat/composer/approval.css';
@@ -36,6 +36,40 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps & { autoFocus?:
   const [collapsedRequestId, setCollapsedRequestId] = useState<string | null>(null);
   const collapsed = collapsedRequestId === request.requestId;
   const questionContentId = useId();
+  // The decision frame is fire-and-forget, so the button owns its own pending
+  // state: it spins and ignores further taps until the server resolves the
+  // request or the safety timeout releases it for a retry.
+  //
+  // Both values are keyed by request id: a replacement request must never
+  // inherit the previous one's spinner, and the ref mirrors the state
+  // synchronously because two taps in one tick both see the pre-render value.
+  const [submittingRequestId, setSubmittingRequestId] = useState<string | null>(null);
+  const submitLock = useRef<string | null>(null);
+  const isSubmitting = submittingRequestId === request.requestId;
+
+  // A dropped frame must not leave the card spinning forever; the retry hook
+  // re-sends on reconnect, and this lets the user press Submit again.
+  useEffect(() => {
+    if (submittingRequestId === null) {
+      return undefined;
+    }
+    const timer = window.setTimeout(() => {
+      if (submitLock.current === submittingRequestId) {
+        submitLock.current = null;
+      }
+      setSubmittingRequestId((current) => (current === submittingRequestId ? null : current));
+    }, 15_000);
+    return () => window.clearTimeout(timer);
+  }, [submittingRequestId]);
+
+  const beginSubmit = useCallback(() => {
+    if (disabled || submitLock.current === request.requestId) {
+      return false;
+    }
+    submitLock.current = request.requestId;
+    setSubmittingRequestId(request.requestId);
+    return true;
+  }, [disabled, request.requestId]);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const otherInputRef = useRef<HTMLInputElement>(null);
@@ -100,14 +134,14 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps & { autoFocus?:
 
   const handleSubmit = useCallback(() => {
     const answers = buildAnswers();
-    if (disabled || !Object.keys(answers).length) return;
+    if (!Object.keys(answers).length || !beginSubmit()) return;
     onDecision(request.requestId, { allow: true, updatedInput: { ...input, answers } });
-  }, [disabled, onDecision, request.requestId, input, buildAnswers]);
+  }, [beginSubmit, onDecision, request.requestId, input, buildAnswers]);
 
   const handleSkip = useCallback(() => {
-    if (disabled) return;
+    if (!beginSubmit()) return;
     onDecision(request.requestId, { allow: true, updatedInput: { ...input, answers: {} } });
-  }, [disabled, onDecision, request.requestId, input]);
+  }, [beginSubmit, onDecision, request.requestId, input]);
 
   // Keyboard handler for number keys and navigation
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
@@ -381,7 +415,7 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps & { autoFocus?:
         <div className="chat-question-footer flex items-center justify-between gap-2 border-t border-gray-100 bg-gray-50/50 px-4 py-2.5 dark:border-gray-700/50 dark:bg-gray-800/50">
           <button
             type="button"
-            disabled={disabled}
+            disabled={disabled || isSubmitting}
             onClick={handleSkip}
             className="text-[12px] text-gray-400 transition-colors hover:text-gray-600 dark:text-gray-500 dark:hover:text-gray-300"
           >
@@ -393,7 +427,7 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps & { autoFocus?:
             {!isSingle && !isFirst && (
               <button
                 type="button"
-                disabled={disabled}
+                disabled={disabled || isSubmitting}
                 onClick={() => setCurrentStep(s => s - 1)}
                 className="inline-flex items-center gap-0.5 rounded-lg px-3 py-2 text-[12px] font-medium text-gray-600 transition-all duration-150 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-700/60"
               >
@@ -408,16 +442,18 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps & { autoFocus?:
               <button
                 type="button"
                 onClick={handleSubmit}
-                disabled={disabled || (!hasCurrentSelection && !Object.keys(buildAnswers()).length)}
+                disabled={disabled || isSubmitting || (!hasCurrentSelection && !Object.keys(buildAnswers()).length)}
+                aria-busy={isSubmitting}
                 className="inline-flex items-center gap-1 rounded-lg bg-gradient-to-r from-blue-600 to-blue-500 px-4 py-2 text-[12px] font-semibold text-white shadow-sm transition-all duration-200 hover:shadow-md disabled:cursor-not-allowed disabled:opacity-30 disabled:shadow-none dark:from-blue-500 dark:to-blue-600"
               >
+                {isSubmitting ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" aria-hidden /> : null}
                 Submit
-                <span className="ml-0.5 font-mono text-[10px] opacity-70">Enter</span>
+                {!isSubmitting && <span className="ml-0.5 font-mono text-[10px] opacity-70">Enter</span>}
               </button>
             ) : (
               <button
                 type="button"
-                disabled={disabled}
+                disabled={disabled || isSubmitting}
                 onClick={() => setCurrentStep(s => s + 1)}
                 className="inline-flex items-center gap-1 rounded-lg bg-gradient-to-r from-blue-600 to-blue-500 px-4 py-2 text-[12px] font-semibold text-white shadow-sm transition-all duration-200 hover:shadow-md dark:from-blue-500 dark:to-blue-600"
               >

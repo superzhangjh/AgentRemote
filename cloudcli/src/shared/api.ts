@@ -223,6 +223,9 @@ export const api = {
     post('/api/projects/migrate-legacy-stars', { projectIds }),
   toggleProjectStar: (projectId: string) =>
     post(`/api/projects/${encodeURIComponent(projectId)}/toggle-star`),
+  /** Clears every session's unread marker in one project, including sessions the sidebar has not paged in. */
+  markProjectRead: (projectId: string) =>
+    post(`/api/projects/${encodeURIComponent(projectId)}/read`),
   // EventSource cannot send an Authorization header, so the token rides along as
   // a query parameter on the streaming endpoints below.
   cloneProjectProgressUrl: (params: Record<string, QueryValue>) =>

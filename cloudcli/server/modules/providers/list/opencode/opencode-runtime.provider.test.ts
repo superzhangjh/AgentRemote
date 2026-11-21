@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
+import { closeConnection, initializeDatabase, sessionsDb, userDb } from '@/modules/database/index.js';
 import { getGlobalImageAssetsDir } from '@/shared/image-attachments.js';
+import { registerCredentialRuntimeServer, unregisterCredentialRuntimeServer } from '@/shared/utils.js';
 
 import {
   isOpenCodeQuestionAllowed,
@@ -99,6 +102,8 @@ type ServerStub = {
   /** Resolves once a client has attached to `/event`, so events are not lost. */
   waitForEventStream(): Promise<void>;
   waitForPrompt(): Promise<void>;
+  endEventStreams(): void;
+  waitForEventStreamClosed(): Promise<void>;
   close(): Promise<void>;
 };
 
@@ -110,17 +115,27 @@ async function startServerStub(options: {
   createdSessionId?: string;
   existingSession?: Record<string, unknown> | null;
   imageCapability?: boolean;
+  nativeMessages?: Array<Record<string, unknown>>;
+  nativeStatus?: Record<string, unknown>;
+  /** Chronological desktop v2 transcript; responses mimic the server's newest-first order. */
+  desktopMessages?: Array<Record<string, unknown>>;
+  acceptPrompt?: boolean;
+  promptStatus?: number;
 } = {}): Promise<ServerStub> {
   const createdSessionId = options.createdSessionId ?? 'ses_live';
   const requests: ServerStub['requests'] = [];
   const eventStreams = new Set<http.ServerResponse>();
   const connections = new Set<import('node:net').Socket>();
+  const nativeMessages = options.nativeMessages ?? [];
+  const desktopMessages = options.desktopMessages ?? [];
   let markPrompt: () => void = () => {};
   const promptReceived = new Promise<void>((resolve) => { markPrompt = resolve; });
   let markEventStreamConnected: (() => void) | null = null;
   const eventStreamConnected = new Promise<void>((resolve) => {
     markEventStreamConnected = resolve;
   });
+  let markEventStreamClosed: () => void = () => {};
+  const eventStreamClosed = new Promise<void>((resolve) => { markEventStreamClosed = resolve; });
 
   const writeEvent = (response: http.ServerResponse, event: unknown): void => {
     response.write(`data: ${JSON.stringify(event)}\n\n`);
@@ -140,7 +155,7 @@ async function startServerStub(options: {
       response.write(': connected\n\n');
       eventStreams.add(response);
       markEventStreamConnected?.();
-      response.on('close', () => eventStreams.delete(response));
+      response.on('close', () => { eventStreams.delete(response); markEventStreamClosed(); });
       return;
     }
 
@@ -160,7 +175,28 @@ async function startServerStub(options: {
       }
 
       if (request.method === 'POST' && url.pathname === '/session') {
-        sendJson(200, { id: createdSessionId, directory: body.directory ?? '/tmp' });
+        const directory = body.directory ?? '/tmp';
+        // The native SDK reads the top level; the desktop v2 route wraps it.
+        sendJson(200, { id: createdSessionId, directory, data: { id: createdSessionId, directory } });
+        return;
+      }
+      if (request.method === 'GET' && /^\/api\/session\/[^/]+\/message$/.test(url.pathname)) {
+        sendJson(200, { data: [...desktopMessages].reverse() });
+        return;
+      }
+      if (request.method === 'POST' && /^\/api\/session\/[^/]+\/prompt$/.test(url.pathname)) {
+        const text = String(body.text ?? '');
+        if (text) desktopMessages.push({ id: 'msg_desktop_prompt', type: 'user', time: { created: Date.now() }, text });
+        markPrompt();
+        sendJson(200, { data: {} });
+        return;
+      }
+      if (request.method === 'GET' && url.pathname === '/session/status') {
+        sendJson(200, options.nativeStatus ?? {});
+        return;
+      }
+      if (request.method === 'GET' && /^\/session\/[^/]+\/message$/.test(url.pathname)) {
+        sendJson(200, nativeMessages);
         return;
       }
       if (request.method === 'GET' && /^\/session\/[^/]+$/.test(url.pathname)) {
@@ -176,6 +212,15 @@ async function startServerStub(options: {
         return;
       }
       if (request.method === 'POST' && /\/session\/[^/]+\/prompt_async$/.test(url.pathname)) {
+        if (options.promptStatus) {
+          markPrompt();
+          sendJson(options.promptStatus, { name: 'UnknownError', data: { message: 'prompt rejected' } });
+          return;
+        }
+        if (options.acceptPrompt !== false) nativeMessages.push({
+          info: { id: 'msg_prompt', role: 'user' },
+          parts: body.parts,
+        });
         markPrompt();
         response.writeHead(204);
         response.end();
@@ -208,6 +253,8 @@ async function startServerStub(options: {
     },
     waitForEventStream: () => eventStreamConnected,
     waitForPrompt: () => promptReceived,
+    endEventStreams: () => { for (const stream of eventStreams) stream.end(); },
+    waitForEventStreamClosed: () => eventStreamClosed,
     close: () => new Promise<void>((resolve) => {
       for (const socket of connections) {
         socket.destroy();
@@ -215,6 +262,26 @@ async function startServerStub(options: {
       server.close(() => resolve());
     }),
   };
+}
+
+/** Runs one case against a throwaway database so notification writes stay local. */
+async function withIsolatedDatabase<T>(body: () => Promise<T>): Promise<T> {
+  const previousDatabasePath = process.env.DATABASE_PATH;
+  const tempDirectory = await mkdtemp(path.join(os.tmpdir(), 'opencode-runtime-db-'));
+  closeConnection();
+  process.env.DATABASE_PATH = path.join(tempDirectory, 'auth.db');
+  await initializeDatabase();
+  try {
+    return await body();
+  } finally {
+    closeConnection();
+    if (previousDatabasePath === undefined) {
+      delete process.env.DATABASE_PATH;
+    } else {
+      process.env.DATABASE_PATH = previousDatabasePath;
+    }
+    await rm(tempDirectory, { recursive: true, force: true });
+  }
 }
 
 async function withServerEnv<T>(url: string, body: () => Promise<T>): Promise<T> {
@@ -263,6 +330,187 @@ function emitSuccessfulTurn(stub: ServerStub, sessionId = 'ses_live'): void {
   });
   stub.pushEvent({ type: 'session.idle', properties: { sessionID: sessionId } });
 }
+
+function terminalNativeAssistant(text = 'complete reply'): Record<string, unknown> {
+  return {
+    info: { id: 'msg_final', role: 'assistant', parentID: 'msg_prompt', time: { created: Date.now(), completed: Date.now() }, finish: 'stop' },
+    parts: [{ id: 'part-final', type: 'text', text }],
+  };
+}
+
+async function waitForNativeReads(stub: ServerStub, count: number): Promise<void> {
+  for (let attempt = 0; attempt < 500; attempt++) {
+    if (stub.requests.filter((request) => /\/session\/[^/]+\/message$/.test(request.path)).length >= count) return;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.fail(`expected ${count} native transcript reads`);
+}
+
+test('native monitoring recovers missed idle and truncated SSE, drains final text, and closes the subscription', { timeout: 10_000 }, async () => {
+  for (const truncate of [false, true]) {
+    const nativeMessages: Array<Record<string, unknown>> = [];
+    const stub = await startServerStub({ nativeMessages });
+    const messages: Array<Record<string, unknown>> = [];
+    try {
+      await withServerEnv(stub.url, async () => {
+        const run = opencodeRuntime.run('Hi', { cwd: '/tmp' }, createWriter(messages), runtimeContext);
+        await stub.waitForPrompt();
+        stub.pushEvent({ type: 'message.part.updated', properties: { sessionID: 'ses_live', part: { id: 'part-final', messageID: 'msg_final', type: 'text', text: 'complete ' } } });
+        if (truncate) stub.endEventStreams();
+        await waitForNativeReads(stub, 3);
+        assert.equal(messages.some((message) => message.kind === 'complete'), false, 'EOF or initial idle status cannot complete an unproven turn');
+        nativeMessages.push(terminalNativeAssistant());
+        await run;
+        await stub.waitForEventStreamClosed();
+        assert.equal(messages.filter((message) => message.kind === 'stream_delta').map((message) => message.content).join(''), 'complete reply');
+        assert.deepEqual(messages.filter((message) => message.kind === 'complete').map((message) => message.exitCode), [0]);
+        assert.equal(stub.requests.filter((request) => request.path.endsWith('/prompt_async')).length, 1);
+      });
+    } finally { await stub.close(); }
+  }
+});
+
+test('native fallback requires this accepted turn, a completed terminal assistant, and authoritative idle', { timeout: 10_000 }, async () => {
+  const nativeMessages: Array<Record<string, unknown>> = [
+    { info: { id: 'old_user', role: 'user' }, parts: [{ type: 'text', text: 'Hi' }] },
+    { ...terminalNativeAssistant('old reply'), info: { id: 'old_assistant', role: 'assistant', parentID: 'old_user', finish: 'stop', time: { completed: 1 } } },
+  ];
+  const nativeStatus: Record<string, unknown> = {};
+  const stub = await startServerStub({ nativeMessages, nativeStatus, acceptPrompt: false });
+  const messages: Array<Record<string, unknown>> = [];
+  try {
+    await withServerEnv(stub.url, async () => {
+      const run = opencodeRuntime.run('Hi', { cwd: '/tmp' }, createWriter(messages), runtimeContext);
+      await stub.waitForPrompt();
+      const assistant = terminalNativeAssistant();
+      const info = assistant.info as Record<string, unknown>;
+      nativeMessages.push(assistant);
+      await waitForNativeReads(stub, 3);
+      assert.equal(messages.some((message) => message.kind === 'complete'), false, 'a reply without prompt acceptance is insufficient');
+      nativeMessages.push({ info: { id: 'msg_prompt', role: 'user' }, parts: [{ type: 'text', text: 'Hi' }] });
+      // The server may return newest first: an older completed step must not
+      // outrank the active assistant just because it occurs later in the array.
+      nativeMessages.push({ info: { id: 'earlier_step', role: 'assistant', parentID: 'msg_prompt', finish: 'stop', time: { created: 1, completed: 2 } }, parts: [] });
+      let expectedReads = 3;
+      for (const finish of ['tool-calls', 'unknown', 'other', undefined]) {
+        info.finish = finish;
+        await waitForNativeReads(stub, expectedReads += 2);
+        assert.equal(messages.some((message) => message.kind === 'complete'), false, `finish ${finish} is not terminal evidence`);
+      }
+      info.finish = 'stop';
+      info.time = { created: Date.now() };
+      await waitForNativeReads(stub, expectedReads += 2);
+      assert.equal(messages.some((message) => message.kind === 'complete'), false, 'unfinished assistant cannot settle the turn');
+      info.time = { created: Date.now(), completed: Date.now() };
+      nativeStatus.ses_live = { type: 'busy' };
+      await waitForNativeReads(stub, expectedReads += 2);
+      assert.equal(messages.some((message) => message.kind === 'complete'), false, 'busy native run still owns the turn');
+      nativeStatus.ses_live = { type: 'idle' };
+      await run;
+      assert.deepEqual(messages.filter((message) => message.kind === 'complete').map((message) => message.exitCode), [0]);
+      assert.equal(messages.some((message) => message.kind === 'stream_delta' && message.content === 'old reply'), false);
+    });
+  } finally { await stub.close(); }
+});
+
+test('desktop v2 runs close each assistant message instead of joining the turn into one live text row', { timeout: 15_000 }, async () => {
+  await withIsolatedDatabase(async () => {
+    const userId = Number(userDb.createUser('desktop-test', 'unused').id);
+    sessionsDb.createAppSession('ses_live', 'opencode', '/tmp');
+    sessionsDb.assignProviderSessionId('ses_live', 'ses_live');
+    const desktopMessages: Array<Record<string, unknown>> = [];
+    const stub = await startServerStub({
+      existingSession: { id: 'ses_live', directory: '/tmp' },
+      desktopMessages,
+    });
+    registerCredentialRuntimeServer({
+      id: 'service:test',
+      url: stub.url,
+      headers: {},
+      credentialId: 'test-credential',
+      credentialOwnerId: userId,
+    });
+    const messages: Array<Record<string, unknown>> = [];
+    try {
+      const run = opencodeRuntime.run(
+        'Hi',
+        { cwd: '/tmp', sessionId: 'ses_live', openCodeServerId: 'service:test' },
+        { ...createWriter(messages), userId },
+        runtimeContext,
+      );
+      await stub.waitForPrompt();
+      desktopMessages.push(
+        {
+          id: 'msg_a1',
+          type: 'assistant',
+          finish: 'tool-calls',
+          time: { created: 1, completed: 2 },
+          content: [
+            { type: 'text', text: 'First part. ' },
+            { type: 'tool', id: 'call_1', name: 'shell', state: { status: 'completed', input: {}, content: [{ type: 'text', text: 'ok' }] } },
+          ],
+        },
+        {
+          id: 'msg_a2',
+          type: 'assistant',
+          finish: 'stop',
+          time: { created: 3, completed: 4 },
+          content: [{ type: 'text', text: 'Second part.' }],
+        },
+        { id: 'msg_idle', type: 'idle', time: { created: 5 }, outcome: 'succeeded' },
+      );
+
+      await run;
+
+      assert.equal(
+        messages.filter((message) => message.kind === 'stream_delta').map((message) => message.content).join(''),
+        'First part. Second part.',
+      );
+      // One boundary per completed assistant message, so the live rows map
+      // one-to-one onto the persisted transcript instead of one joined blob.
+      assert.equal(messages.filter((message) => message.kind === 'stream_end').length, 2);
+      assert.deepEqual(messages.filter((message) => message.kind === 'complete').map((message) => message.exitCode), [0]);
+    } finally {
+      unregisterCredentialRuntimeServer('service:test');
+      await stub.close();
+    }
+  });
+});
+
+test('native final transcript preserves assistant errors even when idle arrives first', { timeout: 5_000 }, async () => {
+  const nativeMessages: Array<Record<string, unknown>> = [];
+  const stub = await startServerStub({ nativeMessages });
+  const messages: Array<Record<string, unknown>> = [];
+  try {
+    await withServerEnv(stub.url, async () => {
+      const run = opencodeRuntime.run('Hi', { cwd: '/tmp' }, createWriter(messages), runtimeContext);
+      await stub.waitForPrompt();
+      const assistant = terminalNativeAssistant('last partial reply');
+      (assistant.info as Record<string, unknown>).error = { data: { message: 'provider failed after streaming' } };
+      nativeMessages.push(assistant);
+      stub.pushEvent({ type: 'session.idle', properties: { sessionID: 'ses_live' } });
+      await assert.rejects(run, /provider failed after streaming/);
+      await stub.waitForEventStreamClosed();
+      assert.equal(messages.filter((message) => message.kind === 'stream_delta').map((message) => message.content).join(''), 'last partial reply');
+      assert.deepEqual(messages.filter((message) => message.kind === 'complete').map((message) => message.exitCode), [1]);
+    });
+  } finally { await stub.close(); }
+});
+
+test('native prompt HTTP errors fail once and cancel the event subscription without starting a poller', { timeout: 5_000 }, async () => {
+  const stub = await startServerStub({ promptStatus: 400 });
+  const messages: Array<Record<string, unknown>> = [];
+  try {
+    await withServerEnv(stub.url, async () => {
+      await assert.rejects(opencodeRuntime.run('Hi', { cwd: '/tmp' }, createWriter(messages), runtimeContext), /prompt rejected/);
+      await stub.waitForEventStreamClosed();
+      assert.deepEqual(messages.filter((message) => message.kind === 'complete').map((message) => message.exitCode), [1]);
+      assert.equal(stub.requests.filter((request) => request.path.endsWith('/prompt_async')).length, 1);
+      assert.equal(stub.requests.filter((request) => request.path.endsWith('/message')).length, 1, 'only the baseline was read');
+      assert.equal(stub.requests.some((request) => request.path === '/session/status'), false);
+    });
+  } finally { await stub.close(); }
+});
 
 test('opencode runtime streams a new session through the server SDK', async () => {
   const stub = await startServerStub();

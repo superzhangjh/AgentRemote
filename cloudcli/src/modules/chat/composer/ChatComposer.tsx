@@ -83,15 +83,16 @@ type ChatComposerProps = {
   onClearInput: () => void;
   onSubmit: (event: FormEvent<HTMLFormElement> | MouseEvent<HTMLButtonElement> | TouchEvent<HTMLButtonElement>) => void;
   isDragActive: boolean;
-  queuedDraft: QueuedDraft | null;
+  /** Every turn waiting behind the current run, oldest first. */
+  queuedDrafts: QueuedDraft[];
   /** Set while the composer is replacing an already-sent message. */
   isEditingSentMessage: boolean;
   onCancelEditMessage: () => void;
   /** Provider quota exhaustion surfaced above the input; null hides the banner. */
   quotaWarning?: QuotaWarning | null;
   onDismissQuotaWarning?: () => void;
-  onEditQueuedDraft: () => void;
-  onDeleteQueuedDraft: () => void;
+  onEditQueuedDraft: (index: number) => void;
+  onDeleteQueuedDraft: (index: number) => void;
   attachedFiles: File[];
   onRemoveAttachment: (index: number) => void;
   fileErrors: Map<string, string>;
@@ -166,7 +167,7 @@ export default function ChatComposer({
   onClearInput,
   onSubmit,
   isDragActive,
-  queuedDraft,
+  queuedDrafts,
   isEditingSentMessage,
   onCancelEditMessage,
   quotaWarning,
@@ -277,21 +278,16 @@ export default function ChatComposer({
   const hasPendingPermissions = pendingPermissionRequests.length > 0;
   const hasActivityIndicator = Boolean(activity && !hasPendingPermissions);
 
-  const hasQueuedDraft = Boolean(queuedDraft);
   const canQueueDraft = isLoading && Boolean(input.trim() || attachedFiles.length > 0);
   const submitHint = canQueueDraft
-    ? hasQueuedDraft
-      ? t('input.hintText.updateQueued', { defaultValue: 'Enter to update queued message' })
-      : t('input.hintText.queue', { defaultValue: 'Enter to queue your next message' })
+    ? t('input.hintText.queue', { defaultValue: 'Enter to queue your next message' })
     : sendByCtrlEnter
       ? t('input.hintText.ctrlEnter')
       : t('input.hintText.enter');
   const submitAriaLabel = isSubmitting
     ? t('input.sending', { defaultValue: 'Sending…' })
     : canQueueDraft
-      ? hasQueuedDraft
-        ? t('input.queue.update', { defaultValue: 'Update queued message' })
-        : t('input.queue.sendNext', { defaultValue: 'Queue next message' })
+      ? t('input.queue.sendNext', { defaultValue: 'Queue next message' })
       : isLoading
         ? t('input.stop')
         : t('input.send');
@@ -352,16 +348,18 @@ export default function ChatComposer({
         </div>
       )}
 
-      {queuedDraft && (
+      {queuedDrafts.map((queuedDraft, index) => (
         <QueuedMessageCard
+          // Position is stable here: messages are only appended or removed.
+          key={`${index}-${queuedDraft.content.slice(0, 24)}`}
           content={queuedDraft.content}
           attachmentCount={
             queuedDraft.uploadedAttachments?.length ?? queuedDraft.attachments.length
           }
-          onEdit={onEditQueuedDraft}
-          onDelete={onDeleteQueuedDraft}
+          onEdit={() => onEditQueuedDraft(index)}
+          onDelete={() => onDeleteQueuedDraft(index)}
         />
-      )}
+      ))}
 
       {!hasQuestionPanel && <div className="relative mx-auto max-w-[54.25rem]">
         {showFileDropdown && filteredFiles.length > 0 && (

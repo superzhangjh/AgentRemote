@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useState } from 'react';
+import { memo, useCallback, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { useDeviceSettings } from '@/shared/hooks/useDeviceSettings';
@@ -7,9 +7,7 @@ import { useUiPreferences, useSetUiPreference } from '@/shared/context/UiPrefere
 import { useSidebarController } from '@/modules/sidebar/hooks/useSidebarController';
 import { useTaskMaster, useTasksSettings } from '@/modules/task-master';
 import { usePaletteOps } from '@/modules/command-palette';
-import { useAwaitingInputSessionIdSet, useBusySessionIdSet, useProviderRunningSummaries } from '@/shared/context/SessionProtectionContext';
-import { readSidebarProvider, writeSelectedProvider, writeSidebarProvider } from '@/shared/selectedProvider';
-import { subscribeToUserPreferences } from '@/shared/userSettings';
+import { useAwaitingInputSessionIdSet, useBusySessionIdSet } from '@/shared/context/SessionProtectionContext';
 import type { LLMProvider, LoadingProgress, MCPServerStatus, Project, ProjectSession, ServerEvent, SidebarProjectListProps } from '@/shared/types';
 import SidebarCollapsed from '@/modules/sidebar/SidebarCollapsed';
 import SidebarContent from '@/modules/sidebar/SidebarContent';
@@ -24,6 +22,8 @@ type SidebarProps = {
   onSessionSelect: (session: ProjectSession) => void;
   onNewSession: (project: Project) => void;
   onSessionDelete?: (sessionId: string) => void;
+  /** Clears every unread marker in one project. */
+  onMarkProjectRead?: (project: Project) => void;
   onLoadMoreSessions?: (projectId: string) => Promise<void> | void;
   // `projectId` is the DB identifier; the sidebar hands it back to the parent
   // when the delete flow completes.
@@ -55,6 +55,7 @@ function Sidebar({
   onSessionSelect,
   onNewSession,
   onSessionDelete,
+  onMarkProjectRead,
   onLoadMoreSessions,
   onProjectDelete,
   isLoading,
@@ -80,26 +81,6 @@ function Sidebar({
   // would re-render the whole tree on every provider status frame.
   const activeSessions = useBusySessionIdSet();
   const awaitingInputSessionIds = useAwaitingInputSessionIdSet();
-  // Per-agent run counts for the agent switcher; a background agent's tab can
-  // then show that it is still working or waiting on the user.
-  const providerRunningSummaries = useProviderRunningSummaries();
-  // Which agent's sessions the tree lists. Separate from the active chat
-  // provider so switching tabs only re-filters the list, never the open chat.
-  const [sidebarProvider, setSidebarProvider] = useState(readSidebarProvider);
-
-  useEffect(() => subscribeToUserPreferences(() => {
-    setSidebarProvider(readSidebarProvider());
-  }), []);
-
-  const selectProvider = useCallback((provider: LLMProvider) => {
-    writeSidebarProvider(provider);
-    setSidebarProvider(provider);
-    // With no conversation open the tab is also the agent for the next new
-    // chat, so its model follows. An open conversation keeps its own agent.
-    if (!selectedSession) {
-      writeSelectedProvider(provider);
-    }
-  }, [selectedSession]);
 
   const {
     isSidebarCollapsed,
@@ -150,6 +131,8 @@ function Sidebar({
     confirmDeleteProject,
     requestBatchDeleteSessions,
     confirmBatchDeleteSessions,
+    requestBatchDeleteProjects,
+    confirmBatchDeleteProjects,
     handleProjectSelect,
     openArchivedSession,
     restoreArchivedProject,
@@ -168,7 +151,6 @@ function Sidebar({
     setPendingDeletion,
   } = useSidebarController({
     projects,
-    selectedProvider: sidebarProvider,
     selectedProject,
     selectedSession,
     activeSessions,
@@ -214,16 +196,14 @@ function Sidebar({
     [updateSessionSummary],
   );
 
-  // A handoff lands on a different agent, so follow it with the sidebar's tab;
-  // otherwise the new session is opened but its agent's list is not shown.
+  // A handoff creates a session for another agent in this project; open it as
+  // soon as the backend answers so the conversation continues in place.
   const handleHandoffCompleted = useCallback((result: {
     sessionId: string;
     provider: LLMProvider;
     projectPath: string;
     sessionName: string;
   }) => {
-    writeSidebarProvider(result.provider);
-    setSidebarProvider(result.provider);
     completeHandoff(result);
   }, [completeHandoff]);
 
@@ -263,6 +243,7 @@ function Sidebar({
     onHandoffSession: requestHandoffSession,
     onLoadMoreSessions: loadMoreSessionsForProject,
     onNewSession,
+    onMarkProjectRead,
     onStartEditingSession: startEditingSession,
     onCancelEditingSession: cancelRename,
     onSaveEditingSession: handleSaveSessionName,
@@ -284,8 +265,9 @@ function Sidebar({
         onConfirmDeleteProject={confirmDeleteProject}
         onConfirmDeleteSession={confirmDeleteSession}
         onConfirmBatchDeleteSessions={confirmBatchDeleteSessions}
+        projectsForBatchDelete={projects}
+        onConfirmBatchDeleteProjects={confirmBatchDeleteProjects}
         activeSessions={activeSessions}
-        selectedProvider={sidebarProvider}
         handoffSource={handoffSource}
         onCancelHandoff={cancelHandoff}
         onHandoffCompleted={handleHandoffCompleted}
@@ -302,9 +284,6 @@ function Sidebar({
       ) : (
         <>
         <SidebarContent
-            selectedProvider={sidebarProvider}
-            onProviderChange={selectProvider}
-            runningSummaries={providerRunningSummaries}
             isPWA={isPWA}
             isMobile={isMobile}
             isLoading={isLoading}
@@ -375,6 +354,7 @@ function Sidebar({
             }}
             isRefreshing={isRefreshing}
             onCreateProject={() => setShowNewProject(true)}
+            onBatchDeleteProjects={requestBatchDeleteProjects}
             onCollapseSidebar={handleCollapseSidebar}
             restartRequired={restartRequired}
             onShowSettings={onShowSettings}

@@ -2,7 +2,7 @@ import { memo, useState } from 'react';
 import { Check, Edit2, GitBranch, Loader2, MoreHorizontal, Shuffle, Trash2, TriangleAlert, X } from 'lucide-react';
 import type { TFunction } from 'i18next';
 
-import { Dialog, DialogContent, DialogTitle } from '@/shared/ui';
+import { Dialog, DialogContent, DialogTitle, LLMProviderLogo } from '@/shared/ui';
 import { cn } from '@/shared/utils';
 import type { LLMProvider, Project, ProjectSession, SessionWithProvider } from '@/shared/types';
 import { PROVIDER_LABELS, createSessionViewModel, formatCompactAge } from '@/modules/sidebar/utils/sidebarProjectFormatting';
@@ -39,12 +39,11 @@ type SidebarSessionItemProps = {
 /**
  * Rendered by SidebarProjectSessions for one session row.
  *
- * Flat by design, matching the project rows: the title is the row, and the
- * provider logo and message count that used to sit beside it are redundant here
- * — the list is already filtered to one agent, and a badge per row made a dense
- * transcript list look like a dashboard. The count and age moved into the
- * tooltip; the status indicator and the options sheet stayed, because both are
- * what the row is used for beyond opening the session.
+ * Flat by design, matching the project rows: the title is the row. A project can
+ * hold sessions from more than one agent, so each row keeps its provider logo —
+ * a compact icon rather than the old dashboard-style badge — and the message
+ * count and age stay in the tooltip. The status indicator and the options sheet
+ * stayed, because both are what the row is used for beyond opening the session.
  */
 function SidebarSessionItem({
   project,
@@ -125,16 +124,20 @@ function SidebarSessionItem({
   ].filter(Boolean).join(' · ');
 
   // Session status lives in the row's leading column, as a dot, one colour per
-  // meaning: blue while the run waits on the user, amber while it works, green
-  // once it has finished with something unread. Both live states breathe — an
-  // indicator that never moves reads as a static decoration.
+  // meaning: blue while the run waits on the user, amber while it works, red
+  // when the last finished run failed, green once it has finished successfully
+  // with something unread. Both live states breathe — an indicator that never
+  // moves reads as a static decoration.
+  const failedUnread = showAttentionIndicator && session.lastRunOutcome === 'error';
   const statusDot = isAwaitingInput
     ? { className: 'bg-blue-500 animate-pulse motion-reduce:animate-none', title: t('tooltips.awaitingInputIndicator', { defaultValue: 'Waiting for your answer' }) }
     : isProcessing
       ? { className: 'bg-amber-500 animate-pulse motion-reduce:animate-none', title: t('tooltips.processingSessionIndicator', 'Processing session') }
-      : showAttentionIndicator
-        ? { className: 'bg-emerald-500', title: t('tooltips.completedUnreadIndicator', { defaultValue: 'Finished since you last looked' }) }
-        : null;
+      : failedUnread
+        ? { className: 'bg-red-500', title: t('tooltips.failedUnreadIndicator', { defaultValue: 'Run failed since you last looked' }) }
+        : showAttentionIndicator
+          ? { className: 'bg-emerald-500', title: t('tooltips.completedUnreadIndicator', { defaultValue: 'Finished since you last looked' }) }
+          : null;
 
   return (
     <div className="group relative">
@@ -172,6 +175,15 @@ function SidebarSessionItem({
         )}
 
         <span className="min-w-0 flex-1 truncate">{sessionView.sessionName}</span>
+
+        {/* The project list mixes agents, so every row names its own. */}
+        <span
+          title={providerLabel}
+          aria-hidden="true"
+          className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-muted/50"
+        >
+          <LLMProviderLogo provider={session.__provider} className="h-3 w-3" />
+        </span>
 
         {session.transcriptMissing && (
           <TriangleAlert

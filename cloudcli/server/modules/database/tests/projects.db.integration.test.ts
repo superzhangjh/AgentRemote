@@ -44,7 +44,7 @@ test('projectsDb.createProjectPath returns created for fresh paths', async () =>
   });
 });
 
-test('projectsDb.createProjectPath returns reactivated_archived for archived duplicates', async () => {
+test('projectsDb.createProjectPath returns reactivated_archived for explicit archived reuse', async () => {
   await withIsolatedDatabase(() => {
     const initial = projectsDb.createProjectPath('/workspace/archived-project', 'Archived Project');
     assert.equal(initial.outcome, 'created');
@@ -52,13 +52,44 @@ test('projectsDb.createProjectPath returns reactivated_archived for archived dup
 
     projectsDb.updateProjectIsArchived('/workspace/archived-project', true);
 
-    const reused = projectsDb.createProjectPath('/workspace/archived-project', 'Renamed Project', 'opencode');
+    const reused = projectsDb.createProjectPath('/workspace/archived-project', 'Renamed Project', 'opencode', true);
     assert.equal(reused.outcome, 'reactivated_archived');
     assert.ok(reused.project);
     assert.equal(reused.project?.project_id, initial.project?.project_id);
     assert.equal(reused.project?.isArchived, 0);
     assert.equal(reused.project?.provider, 'opencode');
     assert.equal(reused.project?.custom_project_name, 'Renamed Project');
+  });
+});
+
+test('an implicit session index does not reactivate an archived project', async () => {
+  await withIsolatedDatabase(() => {
+    projectsDb.createProjectPath('/workspace/archived-again');
+    projectsDb.updateProjectIsArchived('/workspace/archived-again', true);
+
+    const implicit = projectsDb.createProjectPath('/workspace/archived-again', null, 'codex');
+
+    assert.equal(implicit.outcome, 'active_conflict');
+    assert.equal(implicit.project?.isArchived, 1);
+    assert.deepEqual(projectsDb.getProjectPaths(), []);
+  });
+});
+
+test('a permanently deleted path stays hidden until it is created again', async () => {
+  await withIsolatedDatabase(() => {
+    projectsDb.createProjectPath('/workspace/deleted-project');
+    projectsDb.markProjectPathDeleted('/workspace/deleted-project');
+    projectsDb.updateProjectIsArchived('/workspace/deleted-project', true);
+
+    assert.equal(projectsDb.isProjectPathDeleted('/workspace/deleted-project'), true);
+    assert.deepEqual(projectsDb.getProjectPaths(), []);
+    assert.deepEqual(projectsDb.getArchivedProjectPaths(), []);
+
+    projectsDb.clearProjectPathDeleted('/workspace/deleted-project');
+    const recreated = projectsDb.createProjectPath('/workspace/deleted-project', null, null, true);
+
+    assert.equal(recreated.outcome, 'reactivated_archived');
+    assert.equal(projectsDb.getProjectPaths()[0]?.project_path, '/workspace/deleted-project');
   });
 });
 

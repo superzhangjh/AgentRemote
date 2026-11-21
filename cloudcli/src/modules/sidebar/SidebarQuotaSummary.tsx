@@ -7,6 +7,8 @@ import { api, readApiJson } from '@/shared/api';
 import { PopoverMenuHeading, PopoverMenuSurface } from '@/shared/ui';
 import { cn } from '@/shared/utils';
 import { usePopoverMenuAnchor } from '@/shared/hooks/usePopoverMenuAnchor';
+import { readSelectedProvider } from '@/shared/selectedProvider';
+import { subscribeToUserPreferences } from '@/shared/userSettings';
 import type { AccountQuotaResponse, LLMProvider } from '@/shared/types';
 
 type DisplayWindow = {
@@ -132,8 +134,12 @@ function getDisplayWindows(
  * weekly / monthly picture — when tapped. Snapshot caching and the silence of
  * the background refresh live here so switching agents never flashes a loader.
  */
-export default function SidebarQuotaSummary({ selectedProvider }: { selectedProvider: LLMProvider }) {
+export default function SidebarQuotaSummary() {
   const { t } = useTranslation('sidebar');
+  // The agent whose quota the footer reports; follows the agent chosen in the
+  // open conversation or new-chat picker.
+  const [selectedProvider, setSelectedProvider] = useState<LLMProvider>(readSelectedProvider);
+  useEffect(() => subscribeToUserPreferences(() => setSelectedProvider(readSelectedProvider())), []);
   const [open, setOpen] = useState(false);
   const close = useCallback(() => setOpen(false), []);
   // Anchors the detail popover above the quota pill, like the composer's model menu.

@@ -213,6 +213,51 @@ test('a queued message round-trips alongside the draft text', async () => {
   }]);
 });
 
+test('appending keeps every queued message oldest first and persists them as an array', async () => {
+  const store = await loadStore();
+
+  store.appendQueuedMessage('session-a', { content: 'first', attachments: [] });
+  store.appendQueuedMessage('session-a', { content: 'second', attachments: [] });
+
+  assert.deepEqual(
+    store.readQueuedMessages('session-a').map((message: { content: string }) => message.content),
+    ['first', 'second'],
+  );
+  assert.deepEqual(savedDrafts.at(-1)?.queuedMessage, [
+    { content: 'first', attachments: [] },
+    { content: 'second', attachments: [] },
+  ]);
+});
+
+test('removing a queued message leaves the rest in order', async () => {
+  const store = await loadStore();
+
+  store.appendQueuedMessage('session-a', { content: 'first', attachments: [] });
+  store.appendQueuedMessage('session-a', { content: 'second', attachments: [] });
+  store.appendQueuedMessage('session-a', { content: 'third', attachments: [] });
+  store.removeQueuedMessage('session-a', 1);
+
+  assert.deepEqual(
+    store.readQueuedMessages('session-a').map((message: { content: string }) => message.content),
+    ['first', 'third'],
+  );
+});
+
+test('a legacy single queued object still reads as one queued message', async () => {
+  serverDrafts = [{
+    scope: 'session-a',
+    text: '',
+    queuedMessage: { content: 'legacy queue', attachments: [] },
+  }];
+  const store = await loadStore();
+  await store.hydrateChatDrafts();
+
+  assert.deepEqual(
+    store.readQueuedMessages('session-a').map((message: { content: string }) => message.content),
+    ['legacy queue'],
+  );
+});
+
 test('a queued message with neither text nor attachments reads as absent', async () => {
   const store = await loadStore();
 

@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import React from 'react';
 import { afterEach, beforeEach, test, vi } from 'vitest';
 
 import SidebarQuotaSummary from '@/modules/sidebar/SidebarQuotaSummary';
+import { writeSelectedProvider } from '@/shared/selectedProvider';
+import { resetUserPreferences } from '@/shared/userSettings';
 
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 
@@ -58,6 +60,7 @@ const openCodeQuota = {
 };
 
 beforeEach(() => {
+  resetUserPreferences();
   state.payloads = [];
   state.reject = false;
 });
@@ -70,16 +73,15 @@ afterEach(() => {
 test('switching back to an agent renders its cached quota without a loading flash', async () => {
   state.payloads = [codexQuota, openCodeQuota];
 
-  const { container, rerender } = render(
-    React.createElement(SidebarQuotaSummary, { selectedProvider: 'codex' }),
-  );
+  writeSelectedProvider('codex');
+  const { container } = render(React.createElement(SidebarQuotaSummary));
   await waitFor(() => assert.match(container.textContent ?? '', /95%/));
 
-  rerender(React.createElement(SidebarQuotaSummary, { selectedProvider: 'opencode' }));
+  act(() => writeSelectedProvider('opencode'));
   await waitFor(() => assert.match(container.textContent ?? '', /80%/));
 
   // The third read stays pending, so only the cached codex snapshot can show.
-  rerender(React.createElement(SidebarQuotaSummary, { selectedProvider: 'codex' }));
+  act(() => writeSelectedProvider('codex'));
   assert.match(container.textContent ?? '', /95%/);
   assert.doesNotMatch(container.textContent ?? '', /agentSelector\.quotaLoading/);
 });
@@ -87,18 +89,17 @@ test('switching back to an agent renders its cached quota without a loading flas
 test('a failed refresh keeps the cached values and flags them as stale', async () => {
   state.payloads = [codexQuota];
 
-  const { container, rerender } = render(
-    React.createElement(SidebarQuotaSummary, { selectedProvider: 'codex' }),
-  );
+  writeSelectedProvider('codex');
+  const { container } = render(React.createElement(SidebarQuotaSummary));
   await waitFor(() => assert.match(container.textContent ?? '', /95%/));
 
   state.payloads = [openCodeQuota];
-  rerender(React.createElement(SidebarQuotaSummary, { selectedProvider: 'opencode' }));
+  act(() => writeSelectedProvider('opencode'));
   await waitFor(() => assert.match(container.textContent ?? '', /80%/));
 
   state.payloads = [];
   state.reject = true;
-  rerender(React.createElement(SidebarQuotaSummary, { selectedProvider: 'codex' }));
+  act(() => writeSelectedProvider('codex'));
 
   await waitFor(() => assert.ok(container.querySelector('[title="agentSelector.quotaStale"]')));
   // The last known values stay on screen rather than collapsing to an error.
@@ -124,9 +125,8 @@ const dualWindowOpenCodeQuota = {
 test('the pill surfaces the shortest window and opens the full detail popover', async () => {
   state.payloads = [dualWindowOpenCodeQuota];
 
-  const { container } = render(
-    React.createElement(SidebarQuotaSummary, { selectedProvider: 'opencode' }),
-  );
+  writeSelectedProvider('opencode');
+  const { container } = render(React.createElement(SidebarQuotaSummary));
 
   // Rolling is the shortest window, so it wins even though weekly has less left.
   await waitFor(() => assert.match(container.textContent ?? '', /80%/));
@@ -162,9 +162,8 @@ const dualLimitCodexQuota = {
 test('Codex shows the 5-hour window even when the 7-day window has more left', async () => {
   state.payloads = [dualLimitCodexQuota];
 
-  const { container } = render(
-    React.createElement(SidebarQuotaSummary, { selectedProvider: 'codex' }),
-  );
+  writeSelectedProvider('codex');
+  const { container } = render(React.createElement(SidebarQuotaSummary));
 
   await waitFor(() => assert.match(container.textContent ?? '', /10%/));
   assert.match(container.textContent ?? '', /agentSelector\.quotaHours/);
@@ -174,9 +173,8 @@ test('Codex shows the 5-hour window even when the 7-day window has more left', a
 test('the refresh control re-reads the active agent on demand', async () => {
   state.payloads = [codexQuota];
 
-  const { container } = render(
-    React.createElement(SidebarQuotaSummary, { selectedProvider: 'codex' }),
-  );
+  writeSelectedProvider('codex');
+  const { container } = render(React.createElement(SidebarQuotaSummary));
   await waitFor(() => assert.match(container.textContent ?? '', /95%/));
 
   // A second snapshot for the same agent; only a manual read should pick it up.
@@ -201,9 +199,8 @@ test('the refresh control re-reads the active agent on demand', async () => {
 test('the refresh control spins while its manual read is pending', async () => {
   state.payloads = [codexQuota];
 
-  const { container } = render(
-    React.createElement(SidebarQuotaSummary, { selectedProvider: 'codex' }),
-  );
+  writeSelectedProvider('codex');
+  const { container } = render(React.createElement(SidebarQuotaSummary));
   await waitFor(() => assert.match(container.textContent ?? '', /95%/));
 
   // Leave the queue empty so the manual read stays in flight.

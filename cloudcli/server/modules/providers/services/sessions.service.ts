@@ -27,6 +27,15 @@ import type {
 } from '@/shared/types.js';
 import { AppError, sliceTailPage } from '@/shared/utils.js';
 
+/**
+ * History pages currently being read, keyed by session, limit, and offset.
+ *
+ * The client retries a timed-out page after 30 seconds while the server may
+ * still be waiting on a slow provider read. Sharing the in-flight promise keeps
+ * retries from multiplying the load on the provider server and the event loop.
+ */
+const inFlightHistoryRequests = new Map<string, Promise<FetchHistoryResult>>();
+
 type CreateAppSessionResult = {
   sessionId: string;
   provider: LLMProvider;
@@ -48,6 +57,11 @@ type SessionHandoffPreview = {
   overLimit: boolean;
 };
 
+/** Narrows the persisted TEXT column to the outcome the client understands. */
+function normalizeRunOutcome(raw: string | null | undefined): SessionRunOutcome | null {
+  return raw === 'error' || raw === 'interrupted' ? raw : null;
+}
+
 type ArchivedSessionListItem = {
   sessionId: string;
   provider: LLMProvider;
@@ -67,6 +81,8 @@ type RecentSessionListItem = Pick<
 > & {
   /** Whether the provider transcript is gone, so the row can be marked as unopenable. */
   transcriptMissing?: boolean;
+  /** Why the most recent run did not succeed; an unread `error` turns the row's completion dot red. */
+  lastRunOutcome?: SessionRunOutcome | null;
 };
 
 type RecentSessionsPage = {
@@ -115,11 +131,24 @@ type SessionDetails = {
 
 const MAX_CLOUDCLI_SESSION_NAME_WORDS = 4;
 
+/**
+ * How long a Codex transcript may stay unchanged after its last `task_started`
+ * before the persisted boundary no longer proves that a turn is live.
+ *
+ * Codex writes progress rows during a turn, so a transcript untouched for this
+ * long was most likely abandoned without a `task_complete`. The caller then asks
+ * the app-server before deciding, which keeps a genuinely long-running external
+ * turn visible while an old rollout cannot stay "running" forever.
+ */
+const CODEX_EXTERNAL_ACTIVITY_TTL_MS = 30 * 60 * 1000;
+
 /** Reads the latest persisted turn boundary when a separate app-server cannot observe it. */
-async function readCodexTranscriptActivity(jsonlPath: string): Promise<boolean> {
+async function readCodexTranscriptActivity(jsonlPath: string): Promise<'running' | 'idle' | 'unknown'> {
   const file = await fsp.open(jsonlPath, 'r');
   try {
-    let offset = (await file.stat()).size;
+    const stats = await file.stat();
+    const isFresh = Date.now() - stats.mtimeMs <= CODEX_EXTERNAL_ACTIVITY_TTL_MS;
+    let offset = stats.size;
     let remainder = '';
     while (offset > 0) {
       const length = Math.min(offset, 64 * 1024);
@@ -133,14 +162,14 @@ async function readCodexTranscriptActivity(jsonlPath: string): Promise<boolean> 
         try {
           const row = JSON.parse(line) as { type?: string; payload?: { type?: string } };
           if (row.type !== 'event_msg') continue;
-          if (row.payload?.type === 'task_started') return true;
-          if (row.payload?.type === 'task_complete' || row.payload?.type === 'turn_aborted') return false;
+          if (row.payload?.type === 'task_started') return isFresh ? 'running' : 'unknown';
+          if (row.payload?.type === 'task_complete' || row.payload?.type === 'turn_aborted') return 'idle';
         } catch {
           // Ignore an incomplete trailing write; the next status poll reads it.
         }
       }
     }
-    return false;
+    return 'unknown';
   } finally {
     await file.close();
   }
@@ -153,10 +182,12 @@ async function isExternalCodexSessionRunning(sessionId: string): Promise<boolean
   }
 
   // A fresh app-server can report an externally owned thread as idle. Its
-  // transcript is the shared source of truth across Codex processes.
+  // transcript is the shared source of truth across Codex processes, but only
+  // while that transcript is recent enough to prove the turn is still live.
   if (session.jsonl_path) {
     try {
-      return await readCodexTranscriptActivity(session.jsonl_path);
+      const activity = await readCodexTranscriptActivity(session.jsonl_path);
+      if (activity !== 'unknown') return activity === 'running';
     } catch {
       // A newly created thread may not have written its transcript yet.
     }
@@ -310,6 +341,8 @@ function buildHandoffContextText(input: {
   targetLabel: string;
   lines: string[];
   compressed: boolean;
+  /** Recent Obsidian work records for this project, carried so the handoff can continue shared conclusions. */
+  sharedRecords?: string;
 }): string {
   const header = [
     `【交接说明】你正在接手一个此前由 ${input.sourceLabel} 执行的任务。`,
@@ -326,6 +359,14 @@ function buildHandoffContextText(input: {
   ].join('\n');
 
   const footer = [
+    ...(input.sharedRecords?.trim()
+      ? [
+          '===== 项目共享记录（Obsidian） =====',
+          input.sharedRecords.trim(),
+          '以上是同一项目近期沉淀的共享记录；如与当前工作相关，请先阅读对应笔记，延续既有结论。',
+          '',
+        ]
+      : []),
     '===== 历史记录结束 =====',
     '',
     `以上只是背景。现在请作为 ${input.targetLabel}，只执行我在下方给出的指令。不要因为这段历史而重做已经完成的工作、重新跑测试或重新读取文件；如果下方指令确实是继续某项未完成的工作，先简述你理解到的当前进度，再开始。`,
@@ -615,6 +656,7 @@ export const sessionsService = {
         sessionTitle: session.custom_name?.trim() || session.session_id,
         lastActivity: session.updated_at ?? session.created_at ?? null,
         ...(missingTranscripts.has(session.session_id) ? { transcriptMissing: true } : {}),
+        lastRunOutcome: normalizeRunOutcome(session.last_run_outcome),
       };
     });
 
@@ -774,7 +816,11 @@ export const sessionsService = {
    * Read-only: the frontend calls this before confirming so it can warn that a
    * long conversation has to be compressed first. It does not create anything.
    */
-  async previewHandoff(sessionId: string, provider: LLMProvider): Promise<SessionHandoffPreview> {
+  async previewHandoff(
+    sessionId: string,
+    provider: LLMProvider,
+    sharedRecords?: (projectPath: string) => string,
+  ): Promise<SessionHandoffPreview> {
     const source = sessionsDb.getSessionById(sessionId);
     if (!source) {
       throw new AppError(`Session "${sessionId}" was not found.`, {
@@ -792,6 +838,7 @@ export const sessionsService = {
       targetLabel: HANDOFF_PROVIDER_LABELS[provider],
       lines,
       compressed: false,
+      sharedRecords: sharedRecords?.(source.project_path ?? ''),
     });
     const estimatedTokens = estimateHandoffTokens(context);
 
@@ -825,6 +872,8 @@ export const sessionsService = {
       openCodeServerId?: string;
       /** Model the compression turn runs with; the runtime default may be limited. */
       model?: string;
+      /** Recent Obsidian work records for this project, carried into the handoff context. */
+      sharedRecords?: (projectPath: string) => string;
     },
     runtime: ProviderRuntimeGateway,
   ): Promise<CreateAppSessionResult> {
@@ -856,6 +905,7 @@ export const sessionsService = {
       targetLabel,
       lines,
       compressed: false,
+      sharedRecords: options.sharedRecords?.(source.project_path ?? ''),
     });
     const estimatedTokens = estimateHandoffTokens(fullContext);
 
@@ -881,6 +931,7 @@ export const sessionsService = {
         targetLabel,
         lines: compressed.lines,
         compressed: compressed.omitted > 0,
+        sharedRecords: options.sharedRecords?.(source.project_path ?? ''),
       });
     }
 
@@ -1085,10 +1136,33 @@ export const sessionsService = {
     await sessions.rewindSession?.(sessionId, keepThroughId);
   },
 
+  /**
+   * Returns one page of a session transcript.
+   *
+   * The `bypassDeduplication` flag is internal: a request already running for
+   * the same page is shared instead of starting a second provider read. The
+   * phone client retries a timed-out history request, and probing a busy
+   * OpenCode server twice multiplied the delay for every chat on the machine.
+   */
   async fetchHistory(
     sessionId: string,
     options: Pick<FetchHistoryOptions, 'limit' | 'offset'> = {},
+    bypassDeduplication = false,
   ): Promise<FetchHistoryResult> {
+    if (!bypassDeduplication) {
+      const requestKey = `${sessionId}\u0000${options.limit ?? 'all'}\u0000${options.offset ?? 0}`;
+      const pendingRequest = inFlightHistoryRequests.get(requestKey);
+      if (pendingRequest) {
+        return pendingRequest;
+      }
+
+      const request = this.fetchHistory(sessionId, options, true).finally(() => {
+        inFlightHistoryRequests.delete(requestKey);
+      });
+      inFlightHistoryRequests.set(requestKey, request);
+      return request;
+    }
+
     // The URL may carry either the app id or the provider-native id (a link
     // copied out of Codex, say). Resolve both to the one canonical app row so
     // every downstream reader and the response use the same id.
@@ -1204,9 +1278,7 @@ export const sessionsService = {
 
     // Normalize the persisted value: any unrecognized text reads as "no
     // outcome" rather than leaking a bogus reason to the client.
-    const rawOutcome = session.last_run_outcome;
-    const lastRunOutcome: SessionRunOutcome | null =
-      rawOutcome === 'error' || rawOutcome === 'interrupted' ? rawOutcome : null;
+    const lastRunOutcome = normalizeRunOutcome(session.last_run_outcome);
 
     return {
       sessionId: session.session_id,
