@@ -17,7 +17,7 @@ import { readUserPreference, writeUserPreference } from '@/shared/userSettings';
  */
 
 /** Every chat agent the product supports, in the order pickers present them. */
-export const LLM_PROVIDERS: LLMProvider[] = ['claude', 'cursor', 'codex', 'gemini', 'antigravity', 'opencode'];
+export const LLM_PROVIDERS: LLMProvider[] = ['claude', 'cursor', 'codex', 'gemini', 'antigravity', 'opencode', 'kiro'];
 
 const DEFAULT_PROVIDER: LLMProvider = 'claude';
 

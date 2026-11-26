@@ -26,6 +26,7 @@ const PROVIDERS: Array<{ id: LLMProvider; label: string }> = [
   { id: 'gemini', label: 'Gemini' },
   { id: 'antigravity', label: 'Antigravity' },
   { id: 'opencode', label: 'OpenCode' },
+  { id: 'kiro', label: 'Kiro' },
 ];
 
 type ModelLibraryPanelProps = {

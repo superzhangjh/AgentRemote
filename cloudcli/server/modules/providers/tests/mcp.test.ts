@@ -313,7 +313,7 @@ test('providerMcpService global adder writes to all providers and rejects unsupp
       workspacePath,
     });
 
-    assert.equal(globalResult.length, 6);
+    assert.equal(globalResult.length, 7);
     assert.ok(globalResult.every((entry) => entry.created === true));
 
     const claudeProject = await readJson(path.join(workspacePath, '.mcp.json'));
@@ -330,6 +330,9 @@ test('providerMcpService global adder writes to all providers and rejects unsupp
 
     const geminiProject = await readJson(path.join(workspacePath, '.gemini', 'settings.json'));
     assert.ok((geminiProject.mcpServers as Record<string, unknown>)['global-http']);
+
+    const kiroProject = await readJson(path.join(workspacePath, '.kiro', 'settings', 'mcp.json'));
+    assert.ok((kiroProject.mcpServers as Record<string, unknown>)['global-http']);
 
     // Antigravity only has a global MCP file, so the project-scope add lands there.
     const antigravityGlobal = await readJson(path.join(tempRoot, '.gemini', 'config', 'mcp_config.json'));

@@ -212,6 +212,7 @@ const HANDOFF_PROVIDER_LABELS: Record<LLMProvider, string> = {
   gemini: 'Gemini',
   antigravity: 'Antigravity',
   opencode: 'OpenCode',
+  kiro: 'Kiro',
 };
 
 /**
@@ -228,6 +229,7 @@ const HANDOFF_CONTEXT_BUDGET_TOKENS: Record<LLMProvider, number> = {
   gemini: 1_000_000,
   antigravity: 1_000_000,
   opencode: 200_000,
+  kiro: 200_000,
 };
 
 /** Headroom left for the target's own output and the user's next message. */

@@ -47,6 +47,7 @@ Current provider ids in this repo are:
 - `gemini`
 - `antigravity`
 - `opencode`
+- `kiro`
 
 Those ids are mirrored in backend unions and frontend provider constants. If
 adding a new provider, update every place that hardcodes this list.
@@ -147,6 +148,7 @@ Current MCP formats in this repo are:
 | Gemini | `~/.gemini/settings.json` or `<workspace>/.gemini/settings.json` | `user`, `project` | `stdio`, `http` |
 | Antigravity | `~/.gemini/config/mcp_config.json` | `user` | `stdio`, `http` |
 | OpenCode | `~/.config/opencode/opencode.json` or `<workspace>/opencode.json` (`.jsonc` is read when present) | `user`, `project` | `stdio`, `http` |
+| Kiro | `~/.kiro/settings/mcp.json` or `<workspace>/.kiro/settings/mcp.json` | `user`, `project` | `stdio`, `http` |
 
 5. Implement skills.
 
@@ -169,6 +171,7 @@ Current skill discovery roots are:
 | Gemini | `~/.gemini/skills`, `~/.agents/skills` | `<workspace>/.gemini/skills`, `<workspace>/.agents/skills` | `/` | Workspace skills load only for trusted folders. |
 | Antigravity | `~/.gemini/config/skills` | `<workspace>/.agents/skills` (plus `.agent`, `_agents`, `_agent`) | `/` | Built-in skills are mounted by the app and are not discovered here. |
 | OpenCode | `~/.config/opencode/skills`, `~/.claude/skills`, `~/.agents/skills` | Cwd-to-topmost-git-root `.opencode/skills`, `.claude/skills`, and `.agents/skills` | `/` | Reuses OpenCode, Claude, and Agents skill locations. Overlapping roots are deduplicated before scanning. |
+| Kiro | `~/.kiro/skills`, `~/.agents/skills` | `<workspace>/.kiro/skills`, `<workspace>/.agents/skills` | `/` | Shared Agents skill folders stay visible alongside Kiro's own. |
 
 Command forms currently used by the providers are:
 
@@ -218,6 +221,7 @@ Current session sync roots are:
 | Gemini | `~/.gemini/tmp/<project>/chats/session-*.jsonl` | Replays `$set`/`$rewindTo`/`$patch` records, recovers the workspace from the project's `.project_root` marker, and titles the session from its summary or first prompt. |
 | Antigravity | `~/.gemini/antigravity/conversation_summaries.db` | Reads Antigravity's SQLite session index; history itself is fetched from the running language server, so no `jsonl_path` is stored. |
 | OpenCode | `~/.local/share/opencode/opencode.db` | Reads active sessions/messages/parts from OpenCode's shared SQLite database and stores `jsonl_path` as `null` so deleting one app session cannot remove the shared DB. |
+| Kiro | `~/.kiro/sessions/cli/<session>.jsonl`, `~/.kiro/sessions/<hash>/sess_<id>/messages.jsonl`, plus legacy `data.sqlite3` tables | Reads the CLI `{version,kind,data}` rows, the v3 `{timestamp,payload}` rows, and the older SQLite/JSON formats as fallbacks. Amazon Quick sandbox sessions are skipped. |
 
 8. Register the provider.
 

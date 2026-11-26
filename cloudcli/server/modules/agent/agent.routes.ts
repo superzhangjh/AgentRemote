@@ -24,6 +24,7 @@ type AgentRouterDependencies = {
   queryAntigravity: ProviderRunFunction;
   queryCodex: ProviderRunFunction;
   queryOpenCode: ProviderRunFunction;
+  queryKiro: ProviderRunFunction;
   GithubClient: typeof import('@octokit/rest').Octokit;
 };
 
@@ -48,6 +49,7 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
   const spawnAntigravity = dependencies.queryAntigravity;
   const queryCodex = dependencies.queryCodex;
   const spawnOpenCode = dependencies.queryOpenCode;
+  const spawnKiro = dependencies.queryKiro;
   const Octokit = dependencies.GithubClient;
   const router = express.Router();
 
@@ -900,8 +902,8 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
       return res.status(400).json({ error: 'message is required' });
     }
 
-    if (!['claude', 'cursor', 'codex', 'gemini', 'antigravity', 'opencode'].includes(provider)) {
-      return res.status(400).json({ error: 'provider must be "claude", "cursor", "codex", "gemini", "antigravity", or "opencode"' });
+    if (!['claude', 'cursor', 'codex', 'gemini', 'antigravity', 'opencode', 'kiro'].includes(provider)) {
+      return res.status(400).json({ error: 'provider must be "claude", "cursor", "codex", "gemini", "antigravity", "opencode", or "kiro"' });
     }
 
     // Validate GitHub branch/PR creation requirements
@@ -1047,6 +1049,17 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
           cwd: finalProjectPath,
           sessionId: sessionId || null,
           model: model || opencodeModels.DEFAULT,
+          effort,
+          permissionMode: 'bypassPermissions' // Agent runs are non-interactive, like the other providers above
+        }, writer);
+      } else if (provider === 'kiro') {
+        console.log('Starting Kiro CLI session');
+
+        await spawnKiro(message.trim(), {
+          projectPath: finalProjectPath,
+          cwd: finalProjectPath,
+          sessionId: sessionId || null,
+          model: model || undefined,
           effort,
           permissionMode: 'bypassPermissions' // Agent runs are non-interactive, like the other providers above
         }, writer);

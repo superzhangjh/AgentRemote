@@ -129,6 +129,7 @@
       "codex": "Pronto a usare Codex con {{model}}. Inizia a digitare il tuo messaggio qui sotto.",
       "gemini": "Pronto per usare Gemini con {{model}}. Inizia a digitare il tuo messaggio qui sotto.",
       "antigravity": "Pronto per usare Antigravity con {{model}}. Inizia a digitare il tuo messaggio qui sotto.",
+      "kiro": "Ready to use Kiro with {{model}}. Start typing your message below.",
       "default": "Seleziona un provider sopra per iniziare"
     },
     "pressToSearch": "Premi <kbd>{{shortcut}}</kbd> per cercare sessioni, file e commit"

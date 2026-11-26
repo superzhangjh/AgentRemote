@@ -36,6 +36,7 @@ function createDependencies(
     queryAntigravity: unexpectedProviderCall as AgentDependencies['queryAntigravity'],
     queryCodex: unexpectedProviderCall as AgentDependencies['queryCodex'],
     queryOpenCode: unexpectedProviderCall as AgentDependencies['queryOpenCode'],
+    queryKiro: unexpectedProviderCall as AgentDependencies['queryKiro'],
     GithubClient: class {} as unknown as AgentDependencies['GithubClient'],
     ...overrides,
   };

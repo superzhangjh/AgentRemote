@@ -26,7 +26,7 @@ type HandoffResult = {
 };
 
 /** Order the target-agent choices are listed in. */
-const HANDOFF_TARGET_ORDER: LLMProvider[] = ['claude', 'codex', 'cursor', 'gemini', 'antigravity', 'opencode'];
+const HANDOFF_TARGET_ORDER: LLMProvider[] = ['claude', 'codex', 'cursor', 'gemini', 'antigravity', 'opencode', 'kiro'];
 
 /**
  * Parses a JSON response, turning the SPA fallback's HTML into a clear error.

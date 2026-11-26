@@ -309,7 +309,7 @@ export function formatTokenCount(value: number): string {
 //----------------- AGENT PRESENTATION ------------
 /** Names an actual agent or credential brand without exposing its internal runtime channel. */
 export function getAgentDisplayName(kind: string | null | undefined): string {
-  const names: Record<string, string> = { codex: 'Codex', opencode: 'OpenCode', claude: 'Claude', cursor: 'Cursor', gemini: 'Gemini', antigravity: 'Antigravity', 'opencode-go': 'OpenCode Go', 'opencode-zen': 'OpenCode Zen', deepseek: 'DeepSeek', glm: 'GLM', 'openai-compatible': '自定义 API' };
+  const names: Record<string, string> = { codex: 'Codex', opencode: 'OpenCode', claude: 'Claude', cursor: 'Cursor', gemini: 'Gemini', antigravity: 'Antigravity', kiro: 'Kiro', 'opencode-go': 'OpenCode Go', 'opencode-zen': 'OpenCode Zen', deepseek: 'DeepSeek', glm: 'GLM', 'openai-compatible': '自定义 API' };
   return kind ? names[kind] ?? kind : '未配置 Agent';
 }
 

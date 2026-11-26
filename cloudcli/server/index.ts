@@ -21,7 +21,7 @@ import {
 } from '@/modules/providers/index.js';
 import { createWebSocketServer, resumeInterruptedChatRuns } from '@/modules/websocket/index.js';
 
-import { getConnectableHost } from '../shared/networkHosts.js';
+import { getConnectableHost, isWildcardHost } from '../shared/networkHosts.js';
 
 import { createGitModule } from './modules/git/index.js';
 import {
@@ -98,6 +98,7 @@ const queryGemini = providerRuntimeService.getRunner('gemini');
 const queryAntigravity = providerRuntimeService.getRunner('antigravity');
 const queryCodex = providerRuntimeService.getRunner('codex');
 const queryOpenCode = providerRuntimeService.getRunner('opencode');
+const queryKiro = providerRuntimeService.getRunner('kiro');
 const gitRoutes = createGitModule({
     queryClaude,
     queryCursor,
@@ -109,6 +110,7 @@ const agentRoutes = createAgentModule({
     queryAntigravity,
     queryCodex,
     queryOpenCode,
+    queryKiro,
 });
 
 // Single WebSocket server that handles chat, shell, and plugin proxy paths.
@@ -349,8 +351,28 @@ const LOCAL_SERVER_MARKER_PATH = path.join(os.homedir(), '.cloudcli', 'local-ser
  * Falling back to the wildcard address keeps the service reachable on every
  * current interface instead. The marker below records what actually bound, so
  * the watchdog probes an address that exists.
+ *
+ * A wildcard request listens on the IPv6 wildcard instead of `0.0.0.0`, because
+ * with `ipv6Only: false` one socket answers both stacks. Binding IPv4 only
+ * leaves the node's IPv6 address black-holed, and Android resolves the tailnet
+ * name to AAAA first, so the phone waits on a connection nothing answers even
+ * though IPv4 would work.
  */
-let boundHost = HOST;
+const WILDCARD_LISTEN_HOST = '::';
+let boundHost = isWildcardHost(HOST) ? WILDCARD_LISTEN_HOST : HOST;
+
+/**
+ * `listen` options for the current `boundHost`.
+ *
+ * `ipv6Only` is only meaningful for the IPv6 wildcard, so it is omitted for
+ * every explicit interface address the console may pin.
+ */
+function listenOptions(): { port: number; host: string; ipv6Only?: boolean } {
+    if (boundHost === WILDCARD_LISTEN_HOST) {
+        return { port: SERVER_PORT, host: boundHost, ipv6Only: false };
+    }
+    return { port: SERVER_PORT, host: boundHost };
+}
 
 function getErrorCode(error: unknown): string | undefined {
     if (typeof error !== 'object' || error === null || !('code' in error)) {
@@ -482,7 +504,7 @@ async function startServer() {
                 console.error(`[ERROR] Could not listen on ${boundHost}:${SERVER_PORT} (${code}).`);
                 console.error('[ERROR] That address is not available on this machine right now; retrying on 0.0.0.0 so the service stays reachable.');
                 boundHost = '0.0.0.0';
-                server.listen(SERVER_PORT, boundHost, () => {
+                server.listen(listenOptions(), () => {
                     void startRuntimeServices();
                 });
                 return;
@@ -498,7 +520,7 @@ async function startServer() {
             process.exitCode = 1;
         });
 
-        server.listen(SERVER_PORT, boundHost, () => {
+        server.listen(listenOptions(), () => {
             void startRuntimeServices();
         });
 

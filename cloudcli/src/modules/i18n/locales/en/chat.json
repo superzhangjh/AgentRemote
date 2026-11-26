@@ -192,6 +192,7 @@
       "opencode": "Ready to use OpenCode with {{model}}. Start typing your message below.",
       "gemini": "Ready to use Gemini with {{model}}. Start typing your message below.",
       "antigravity": "Ready to use Antigravity with {{model}}. Start typing your message below.",
+      "kiro": "Ready to use Kiro with {{model}}. Start typing your message below.",
       "default": "Select a provider above to begin"
     },
     "pressToSearch": "Press <kbd>{{shortcut}}</kbd> to search sessions, files, and commits",

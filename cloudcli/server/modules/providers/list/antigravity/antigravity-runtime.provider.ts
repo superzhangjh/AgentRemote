@@ -1,3 +1,4 @@
+import { buildAntigravityQuestionResponse, readAntigravityQuestion } from '@/modules/providers/list/antigravity/antigravity-questions.js';
 import { notifyRunFailed, notifyRunStopped } from '@/modules/notifications/index.js';
 import {
   appendFilesInputTag,
@@ -5,6 +6,7 @@ import {
 } from '@/shared/image-attachments.js';
 import type {
   AnyRecord,
+  ProviderPermissionDecision,
   ProviderRuntimeContext,
   ProviderRuntimeWriter,
 } from '@/shared/types.js';
@@ -14,16 +16,15 @@ import {
   readObjectRecord,
 } from '@/shared/utils.js';
 import {
+  antigravityRpc,
   cancelAntigravityConversation,
   ensureAntigravityConnection,
-  modelToAntigravityTier,
   readCascadeSteps,
   readConversationSummary,
   resolveAntigravityProjectId,
   sendAntigravityMessage,
   startAntigravityConversation,
   type AntigravityConnection,
-  type AntigravityModelTier,
 } from '@/modules/providers/list/antigravity/antigravity-client.js';
 import {
   extractFinishedTaskId,
@@ -47,10 +48,98 @@ type ActiveAntigravityRun = {
 };
 
 const activeRuns = new Map<string, ActiveAntigravityRun>();
+const pendingQuestions = new Map<string, {
+  sessionId: string;
+  conversationId: string;
+  connection: AntigravityConnection;
+  question: NonNullable<ReturnType<typeof readAntigravityQuestion>>;
+  emit: (fields: AnyRecord) => void;
+  submitting: boolean;
+  resolved: boolean;
+}>();
 
-/** Model ids come from the provider catalog; anything else falls back to flash. */
-function resolveModelTier(model: string | undefined): AntigravityModelTier {
-  return modelToAntigravityTier(model);
+function syncQuestion(step: AnyRecord, index: number, sessionId: string, run: ActiveAntigravityRun, emit: (fields: AnyRecord) => void): void {
+  const question = readAntigravityQuestion(step, index);
+  const requestId = `antigravity:${run.conversationId}:${index}:question`;
+  if (!question) {
+    const pending = pendingQuestions.get(requestId);
+    if (pending) {
+      pendingQuestions.delete(requestId);
+      if (!pending.resolved) pending.emit({ kind: 'permission_resolved', requestId });
+    }
+    return;
+  }
+  if (pendingQuestions.has(requestId)) return;
+  pendingQuestions.set(requestId, { sessionId, conversationId: run.conversationId, connection: run.connection, question, emit, submitting: false, resolved: false });
+  emit({ kind: 'permission_request', requestId, toolName: 'AskUserQuestion', input: questionInput(question.questions) });
+}
+
+function questionInput(questions: AnyRecord[]): AnyRecord {
+  return { questions: questions.map((q) => ({
+    question: q.question,
+    multiSelect: q.isMultiSelect === true,
+    options: (Array.isArray(q.options) ? q.options : []).map((option) => ({ label: readObjectRecord(option)?.text ?? '' })),
+  })) };
+}
+
+async function resolveQuestion(requestId: string, decision: ProviderPermissionDecision): Promise<void> {
+  const pending = pendingQuestions.get(requestId);
+  if (!pending || pending.submitting || pending.resolved) return;
+  pending.submitting = true;
+  try {
+    await antigravityRpc('HandleCascadeUserInteraction', {
+      cascadeId: pending.conversationId,
+      interaction: {
+        trajectoryId: pending.question.trajectoryId,
+        stepIndex: pending.question.stepIndex,
+        askQuestion: buildAntigravityQuestionResponse(pending.question.questions, decision),
+      },
+    }, pending.connection, 30_000);
+    if (pendingQuestions.get(requestId) !== pending) return;
+    // Keep the resolved entry until the next terminal step: a poll racing the
+    // RPC acknowledgement can still contain the old WAITING snapshot.
+    pending.resolved = true;
+    pending.emit({ kind: 'permission_resolved', requestId });
+  } catch (error) {
+    pending.submitting = false;
+    pending.emit({ kind: 'error', content: `Antigravity 回答提交失败，请重试：${error instanceof Error ? error.message : String(error)}` });
+  }
+}
+
+function clearQuestions(sessionId: string): void {
+  for (const [requestId, pending] of pendingQuestions) {
+    if (pending.sessionId !== sessionId) continue;
+    pendingQuestions.delete(requestId);
+    if (!pending.resolved) pending.emit({ kind: 'permission_cancelled', requestId });
+  }
+}
+
+/** History reattaches a waiting native turn after server restart, without resending its prompt. */
+export async function restoreAntigravityQuestionTurn(sessionId: string, conversationId: string, steps: AnyRecord[], connection: AntigravityConnection): Promise<void> {
+  if (activeRuns.has(sessionId)) return;
+  const position = steps.findIndex((step, index) => readAntigravityQuestion(step, index));
+  if (position < 0) return;
+  // Load the transport only at recovery time: its registry also loads providers.
+  const { chatRunRegistry } = await import('@/modules/websocket/index.js');
+  if (activeRuns.has(sessionId)) return;
+  const run = chatRunRegistry.startRun({ appSessionId: sessionId, provider: 'antigravity', providerSessionId: conversationId, connection: null, userId: null });
+  if (!run) return;
+  const state: ActiveAntigravityRun = { controller: new AbortController(), connection, conversationId, aborted: false };
+  activeRuns.set(sessionId, state);
+  const emit = (fields: AnyRecord): void => run.writer.send(createNormalizedMessage({ provider: 'antigravity', sessionId, ...fields } as never));
+  const baseline = readAntigravityStepIndex(steps[position], position);
+  syncQuestion(steps[position], baseline, sessionId, state, emit);
+  void pollAntigravityTurn({ conversationId, sessionId, baseline, runState: state, ws: run.writer, emit })
+    .then(() => { chatRunRegistry.completeRunIfCurrent(run, { exitCode: 0, aborted: state.aborted }); })
+    .catch((error: unknown) => {
+      emit({ kind: 'error', content: error instanceof Error ? error.message : String(error) });
+      chatRunRegistry.completeRunIfCurrent(run, { exitCode: 1 });
+    }).finally(() => {
+      if (activeRuns.get(sessionId) === state) {
+        activeRuns.delete(sessionId);
+        clearQuestions(sessionId);
+      }
+    });
 }
 
 /** Builds the prompt, appending attachment paths when this turn carries them. */
@@ -166,7 +255,7 @@ export async function spawnAntigravity(
     } else {
       const conversationId = await startAntigravityConversation({
         prompt,
-        model: resolveModelTier(requestedModel),
+        model: requestedModel ?? 'flash',
         title,
         projectId,
         workspacePath,
@@ -188,6 +277,7 @@ export async function spawnAntigravity(
     emit({ kind: 'status', text: '消息已提交，等待 Antigravity 响应' });
     await pollAntigravityTurn({
       conversationId: runState.conversationId,
+      sessionId: emitSessionId || runState.conversationId,
       baseline,
       runState,
       ws,
@@ -216,8 +306,9 @@ export async function spawnAntigravity(
     notifyAntigravityRun(ws, 'failed', emitSessionId, sessionSummary, message);
     throw error;
   } finally {
-    if (appSessionId) {
+    if (appSessionId && activeRuns.get(appSessionId) === runState) {
       activeRuns.delete(appSessionId);
+      clearQuestions(appSessionId);
     }
   }
 }
@@ -225,12 +316,13 @@ export async function spawnAntigravity(
 /** Polls one turn's steps and emits everything the client has not seen yet. */
 async function pollAntigravityTurn(input: {
   conversationId: string;
+  sessionId: string;
   baseline: number;
   runState: ActiveAntigravityRun;
   ws: ProviderRuntimeWriter;
   emit: (fields: AnyRecord) => void;
 }): Promise<void> {
-  const { conversationId, baseline, runState, emit } = input;
+  const { conversationId, sessionId, baseline, runState, emit } = input;
   const startedAt = Date.now();
   let nextIndex = baseline;
   let turnSeen = false;
@@ -335,6 +427,8 @@ async function pollAntigravityTurn(input: {
         lastStepError = parsed.error;
       }
 
+      syncQuestion(step, index, sessionId, runState, emit);
+
       emitLiveStep(parsed, {
         emit,
         emittedText,
@@ -380,7 +474,8 @@ async function pollAntigravityTurn(input: {
       const index = readAntigravityStepIndex(step, offset + position);
       if (index < baseline) return false;
       const stepStatus = typeof step.status === 'string' ? step.status : '';
-      return stepStatus === 'RUNNING' || stepStatus === 'CORTEX_STEP_STATUS_RUNNING';
+      return stepStatus === 'RUNNING' || stepStatus === 'CORTEX_STEP_STATUS_RUNNING'
+        || stepStatus === 'WAITING' || stepStatus === 'CORTEX_STEP_STATUS_WAITING';
     });
 
     const idle = status === 'CASCADE_RUN_STATUS_IDLE' && pendingBackgroundTasks.size === 0 && !hasRunningStep;
@@ -528,6 +623,7 @@ export function abortAntigravitySession(sessionId: string): boolean {
   }
 
   console.log(`Aborting Antigravity session: ${sessionId}`);
+  clearQuestions(sessionId);
   run.aborted = true;
   run.controller.abort();
   if (run.conversationId) {
@@ -548,4 +644,10 @@ export function isAntigravitySessionActive(sessionId: string): boolean {
 export const antigravityRuntime = {
   run: spawnAntigravity,
   abort: abortAntigravitySession,
+  permissions: {
+    resolve: (requestId: string, decision: ProviderPermissionDecision): void => { void resolveQuestion(requestId, decision); },
+    listPending: (sessionId: string): unknown[] => [...pendingQuestions.entries()]
+      .filter(([, pending]) => pending.sessionId === sessionId && !pending.resolved)
+      .map(([requestId, pending]) => ({ requestId, sessionId, toolName: 'AskUserQuestion', input: questionInput(pending.question.questions) })),
+  },
 };

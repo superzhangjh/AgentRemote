@@ -65,7 +65,7 @@ const FALLBACK_PERMISSION_MODES: Record<string, PermissionMode[]> = {
   claude: ['default', 'auto', 'acceptEdits', 'bypassPermissions', 'plan'],
   cursor: ['default', 'acceptEdits', 'bypassPermissions', 'plan'],
   codex: ['default', 'acceptEdits', 'bypassPermissions', 'plan'],
-  gemini: ['default', 'acceptEdits', 'bypassPermissions', 'plan'],
+  gemini: ['acceptEdits', 'bypassPermissions', 'plan'],
   antigravity: ['default', 'acceptEdits', 'bypassPermissions', 'plan'],
   opencode: ['default', 'acceptEdits', 'bypassPermissions', 'plan'],
 };

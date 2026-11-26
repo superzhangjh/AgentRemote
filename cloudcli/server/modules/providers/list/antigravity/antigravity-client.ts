@@ -36,9 +36,6 @@ export function antigravityAgentApiPath(): string {
 /** The macOS application bundle, used for install/start detection. */
 export const ANTIGRAVITY_APP_BUNDLE = '/Applications/Antigravity.app';
 
-/** Model tiers the Antigravity Agent API accepts. */
-export type AntigravityModelTier = 'flash_lite' | 'flash' | 'pro';
-
 const ANTIGRAVITY_MODEL_MAP: Record<string, string> = {
   'gemini-3.8-flash-high': 'Gemini 3.8 Flash (High)',
   'gemini-3.8-flash-medium': 'Gemini 3.8 Flash (Medium)',
@@ -48,13 +45,11 @@ const ANTIGRAVITY_MODEL_MAP: Record<string, string> = {
   'claude-sonnet-4-6': 'Claude Sonnet 4.6 (Thinking)',
 };
 
-/** Maps any Antigravity model name to a CLI-accepted tier ('flash' | 'pro' | 'flash_lite'). */
-export function modelToAntigravityTier(model?: string | null): AntigravityModelTier {
-  if (!model) return 'flash';
-  const lower = model.toLowerCase();
-  if (lower.includes('lite') || lower === 'flash_lite') return 'flash_lite';
-  if (lower.includes('pro') || lower.includes('opus') || lower.includes('sonnet') || lower === 'pro') return 'pro';
-  return 'flash';
+/** Used by conversation creation to preserve CLI model IDs and migrate saved display names. */
+export function resolveAntigravityModelId(model?: string | null): string {
+  const value = model?.trim();
+  if (!value) return 'flash';
+  return Object.entries(ANTIGRAVITY_MODEL_MAP).find(([, label]) => label === value)?.[0] ?? value;
 }
 
 /** Reads the active model for an Antigravity conversation from its transcript or DB. */
@@ -702,16 +697,16 @@ function readWorkspaceUris(value: unknown): string[] {
 /** Starts a new Antigravity conversation and returns its id. */
 export async function startAntigravityConversation(input: {
   prompt: string;
-  model: string | AntigravityModelTier;
+  model: string;
   title: string;
   projectId: string;
   workspacePath: string;
   connection: AntigravityConnection;
 }): Promise<string> {
-  const tier = modelToAntigravityTier(input.model);
+  const model = resolveAntigravityModelId(input.model);
   const args = [
     'new-conversation',
-    `--model=${tier}`,
+    `--model=${model}`,
     `--title=${sanitizeTitle(input.title)}`,
     '--',
     input.prompt,

@@ -114,6 +114,7 @@ function createEmptySynchronizeResult(): SessionSynchronizeResult {
       gemini: 0,
       antigravity: 0,
       opencode: 0,
+      kiro: 0,
     },
     prunedOrphans: 0,
     failures: [],
@@ -157,6 +158,7 @@ async function runSessionSynchronization(): Promise<SessionSynchronizeResult> {
     gemini: 0,
     antigravity: 0,
     opencode: 0,
+    kiro: 0,
   };
   const failures: string[] = [];
 

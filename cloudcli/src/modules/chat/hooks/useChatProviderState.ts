@@ -36,9 +36,10 @@ const FALLBACK_DEFAULT_MODEL: Record<LLMProvider, string> = {
   gemini: 'auto',
   antigravity: 'Gemini 3.8 Flash (High)',
   opencode: 'anthropic/claude-sonnet-4-5',
+  kiro: 'auto',
 };
 
-const PROVIDERS: LLMProvider[] = ['claude', 'cursor', 'codex', 'gemini', 'antigravity', 'opencode'];
+const PROVIDERS: LLMProvider[] = ['claude', 'cursor', 'codex', 'gemini', 'antigravity', 'opencode', 'kiro'];
 
 /** localStorage key holding the user's default model for one provider. */
 const providerModelStorageKey = (provider: LLMProvider): string => `${provider}-model`;
@@ -56,6 +57,7 @@ const FALLBACK_PERMISSION_MODES: Record<LLMProvider, PermissionMode[]> = {
   gemini: ['acceptEdits', 'bypassPermissions', 'plan'],
   antigravity: ['default'],
   opencode: ['default', 'acceptEdits', 'bypassPermissions', 'plan'],
+  kiro: ['acceptEdits', 'bypassPermissions', 'plan'],
 };
 
 type ProviderCapabilities = {

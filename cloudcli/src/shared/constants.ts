@@ -138,6 +138,7 @@ export const MCP_PROVIDER_NAMES: Record<McpProvider, string> = {
   gemini: 'Gemini',
   antigravity: 'Antigravity',
   opencode: 'OpenCode',
+  kiro: 'Kiro',
 };
 
 /** Scopes each provider can install an MCP server into; drives the scope selector and validation. */
@@ -148,6 +149,7 @@ export const MCP_SUPPORTED_SCOPES: Record<McpProvider, McpScope[]> = {
   gemini: ['user', 'project'],
   antigravity: ['user'],
   opencode: ['user', 'project'],
+  kiro: ['user', 'project'],
 };
 
 /** Transports each provider can talk to an MCP server over; drives the transport selector and validation. */
@@ -158,6 +160,7 @@ export const MCP_SUPPORTED_TRANSPORTS: Record<McpProvider, McpTransport[]> = {
   gemini: ['stdio', 'http'],
   antigravity: ['stdio', 'http'],
   opencode: ['stdio', 'http'],
+  kiro: ['stdio', 'http'],
 };
 
 /** Transports offered when configuring a global (provider-agnostic) MCP server. */
@@ -171,6 +174,7 @@ export const MCP_SUPPORTS_WORKING_DIRECTORY: Record<McpProvider, boolean> = {
   gemini: true,
   antigravity: false,
   opencode: false,
+  kiro: true,
 };
 
 // ---------------------------
@@ -243,4 +247,5 @@ export const PROVIDER_PERMISSION_PREFERENCE_KEYS: Record<LLMProvider, UserPrefer
   gemini: 'geminiPermissions',
   antigravity: 'antigravityPermissions',
   opencode: 'opencodePermissions',
+  kiro: 'kiroPermissions',
 };

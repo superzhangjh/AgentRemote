@@ -1,3 +1,4 @@
+import { restoreAntigravityQuestionTurn } from '@/modules/providers/list/antigravity/antigravity-runtime.provider.js';
 import type { IProviderSessions } from '@/shared/interfaces.js';
 import type { FetchHistoryOptions, FetchHistoryResult, NormalizedMessage } from '@/shared/types.js';
 import {
@@ -135,6 +136,7 @@ export class AntigravitySessionsProvider implements IProviderSessions {
       }
 
       const steps = await readCascadeSteps(providerSessionId, connection);
+      await restoreAntigravityQuestionTurn(sessionId, providerSessionId, steps, connection);
       const messages: NormalizedMessage[] = [];
       steps.forEach((step, index) => {
         const parsed = parseAntigravityStep(step, index);

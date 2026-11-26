@@ -6,11 +6,11 @@ import type { CredentialProfile } from '@/shared/types';
 import '@/modules/agent-office/modals/role.css';
 
 /** The coding agent or API profile that executes a role or work item; shared by role management, pickers, office scenes and conversation badges. */
-export type AgentKind = 'codex' | 'opencode' | 'claude' | 'cursor' | 'gemini' | 'antigravity' | 'opencode-go' | 'opencode-zen' | 'deepseek' | 'glm' | 'openai-compatible';
+export type AgentKind = 'codex' | 'opencode' | 'claude' | 'cursor' | 'gemini' | 'antigravity' | 'kiro' | 'opencode-go' | 'opencode-zen' | 'deepseek' | 'glm' | 'openai-compatible';
 
 // Every provider and credential kind maps to exactly one AgentKind so icons stay consistent everywhere.
 const KINDS: Record<string, AgentKind> = {
-  codex: 'codex', opencode: 'opencode', claude: 'claude', cursor: 'cursor', gemini: 'gemini', antigravity: 'antigravity',
+  codex: 'codex', opencode: 'opencode', claude: 'claude', cursor: 'cursor', gemini: 'gemini', antigravity: 'antigravity', kiro: 'kiro',
   'opencode-go': 'opencode-go', 'opencode-zen': 'opencode-zen', deepseek: 'deepseek', glm: 'glm', 'openai-compatible': 'openai-compatible',
 };
 

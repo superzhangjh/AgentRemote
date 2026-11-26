@@ -129,6 +129,7 @@
       "codex": "Готов использовать Codex с {{model}}. Начните вводить сообщение ниже.",
       "gemini": "Готово к использованию Gemini с {{model}}. Начните вводить сообщение ниже.",
       "antigravity": "Готово к использованию Antigravity с {{model}}. Начните вводить сообщение ниже.",
+      "kiro": "Ready to use Kiro with {{model}}. Start typing your message below.",
       "default": "Выберите провайдера выше для начала"
     },
     "pressToSearch": "Нажмите <kbd>{{shortcut}}</kbd>, чтобы искать сессии, файлы и коммиты"

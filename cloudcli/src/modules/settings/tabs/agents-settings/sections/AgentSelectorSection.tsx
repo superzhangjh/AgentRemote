@@ -15,6 +15,7 @@ const AGENT_NAMES: Record<AgentProvider, string> = {
   gemini: 'Gemini',
   antigravity: 'Antigravity',
   opencode: 'OpenCode',
+  kiro: 'Kiro',
 };
 
 /** Rendered by AgentsSettingsTab to pick which agent provider the tab is configuring. */
@@ -33,7 +34,8 @@ export default function AgentSelectorSection({
             agent === 'cursor' ? 'bg-purple-500' :
             agent === 'gemini' ? 'bg-sky-500' :
             agent === 'antigravity' ? 'bg-gradient-to-r from-blue-500 to-red-500' :
-            agent === 'opencode' ? 'bg-zinc-500' : 'bg-foreground/60';
+            agent === 'opencode' ? 'bg-zinc-500' :
+            agent === 'kiro' ? 'bg-emerald-500' : 'bg-foreground/60';
 
           return (
             <Pill

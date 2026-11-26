@@ -467,6 +467,7 @@ const parseProvider = (value: unknown): LLMProvider => {
     || normalized === 'gemini'
     || normalized === 'antigravity'
     || normalized === 'opencode'
+    || normalized === 'kiro'
   ) {
     return normalized;
   }

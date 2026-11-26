@@ -126,6 +126,7 @@
       "codex": "{{model}}でCodexを使用する準備ができました。下にメッセージを入力してください。",
       "gemini": "{{model}} を使用した Gemini の準備ができました。下にメッセージを入力してください。",
       "antigravity": "{{model}} を使用した Antigravity の準備ができました。下にメッセージを入力してください。",
+      "kiro": "Ready to use Kiro with {{model}}. Start typing your message below.",
       "default": "上からプロバイダーを選択して開始してください"
     },
     "pressToSearch": "<kbd>{{shortcut}}</kbd> を押してセッション、ファイル、コミットを検索"

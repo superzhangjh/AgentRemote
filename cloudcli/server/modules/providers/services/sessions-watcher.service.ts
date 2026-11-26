@@ -44,6 +44,10 @@ const PROVIDER_WATCH_PATHS: Array<{ provider: LLMProvider; rootPath: string }> =
     provider: 'opencode',
     rootPath: path.join(os.homedir(), '.local', 'share', 'opencode'),
   },
+  {
+    provider: 'kiro',
+    rootPath: path.join(os.homedir(), '.kiro', 'sessions'),
+  },
 ];
 
 // Only these providers need a recursive watch. OpenCode and Antigravity report
@@ -135,6 +139,10 @@ function isWatcherTargetFile(provider: LLMProvider, filePath: string): boolean {
 
   if (provider === 'opencode') {
     return ['opencode.db', 'opencode.db-wal'].includes(path.basename(filePath));
+  }
+
+  if (provider === 'kiro') {
+    return filePath.endsWith('.json') || filePath.endsWith('.jsonl');
   }
 
   return filePath.endsWith('.jsonl');

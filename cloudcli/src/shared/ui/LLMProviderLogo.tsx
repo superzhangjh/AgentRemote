@@ -4,6 +4,7 @@ import ClaudeLogo from '@/shared/ui/ClaudeLogo';
 import CodexLogo from '@/shared/ui/CodexLogo';
 import CursorLogo from '@/shared/ui/CursorLogo';
 import GeminiLogo from '@/shared/ui/GeminiLogo';
+import KiroLogo from '@/shared/ui/KiroLogo';
 import OpenCodeLogo from '@/shared/ui/OpenCodeLogo';
 
 type LLMProviderLogoProps = {
@@ -34,6 +35,10 @@ export function LLMProviderLogo({
 
   if (provider === 'opencode') {
     return <OpenCodeLogo className={className} />;
+  }
+
+  if (provider === 'kiro') {
+    return <KiroLogo className={className} />;
   }
 
   return <ClaudeLogo className={className} />;

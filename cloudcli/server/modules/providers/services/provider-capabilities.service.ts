@@ -105,7 +105,7 @@ const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
     supportsFiles: true,
     fileDelivery: 'path',
     supportsAbort: true,
-    supportsPermissionRequests: false,
+    supportsPermissionRequests: true,
     supportsTokenUsage: true,
     supportsEffort: false,
     supportsMessageEditing: false,
@@ -164,6 +164,25 @@ const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
     // The bridge surfaces approvals raised on the shared OpenCode server and
     // posts decisions back through the SDK (see the OpenCode permission gateway).
     supportsPermissionRequests: true,
+    supportsTokenUsage: true,
+    supportsEffort: true,
+    supportsMessageEditing: false,
+    supportsSessionForking: false,
+  },
+  kiro: {
+    provider: 'kiro',
+    // Kiro has no per-run approval mode: it either trusts tools up front or
+    // waits on a prompt headless runs cannot answer. The runtime maps these
+    // presets onto `--trust-all-tools` / `--trust-tools`.
+    permissionModes: ['acceptEdits', 'bypassPermissions', 'plan'],
+    defaultPermissionMode: 'acceptEdits',
+    supportsImages: true,
+    imageDelivery: 'path',
+    supportsFiles: true,
+    fileDelivery: 'path',
+    supportsAbort: true,
+    supportsPermissionRequests: false,
+    // `usage_update` ACP events carry per-run token counts.
     supportsTokenUsage: true,
     supportsEffort: true,
     supportsMessageEditing: false,

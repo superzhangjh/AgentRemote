@@ -42,9 +42,10 @@ const PROVIDER_LABELS: Record<LLMProvider, string> = {
   codex: 'Codex',
   cursor: 'Cursor',
   opencode: 'OpenCode',
+  kiro: 'Kiro',
 };
 
-const LLM_PROVIDERS: readonly LLMProvider[] = ['codex', 'opencode', 'claude', 'gemini', 'cursor', 'antigravity'];
+const LLM_PROVIDERS: readonly LLMProvider[] = ['codex', 'opencode', 'claude', 'gemini', 'cursor', 'antigravity', 'kiro'];
 
 /** How many recent transcript lines a structured handoff carries. */
 const HANDOFF_RECENT_LINE_COUNT = 16;

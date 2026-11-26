@@ -27,6 +27,7 @@ export type UserPreferences = {
   geminiPermissions: unknown;
   antigravityPermissions: unknown;
   opencodePermissions: unknown;
+  kiroPermissions: unknown;
   codeEditorSettings: unknown;
   uiPreferences: unknown;
   selectedProvider: string;
@@ -68,6 +69,7 @@ const LEGACY_STORAGE_KEYS: Record<UserPreferenceKey, string> = {
   geminiPermissions: 'gemini-settings',
   antigravityPermissions: 'antigravity-settings',
   opencodePermissions: 'opencode-settings',
+  kiroPermissions: 'kiro-settings',
   // Unused: the four code-editor settings never shared one key, so they are
   // read by readLegacyCodeEditorSettings instead.
   codeEditorSettings: '',

@@ -35,6 +35,7 @@ const PROVIDER_META: { id: LLMProvider; name: string }[] = [
   { id: "gemini", name: "Google Gemini" },
   { id: "antigravity", name: "Google Antigravity" },
   { id: "opencode", name: "OpenCode" },
+  { id: "kiro", name: "Kiro" },
 ];
 
 const MOD_KEY =
@@ -333,6 +334,10 @@ export default function ProviderSelectionEmptyState({
                 opencode: t("providerSelection.readyPrompt.opencode", {
                   model: providerModels.opencode,
                   defaultValue: "Ready with OpenCode {{model}}",
+                }),
+                kiro: t("providerSelection.readyPrompt.kiro", {
+                  model: providerModels.kiro,
+                  defaultValue: "Ready with Kiro {{model}}",
                 }),
               }[provider]
             }
