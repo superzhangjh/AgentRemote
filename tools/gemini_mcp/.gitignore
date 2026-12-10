@@ -1,6 +1,0 @@
-.venv/
-bin/cloudflared
-.secret
-audit.log
-*.log
-__pycache__/
