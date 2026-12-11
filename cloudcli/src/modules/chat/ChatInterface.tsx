@@ -637,10 +637,14 @@ function ChatInterface({
         ? t('messageTypes.codex')
         : provider === 'gemini'
           ? t('messageTypes.gemini', { defaultValue: 'Gemini' })
+          : provider === 'geminiweb'
+            ? t('messageTypes.geminiweb', { defaultValue: 'Gemini Web' })
           : provider === 'antigravity'
             ? t('messageTypes.antigravity', { defaultValue: 'Antigravity' })
           : provider === 'opencode'
               ? t('messageTypes.opencode', { defaultValue: 'OpenCode' })
+            : provider === 'kiro'
+              ? t('messageTypes.kiro', { defaultValue: 'Kiro' })
             : t('messageTypes.claude');
 
   if (!selectedProject) {

@@ -110,7 +110,10 @@ export default function WorkspaceHeader({
 
         <div className="flex min-w-0 items-center gap-2 sm:flex-1">
           <WorkspaceAgentSwitch selectedSession={selectedSession} />
-          <ContextUsageSummary sessionId={selectedSession?.id ?? null} />
+          {/* geminiweb 不产生 token 统计(网页桥无用量事件),上下文 chip 只会显示「未知」,直接隐藏。 */}
+          {selectedSession?.__provider !== 'geminiweb' && (
+            <ContextUsageSummary sessionId={selectedSession?.id ?? null} />
+          )}
           <div className="-mr-3 min-w-0 flex-1 sm:mr-0">
             <div className="relative ml-auto w-fit max-w-full">
               {canScrollLeft && (
