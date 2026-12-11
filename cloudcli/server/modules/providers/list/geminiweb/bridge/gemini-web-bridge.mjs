@@ -214,7 +214,8 @@ class GeminiWebBridge {
     // /health,若此时 loggedIn 还是初始 false,首个回合会被误拒成
     // 「尚未登录」。cookie 判定不受页面渲染进度影响,一轮即可得到准确值。
     this.loggedIn = await this.detectLoggedIn(15_000);
-    // 后台轮询登录态：跳到 Google 登录页或输入框消失都视为未登录。
+    // 后台轮询登录态：跳到 Google 登录页或输入框消失都视为未登录;
+    // 浏览器/页面被关闭时在此自动重启浏览器。
     void this.watchAuthLoop();
     this.ready = true;
   }
@@ -229,11 +230,49 @@ class GeminiWebBridge {
 
   /** 独立的登录态看门狗：不阻塞回合，页面一旦需要登录立刻反映到 /health。 */
   async watchAuthLoop() {
+    if (this.authLoopRunning) return;
+    this.authLoopRunning = true;
     for (;;) {
       try {
         this.loggedIn = await this.detectLoggedIn(1500);
       } catch {
         // 页面导航中，下一轮再判。
+      }
+      // 浏览器/页面被手动关闭(Cookie 探测抛错即视为死亡):自动重启,
+      // 保持服务可用,不用等下一次回合失败。
+      // 网络断开/代理异常时页面会停在错误页(ERR_CONNECTION_CLOSED 等):
+      // 定期重载,网络恢复后自动回到登录态,不需要人工干预。
+      try {
+        const pageTitle = await this.page.title();
+        if (/无法访问此网站|ERR_CONNECTION|ERR_NAME_NOT_RESOLVED|无法访问/i.test(pageTitle)) {
+          console.warn('[gemini-web-bridge] 页面网络错误（代理或网络未恢复），90 秒后重载…');
+          await new Promise((resolve) => setTimeout(resolve, 90_000));
+          await this.page.reload({ waitUntil: 'domcontentloaded', timeout: 45_000 }).catch(() => {});
+          continue;
+        }
+      } catch {
+        // 页面可能正在导航，下一轮再判。
+      }
+      let browserAlive = true;
+      try {
+        await this.context.cookies('https://gemini.google.com');
+        browserAlive = this.page && !this.page.isClosed();
+      } catch {
+        browserAlive = false;
+      }
+      if (!browserAlive) {
+        console.warn('[gemini-web-bridge] 浏览器已关闭，自动重启…');
+        this.ready = false;
+        this.loggedIn = false;
+        this.context = null;
+        this.page = null;
+        try {
+          await this.start();
+          console.warn('[gemini-web-bridge] 浏览器重启完成。');
+        } catch (error) {
+          console.error('[gemini-web-bridge] 浏览器重启失败:', error instanceof Error ? error.message : error);
+        }
+        continue;
       }
       await new Promise((resolve) => setTimeout(resolve, 3000));
     }
@@ -301,6 +340,7 @@ class GeminiWebBridge {
   }
 
   async runTurn(turnId, prompt, conversationId, turn, page) {
+    await this.ensureBrowserAlive();
     if (!(await this.detectLoggedIn(3000))) {
       await this.bringToFront();
       throw new Error('未登录 Google 账号：请在弹出的浏览器窗口完成登录后重试。');
@@ -448,6 +488,25 @@ class GeminiWebBridge {
       turn.error = error instanceof Error ? error.message : String(error);
     });
     return { ok: true, answered: true };
+  }
+
+  /** 确认浏览器上下文存活;被关闭时重新启动并打开 Gemini 页面。 */
+  async ensureBrowserAlive() {
+    let alive = true;
+    try {
+      await this.context.cookies('https://gemini.google.com');
+      alive = Boolean(this.page) && !this.page.isClosed();
+    } catch {
+      alive = false;
+    }
+    if (alive) return;
+    console.warn('[gemini-web-bridge] 检测到浏览器已关闭，重启中…');
+    this.ready = false;
+    this.loggedIn = false;
+    this.context = null;
+    this.page = null;
+    await this.start();
+    await this.openGemini();
   }
 
   /** 读取锚点→网页会话 id 的持久映射。 */
@@ -656,6 +715,91 @@ class GeminiWebBridge {
             })
           : null;
         sendJson(200, { ok: true, choices, url: this.page?.url() ?? null, dom: domSample });
+        return;
+      }
+      if (request.method === 'POST' && url.pathname === '/debug/plus-menu') {
+        // 点开输入框旁的「+」工具菜单并截图,用于探测连接器启用入口。
+        if (!this.page) { sendJson(503, { ok: false, error: '桥未就绪' }); return; }
+        const plus = await queryFirst(this.page, [
+          'button[aria-label*="上传和工具"]',
+          'button[aria-label*="Upload and tools"]',
+          'button[aria-label*="上传"]',
+          'button[aria-label*="Add"]',
+        ], 3000);
+        const clicked = Boolean(plus);
+        if (plus) await plus.click().catch(() => {});
+        await new Promise((resolve) => setTimeout(resolve, 1200));
+        const file = '/tmp/gemini-plus-menu.png';
+        await this.page.screenshot({ path: file }).catch(() => {});
+        sendJson(200, { ok: true, clicked, url: this.page.url(), file });
+        return;
+      }
+      if (request.method === 'GET' && url.pathname === '/debug/composer') {
+        const buttons = this.page ? this.page.locator('button') : null;
+        const count = buttons ? await buttons.count() : 0;
+        const list = [];
+        for (let i = 0; i < Math.min(count, 40); i += 1) {
+          const b = buttons.nth(i);
+          const aria = await b.getAttribute('aria-label').catch(() => null);
+          const text = (await b.innerText().catch(() => '')).trim().slice(0, 24);
+          if (aria || text) list.push({ i, aria, text });
+        }
+        sendJson(200, { ok: true, count, list });
+        return;
+      }
+
+      if (request.method === 'POST' && url.pathname === '/debug/menu-wheel') {
+        // 菜单浮层内滚动到底,查看被截断的选项。
+        if (!this.page) { sendJson(503, { ok: false }); return; }
+        await this.page.mouse.move(556, 450);
+        for (let i = 0; i < 6; i += 1) {
+          await this.page.mouse.wheel(0, 400);
+          await new Promise((resolve) => setTimeout(resolve, 300));
+        }
+        const file = '/tmp/gemini-plus-menu2.png';
+        await this.page.screenshot({ path: file }).catch(() => {});
+        sendJson(200, { ok: true, file });
+        return;
+      }
+      if (request.method === 'POST' && url.pathname === '/debug/menu-items') {
+        if (!this.page) { sendJson(503, { ok: false }); return; }
+        const plus = await queryFirst(this.page, [
+          'button[aria-label*="上传和工具"]',
+          'button[aria-label*="Upload and tools"]',
+        ], 3000);
+        if (!plus) { sendJson(200, { ok: false, error: '未找到 + 按钮' }); return; }
+        await plus.click().catch(() => {});
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        // 菜单是滚动列表:滚到底再枚举,否则底部项(连接器等)不渲染。
+        await this.page.mouse.move(556, 450);
+        for (let i = 0; i < 8; i += 1) {
+          await this.page.mouse.wheel(0, 500);
+          await new Promise((resolve) => setTimeout(resolve, 250));
+        }
+        const viaRole = await this.page.getByRole('menuitem').allInnerTexts().catch(() => []);
+        let items = viaRole.map((t) => t.trim().replace(/\n/g, ' ')).filter(Boolean);
+        if (items.length === 0) {
+          items = await this.page.locator('[role="menuitem"], [role="option"], [role="button"]').allInnerTexts()
+            .then((arr) => arr.map((t) => t.trim().replace(/\n/g, ' ')).filter((t) => t && t.length < 60));
+        }
+        sendJson(200, { ok: true, viaRoleCount: viaRole.length, items });
+        return;
+      }
+
+      if (request.method === 'POST' && url.pathname === '/debug/open-settings') {
+        // 点左下角设置齿轮,打开 Gemini 设置面板并截图(查看连接器状态)。
+        if (!this.page) { sendJson(503, { ok: false }); return; }
+        const gear = await queryFirst(this.page, [
+          'button[aria-label*="设置"]',
+          'button[aria-label*="Settings"]',
+          '[data-test-id="settings-button"]',
+        ], 3000);
+        if (!gear) { sendJson(200, { ok: false, error: '未找到设置按钮' }); return; }
+        await gear.click().catch(() => {});
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+        const file = '/tmp/gemini-settings.png';
+        await this.page.screenshot({ path: file }).catch(() => {});
+        sendJson(200, { ok: true, file });
         return;
       }
       if (request.method === 'GET' && url.pathname === '/debug/turns') {

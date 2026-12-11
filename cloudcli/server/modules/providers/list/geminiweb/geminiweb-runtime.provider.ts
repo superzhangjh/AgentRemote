@@ -248,6 +248,14 @@ export async function spawnGeminiWeb(
       return;
     }
 
+    if (!lastSeenText) {
+      // 回合正常结束却没有文本:多半是额度耗尽的静默挂起或页面异常。
+      emit({ kind: 'error', content: 'Gemini 未返回文本内容。常见原因:订阅额度已达上限(网页输入框会提示「已达到上限」,额度每日重置)、回复被网页异常中断,或浏览器窗口被关闭。请稍后重试或在 Gemini 网页中确认。' });
+      ws.send(createCompleteMessage({ provider: 'geminiweb', sessionId, exitCode: 1 }));
+      notifyRunFailed({ userId: ws.userId ?? null, provider: 'geminiweb', sessionId: sessionId || '', error: 'Gemini 未返回文本内容(可能额度已达上限)' } as never);
+      return;
+    }
+
     emit({ kind: 'status', text: '回合完成' });
     ws.send(createCompleteMessage({ provider: 'geminiweb', sessionId, exitCode: 0 }));
   } catch (error) {
