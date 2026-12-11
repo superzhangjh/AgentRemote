@@ -1,5 +1,6 @@
 import { buildAntigravityQuestionResponse, readAntigravityQuestion } from '@/modules/providers/list/antigravity/antigravity-questions.js';
 import { notifyRunFailed, notifyRunStopped } from '@/modules/notifications/index.js';
+import { sessionsDb } from '@/modules/database/index.js';
 import {
   appendFilesInputTag,
   appendImagesInputTag,
@@ -19,6 +20,7 @@ import {
   antigravityRpc,
   cancelAntigravityConversation,
   ensureAntigravityConnection,
+  readAntigravityRunStatus,
   readCascadeSteps,
   readConversationSummary,
   resolveAntigravityProjectId,
@@ -42,9 +44,12 @@ const START_GRACE_MS = 15_000;
 
 type ActiveAntigravityRun = {
   controller: AbortController;
-  connection: AntigravityConnection;
+  connection: AntigravityConnection | null;
   conversationId: string;
   aborted: boolean;
+  /** Null until a native submission starts; restored native turns are already submitted. */
+  submission: Promise<void> | null;
+  cancellation: Promise<boolean> | null;
 };
 
 const activeRuns = new Map<string, ActiveAntigravityRun>();
@@ -54,11 +59,12 @@ const pendingQuestions = new Map<string, {
   connection: AntigravityConnection;
   question: NonNullable<ReturnType<typeof readAntigravityQuestion>>;
   emit: (fields: AnyRecord) => void;
-  submitting: boolean;
+  submission: Promise<AnyRecord> | null;
   resolved: boolean;
 }>();
 
 function syncQuestion(step: AnyRecord, index: number, sessionId: string, run: ActiveAntigravityRun, emit: (fields: AnyRecord) => void): void {
+  if (!run.connection || run.aborted || run.cancellation) return;
   const question = readAntigravityQuestion(step, index);
   const requestId = `antigravity:${run.conversationId}:${index}:question`;
   if (!question) {
@@ -70,7 +76,7 @@ function syncQuestion(step: AnyRecord, index: number, sessionId: string, run: Ac
     return;
   }
   if (pendingQuestions.has(requestId)) return;
-  pendingQuestions.set(requestId, { sessionId, conversationId: run.conversationId, connection: run.connection, question, emit, submitting: false, resolved: false });
+  pendingQuestions.set(requestId, { sessionId, conversationId: run.conversationId, connection: run.connection, question, emit, submission: null, resolved: false });
   emit({ kind: 'permission_request', requestId, toolName: 'AskUserQuestion', input: questionInput(question.questions) });
 }
 
@@ -84,10 +90,9 @@ function questionInput(questions: AnyRecord[]): AnyRecord {
 
 async function resolveQuestion(requestId: string, decision: ProviderPermissionDecision): Promise<void> {
   const pending = pendingQuestions.get(requestId);
-  if (!pending || pending.submitting || pending.resolved) return;
-  pending.submitting = true;
+  if (!pending || pending.submission || pending.resolved || activeRuns.get(pending.sessionId)?.cancellation) return;
   try {
-    await antigravityRpc('HandleCascadeUserInteraction', {
+    pending.submission = antigravityRpc('HandleCascadeUserInteraction', {
       cascadeId: pending.conversationId,
       interaction: {
         trajectoryId: pending.question.trajectoryId,
@@ -95,13 +100,17 @@ async function resolveQuestion(requestId: string, decision: ProviderPermissionDe
         askQuestion: buildAntigravityQuestionResponse(pending.question.questions, decision),
       },
     }, pending.connection, 30_000);
+    await pending.submission;
+    await activeRuns.get(pending.sessionId)?.cancellation?.catch(() => false);
     if (pendingQuestions.get(requestId) !== pending) return;
     // Keep the resolved entry until the next terminal step: a poll racing the
     // RPC acknowledgement can still contain the old WAITING snapshot.
     pending.resolved = true;
     pending.emit({ kind: 'permission_resolved', requestId });
   } catch (error) {
-    pending.submitting = false;
+    await activeRuns.get(pending.sessionId)?.cancellation?.catch(() => false);
+    if (pendingQuestions.get(requestId) !== pending) return;
+    pending.submission = null;
     pending.emit({ kind: 'error', content: `Antigravity 回答提交失败，请重试：${error instanceof Error ? error.message : String(error)}` });
   }
 }
@@ -121,16 +130,23 @@ export async function restoreAntigravityQuestionTurn(sessionId: string, conversa
   if (position < 0) return;
   // Load the transport only at recovery time: its registry also loads providers.
   const { chatRunRegistry } = await import('@/modules/websocket/index.js');
+  // A cancelled native trajectory can retain its old WAITING question. Do not
+  // resurrect that turn on history reload, including after a server restart.
+  if (sessionsDb.getSessionById(sessionId)?.last_run_outcome === 'interrupted'
+    && await readAntigravityRunStatus(conversationId, connection) === 'CASCADE_RUN_STATUS_IDLE') return;
   if (activeRuns.has(sessionId)) return;
   const run = chatRunRegistry.startRun({ appSessionId: sessionId, provider: 'antigravity', providerSessionId: conversationId, connection: null, userId: null });
   if (!run) return;
-  const state: ActiveAntigravityRun = { controller: new AbortController(), connection, conversationId, aborted: false };
+  const state: ActiveAntigravityRun = { controller: new AbortController(), connection, conversationId, aborted: false, submission: Promise.resolve(), cancellation: null };
   activeRuns.set(sessionId, state);
   const emit = (fields: AnyRecord): void => run.writer.send(createNormalizedMessage({ provider: 'antigravity', sessionId, ...fields } as never));
   const baseline = readAntigravityStepIndex(steps[position], position);
   syncQuestion(steps[position], baseline, sessionId, state, emit);
   void pollAntigravityTurn({ conversationId, sessionId, baseline, runState: state, ws: run.writer, emit })
-    .then(() => { chatRunRegistry.completeRunIfCurrent(run, { exitCode: 0, aborted: state.aborted }); })
+    .then(async () => {
+      await state.cancellation?.catch(() => false);
+      chatRunRegistry.completeRunIfCurrent(run, { exitCode: 0, aborted: state.aborted });
+    })
     .catch((error: unknown) => {
       emit({ kind: 'error', content: error instanceof Error ? error.message : String(error) });
       chatRunRegistry.completeRunIfCurrent(run, { exitCode: 1 });
@@ -198,7 +214,6 @@ export async function spawnAntigravity(
 ): Promise<void> {
   const appSessionId = typeof options.sessionId === 'string' ? options.sessionId : null;
   const providerSessionId = context.resolveProviderSessionId(appSessionId);
-  const requestedModel = await context.resolveResumeModel(appSessionId ?? undefined, options.model);
   const workspacePath = typeof options.cwd === 'string' && options.cwd
     ? options.cwd
     : typeof options.projectPath === 'string' && options.projectPath
@@ -209,20 +224,20 @@ export async function spawnAntigravity(
   const sessionSummary = typeof options.sessionSummary === 'string' ? options.sessionSummary : undefined;
   let emitSessionId = appSessionId || providerSessionId;
 
-  const connection = await ensureAntigravityConnection({ autoStart: true });
-  const projectId = await resolveAntigravityProjectId(workspacePath);
-
   const runState: ActiveAntigravityRun = {
     controller: new AbortController(),
-    connection,
+    connection: null,
     conversationId: providerSessionId ?? '',
     aborted: false,
+    submission: null,
+    cancellation: null,
   };
   if (appSessionId) {
     activeRuns.set(appSessionId, runState);
   }
 
   const emit = (fields: AnyRecord): void => {
+    if (runState.aborted || runState.cancellation) return;
     ws.send(createNormalizedMessage({
       provider: 'antigravity',
       sessionId: emitSessionId,
@@ -231,6 +246,13 @@ export async function spawnAntigravity(
   };
 
   try {
+    const requestedModel = await context.resolveResumeModel(appSessionId ?? undefined, options.model);
+    if (runState.aborted) return;
+    const connection = await ensureAntigravityConnection({ autoStart: true });
+    if (runState.aborted) return;
+    runState.connection = connection;
+    const projectId = await resolveAntigravityProjectId(workspacePath);
+    if (runState.aborted) return;
     emit({ kind: 'status', text: '正在向 Antigravity 提交消息，尚未确认开始执行' });
     let baseline = 0;
     if (providerSessionId) {
@@ -244,7 +266,8 @@ export async function spawnAntigravity(
         // so a resumed turn does not replay its whole history as live events.
         baseline = (await readCascadeSteps(providerSessionId, connection)).length;
       }
-      await sendAntigravityMessage({
+      if (runState.aborted) return;
+      runState.submission = sendAntigravityMessage({
         conversationId: providerSessionId,
         prompt,
         title,
@@ -252,28 +275,32 @@ export async function spawnAntigravity(
         workspacePath,
         connection,
       });
+      await runState.submission;
     } else {
-      const conversationId = await startAntigravityConversation({
-        prompt,
-        model: requestedModel ?? 'flash',
-        title,
-        projectId,
-        workspacePath,
-        connection,
-      });
-      runState.conversationId = conversationId;
-      emitSessionId = appSessionId || conversationId;
-      if (ws.setSessionId && typeof ws.setSessionId === 'function') {
-        ws.setSessionId(conversationId);
-      }
-      ws.send(createNormalizedMessage({
-        kind: 'session_created',
-        newSessionId: conversationId,
-        sessionId: conversationId,
-        provider: 'antigravity',
-      }));
+      runState.submission = (async () => {
+        const conversationId = await startAntigravityConversation({
+          prompt,
+          model: requestedModel ?? 'flash',
+          title,
+          projectId,
+          workspacePath,
+          connection,
+        });
+        runState.conversationId = conversationId;
+        emitSessionId = appSessionId || conversationId;
+        ws.setSessionId?.(conversationId);
+        ws.send(createNormalizedMessage({
+          kind: 'session_created',
+          newSessionId: conversationId,
+          sessionId: conversationId,
+          provider: 'antigravity',
+        }));
+      })();
+      await runState.submission;
     }
 
+    await runState.cancellation?.catch(() => false);
+    if (runState.aborted) return;
     emit({ kind: 'status', text: '消息已提交，等待 Antigravity 响应' });
     await pollAntigravityTurn({
       conversationId: runState.conversationId,
@@ -284,6 +311,7 @@ export async function spawnAntigravity(
       emit,
     });
 
+    await runState.cancellation?.catch(() => false);
     if (!runState.aborted) {
       ws.send(createCompleteMessage({
         provider: 'antigravity',
@@ -293,6 +321,7 @@ export async function spawnAntigravity(
       notifyAntigravityRun(ws, 'completed', emitSessionId, sessionSummary, null);
     }
   } catch (error) {
+    await runState.cancellation?.catch(() => false);
     if (runState.aborted) {
       return;
     }
@@ -306,6 +335,10 @@ export async function spawnAntigravity(
     notifyAntigravityRun(ws, 'failed', emitSessionId, sessionSummary, message);
     throw error;
   } finally {
+    await runState.cancellation?.catch(() => false);
+    if (runState.aborted) {
+      ws.send(createCompleteMessage({ provider: 'antigravity', sessionId: emitSessionId, exitCode: 0, aborted: true }));
+    }
     if (appSessionId && activeRuns.get(appSessionId) === runState) {
       activeRuns.delete(appSessionId);
       clearQuestions(appSessionId);
@@ -323,6 +356,8 @@ async function pollAntigravityTurn(input: {
   emit: (fields: AnyRecord) => void;
 }): Promise<void> {
   const { conversationId, sessionId, baseline, runState, emit } = input;
+  const connection = runState.connection;
+  if (!connection) throw new Error('Antigravity connection is not initialized.');
   const startedAt = Date.now();
   let nextIndex = baseline;
   let turnSeen = false;
@@ -332,22 +367,24 @@ async function pollAntigravityTurn(input: {
   let reportedStartFailure = false;
   let accumulatedInput = 0;
   let accumulatedOutput = 0;
-  // A turn can "settle" while every model call failed (for example an OAuth
-  // EOF or a blocked network). Antigravity records those attempts as error
-  // steps with no assistant prose; treating that as success leaves the caller
-  // with an empty reply it cannot parse. Remember both so the settle path can
-  // report the underlying failure instead.
-  let sawAssistantText = false;
+  // A final provider failure can follow a partial reply. Compare step indices
+  // so re-reading the overlap cannot hide it, while a later successful reply
+  // can recover from an earlier error.
+  let lastAssistantTextIndex = -1;
+  let lastStepErrorIndex = -1;
   let lastStepError = '';
 
   const emittedText = new Set<number>();
   const emittedThinking = new Set<number>();
+  const emittedErrors = new Set<number>();
   const usageCounted = new Set<number>();
   const emittedTools = new Map<number, { toolUse: boolean; toolResult: boolean }>();
   const pendingBackgroundTasks = new Set<string>();
   const completedBackgroundTasks = new Set<string>();
 
   while (!runState.aborted) {
+    await runState.cancellation?.catch(() => false);
+    if (runState.aborted) return;
     if (Date.now() - startedAt > MAX_TURN_DURATION_MS) {
       throw new Error('Antigravity 回合运行超过 2 小时，已停止等待。');
     }
@@ -355,8 +392,10 @@ async function pollAntigravityTurn(input: {
     const offset = Math.max(0, nextIndex - STEP_OVERLAP);
     let steps: AnyRecord[];
     try {
-      steps = await readCascadeSteps(conversationId, runState.connection, offset);
+      steps = await readCascadeSteps(conversationId, connection, offset);
     } catch (error) {
+      await runState.cancellation?.catch(() => false);
+      if (runState.aborted) return;
       // The index row and the trajectory are created asynchronously after
       // `new-conversation`; give the app a moment before treating this as fatal.
       const message = error instanceof Error ? error.message : String(error);
@@ -366,6 +405,10 @@ async function pollAntigravityTurn(input: {
       }
       throw error;
     }
+    // An in-flight poll may return after cancellation was requested. Wait for
+    // its result before interpreting steps or recreating permission prompts.
+    await runState.cancellation?.catch(() => false);
+    if (runState.aborted) return;
     const signatureParts: string[] = [];
 
     steps.forEach((step, position) => {
@@ -421,9 +464,10 @@ async function pollAntigravityTurn(input: {
       signatureParts.push(`${index}:${parsed.status}:${pendingBackgroundTasks.size}`);
 
       if (parsed.assistantText) {
-        sawAssistantText = true;
+        lastAssistantTextIndex = Math.max(lastAssistantTextIndex, index);
       }
-      if (parsed.error) {
+      if (parsed.error && index >= lastStepErrorIndex) {
+        lastStepErrorIndex = index;
         lastStepError = parsed.error;
       }
 
@@ -433,6 +477,7 @@ async function pollAntigravityTurn(input: {
         emit,
         emittedText,
         emittedThinking,
+        emittedErrors,
         emittedTools,
       });
 
@@ -486,10 +531,7 @@ async function pollAntigravityTurn(input: {
     const settled = turnSeen && idle && quietRounds >= 2;
     const fastRunSettled = turnSeen && idle && !sawBusy && Date.now() - startedAt > 4_000 && quietRounds >= 1;
     if (settled || fastRunSettled) {
-      // Only error steps and no assistant prose means the provider never
-      // produced a reply. Surface the real message so callers (office planning,
-      // workers) do not parse an empty transcript as an unreadable plan.
-      if (!sawAssistantText && lastStepError) {
+      if (lastStepError && lastStepErrorIndex >= lastAssistantTextIndex) {
         throw new Error(`Antigravity 执行失败：${lastStepError}`);
       }
       return;
@@ -506,10 +548,12 @@ function emitLiveStep(
     emit: (fields: AnyRecord) => void;
     emittedText: Set<number>;
     emittedThinking: Set<number>;
+    emittedErrors: Set<number>;
     emittedTools: Map<number, { toolUse: boolean; toolResult: boolean }>;
   },
 ): void {
-  if (parsed.error) {
+  if (parsed.error && !state.emittedErrors.has(parsed.index)) {
+    state.emittedErrors.add(parsed.index);
     state.emit({ kind: 'error', content: parsed.error });
   }
 
@@ -615,24 +659,41 @@ function notifyAntigravityRun(
   }
 }
 
-/** Cancels the active turn and lets the gateway emit the terminal event. */
-export function abortAntigravitySession(sessionId: string): boolean {
+/** The gateway awaits native cancellation before reporting this turn as stopped. */
+export async function abortAntigravitySession(sessionId: string): Promise<boolean> {
   const run = activeRuns.get(sessionId);
   if (!run) {
     return false;
   }
 
   console.log(`Aborting Antigravity session: ${sessionId}`);
-  clearQuestions(sessionId);
-  run.aborted = true;
-  run.controller.abort();
-  if (run.conversationId) {
-    void cancelAntigravityConversation(run.conversationId, run.connection).catch((error: unknown) => {
-      console.error('Antigravity cancellation failed:', error);
-    });
-  }
-  activeRuns.delete(sessionId);
-  return true;
+  if (run.cancellation) return run.cancellation;
+  const finish = (): boolean => {
+    run.aborted = true;
+    run.controller.abort();
+    clearQuestions(sessionId);
+    if (activeRuns.get(sessionId) === run) activeRuns.delete(sessionId);
+    return true;
+  };
+  // No native task has been submitted yet. The initialization guards prevent
+  // a delayed model/connection lookup from submitting it after this returns.
+  if (!run.submission) return finish();
+  run.cancellation = (async () => {
+    // A new conversation's id can arrive after the user presses Stop. Await
+    // that submission so the newly created native task is cancelled too.
+    await run.submission;
+    if (!run.connection || !run.conversationId) throw new Error('无法确认 Antigravity 会话，停止失败。');
+    // An answer already in flight can restart native work. Stop after its RPC
+    // settles so it cannot arrive after the native idle confirmation.
+    await Promise.allSettled([...pendingQuestions.values()]
+      .filter((pending) => pending.sessionId === sessionId)
+      .map((pending) => pending.submission));
+    await cancelAntigravityConversation(run.conversationId, run.connection);
+    return finish();
+  })().finally(() => {
+    run.cancellation = null;
+  });
+  return run.cancellation;
 }
 
 /** True while CloudCLI owns an Antigravity turn for this app session. */

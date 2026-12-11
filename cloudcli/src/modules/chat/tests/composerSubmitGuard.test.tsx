@@ -192,3 +192,72 @@ test('an upload stays with its original session when another session is opened',
   assert.equal(view.result.current.input, '');
   assert.deepEqual(view.result.current.attachedFiles, []);
 });
+
+test('an OpenCode follow-up steers the running turn instead of joining the queue', async () => {
+  const view = renderHook(() =>
+    useChatComposerState({
+      selectedProject: PROJECT,
+      selectedSession: SESSION,
+      currentSessionId: SESSION.id,
+      provider: 'opencode',
+      permissionMode: 'default',
+      cyclePermissionMode: () => undefined,
+      resolvePermissionModeForProvider: () => 'default' as PermissionMode,
+      currentProviderModel: 'test-model',
+      currentProviderEffort: 'medium',
+      isLoading: true,
+      canAbortSession: true,
+      tokenBudget: null,
+      sendMessage: (frame) => sentFrames.push(frame),
+      scrollToBottom: () => undefined,
+      addMessage: () => undefined,
+      setIsUserScrolledUp: () => undefined,
+      setPendingPermissionRequests: () => undefined,
+    }),
+  );
+
+  await act(async () => {
+    view.result.current.setInput('先检查现有状态');
+  });
+  await act(async () => {
+    await view.result.current.handleSubmit(fakeEvent());
+  });
+
+  assert.equal((sentFrames[0] as { type: string }).type, 'chat.steer');
+  assert.equal((sentFrames[0] as { content: string }).content, '先检查现有状态');
+  assert.equal(view.result.current.queuedDrafts.length, 0, 'a steer must not leave a queued draft behind');
+});
+
+test('an OpenCode slash command still queues while the turn is running', async () => {
+  const view = renderHook(() =>
+    useChatComposerState({
+      selectedProject: PROJECT,
+      selectedSession: SESSION,
+      currentSessionId: SESSION.id,
+      provider: 'opencode',
+      permissionMode: 'default',
+      cyclePermissionMode: () => undefined,
+      resolvePermissionModeForProvider: () => 'default' as PermissionMode,
+      currentProviderModel: 'test-model',
+      currentProviderEffort: 'medium',
+      isLoading: true,
+      canAbortSession: true,
+      tokenBudget: null,
+      sendMessage: (frame) => sentFrames.push(frame),
+      scrollToBottom: () => undefined,
+      addMessage: () => undefined,
+      setIsUserScrolledUp: () => undefined,
+      setPendingPermissionRequests: () => undefined,
+    }),
+  );
+
+  await act(async () => {
+    view.result.current.setInput('/compact');
+  });
+  await act(async () => {
+    await view.result.current.handleSubmit(fakeEvent());
+  });
+
+  assert.equal(sentFrames.some((frame) => (frame as { type: string }).type === 'chat.steer'), false);
+  assert.equal(view.result.current.queuedDrafts.length, 1);
+});

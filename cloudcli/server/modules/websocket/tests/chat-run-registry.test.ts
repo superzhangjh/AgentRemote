@@ -281,6 +281,17 @@ test('a finished run\'s safety net cannot complete the session\'s next run', asy
 
     // First run's safety net fires late: it must not touch the new run.
     chatRunRegistry.completeRunIfCurrent(firstRun, { exitCode: 1 });
+    const priorFrames = connection.frames.length;
+    const priorEvents = firstRun.events.length;
+    firstRun.writer.send({ kind: 'stream_delta', provider: 'codex', sessionId: 'native-9', content: 'late output' });
+    firstRun.writer.send({ kind: 'tool_use', provider: 'codex', sessionId: 'native-9', toolName: 'Bash' });
+    firstRun.writer.send({ kind: 'permission_request', provider: 'codex', sessionId: 'native-9', requestId: 'stale-question' });
+    firstRun.writer.send({ kind: 'status', provider: 'codex', sessionId: 'native-9', text: 'old task still running' });
+    firstRun.writer.setSessionId('stale-native-id');
+    firstRun.writer.send({ kind: 'session_created', provider: 'codex', sessionId: 'stale-native-id', newSessionId: 'stale-native-id' });
+    assert.equal(connection.frames.length, priorFrames, 'finished turns must not send late events');
+    assert.equal(firstRun.events.length, priorEvents, 'late events must not enter replay history');
+    assert.equal(sessionsDb.getSessionById('app-run-9')?.provider_session_id, null, 'a finished turn must not overwrite the native session mapping');
     assert.equal(chatRunRegistry.isProcessing('app-run-9'), true);
     assert.equal(connection.frames.filter((frame) => frame.kind === 'complete').length, 1);
 

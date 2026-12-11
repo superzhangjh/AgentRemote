@@ -137,6 +137,72 @@ test('maps a generic tool call and its PascalCase arguments', () => {
   assert.equal(parsed.tool.result, 'file contents');
 });
 
+test('leaves a waiting question to the live panel instead of duplicating it as a tool', () => {
+  const parsed = parseAntigravityStep(step(12, 'CORTEX_STEP_TYPE_ASK_QUESTION', {
+    requestedInteraction: {
+      askQuestion: {
+        questions: [{
+          question: '下一步怎么处理？',
+          options: [{ id: '1', text: '修复引擎' }, { id: '2', text: '暂不处理' }],
+          isMultiSelect: false,
+        }],
+      },
+    },
+  }, 'CORTEX_STEP_STATUS_WAITING'), 12);
+
+  assert.ok(parsed);
+  assert.equal(parsed.tool, undefined);
+});
+
+test('turns an answered question into the shared Question card with the picked option', () => {
+  const parsed = parseAntigravityStep(step(13, 'CORTEX_STEP_TYPE_ASK_QUESTION', {
+    askQuestion: {
+      questions: [{
+        question: '下一步怎么处理？',
+        options: [{ id: '1', text: '修复引擎' }, { id: '2', text: '暂不处理' }],
+        selectedOptionIds: ['1'],
+        isMultiSelect: false,
+      }],
+    },
+  }), 13);
+
+  assert.ok(parsed?.tool);
+  assert.equal(parsed.tool.name, 'AskUserQuestion');
+  assert.deepEqual(parsed.tool.input, {
+    questions: [{ question: '下一步怎么处理？', options: [{ label: '修复引擎' }, { label: '暂不处理' }] }],
+    answers: { '下一步怎么处理？': '修复引擎' },
+  });
+  assert.equal(parsed.tool.terminal, true);
+});
+
+test('maps recorded ask_question tool arguments when the answered payload is incomplete', () => {
+  const raw = step(14, 'CORTEX_STEP_TYPE_ASK_QUESTION', {
+    metadata: {
+      createdAt: '2026-01-01T00:00:00.000Z',
+      completedAt: '2026-01-01T00:00:01.000Z',
+      sourceTrajectoryStepInfo: { stepIndex: 14, cascadeId: 'conv-1' },
+      toolCall: {
+        id: 'call-14',
+        name: 'ask_question',
+        argumentsJson: JSON.stringify({
+          questions: [{
+            question: '多选测试',
+            is_multi_select: true,
+            options: ['甲', '乙'],
+          }],
+        }),
+      },
+    },
+  });
+
+  const parsed = parseAntigravityStep(raw, 14);
+  assert.ok(parsed?.tool);
+  assert.equal(parsed.tool.name, 'AskUserQuestion');
+  assert.deepEqual(parsed.tool.input, {
+    questions: [{ question: '多选测试', multiSelect: true, options: [{ label: '甲' }, { label: '乙' }] }],
+  });
+});
+
 test('exposes API failure steps so the runtime can report the real error', () => {
   const apiFailure = parseAntigravityStep(step(9, 'ERROR_MESSAGE', {
     error: 'API error: Post "https://oauth2.googleapis.com/token": EOF',
@@ -154,6 +220,33 @@ test('exposes API failure steps so the runtime can report the real error', () =>
     generic: { name: 'read_file', result: { result: 'ok' } },
   }), 11);
   assert.equal(benign?.error, undefined);
+});
+
+test('preserves the native insufficient-credit explanation ahead of debug details', () => {
+  const parsed = parseAntigravityStep(step(237, 'CORTEX_STEP_TYPE_ERROR_MESSAGE', {
+    errorMessage: {
+      error: {
+        userErrorMessage: 'Your AI credits balance is too low to continue.',
+        modelErrorMessage: 'RESOURCE_EXHAUSTED (code 429): Resource has been exhausted (e.g. check quota).',
+        shortError: 'INSUFFICIENT_G1_CREDITS_BALANCE',
+        fullError: 'HTTP 429: INSUFFICIENT_G1_CREDITS_BALANCE',
+        errorCode: 429,
+        userErrorNumber: '2008',
+      },
+      shouldShowUser: true,
+    },
+  }), 237);
+
+  assert.equal(parsed?.error, 'Your AI credits balance is too low to continue.');
+});
+
+test('falls back to available native error text when the user-facing explanation is absent', () => {
+  for (const field of ['modelErrorMessage', 'shortError', 'fullError']) {
+    const parsed = parseAntigravityStep(step(9, 'CORTEX_STEP_TYPE_ERROR_MESSAGE', {
+      errorMessage: { error: { userErrorMessage: '  ', [field]: ' INSUFFICIENT_G1_CREDITS_BALANCE ' } },
+    }), 9);
+    assert.equal(parsed?.error, 'INSUFFICIENT_G1_CREDITS_BALANCE');
+  }
 });
 
 test('falls back to the array position when a step has no index', () => {

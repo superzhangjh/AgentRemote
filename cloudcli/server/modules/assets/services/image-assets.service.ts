@@ -128,18 +128,75 @@ export async function openStoredAttachmentAsset(filename: string) {
   };
 }
 
+/** Options for local chat image lookups. */
+type LocalChatImageOptions = {
+  /**
+   * Also allow images inside the signed-in user's common folders, OS temp
+   * locations and agent data directories. Chat messages written on the Mac
+   * routinely reference screenshots from Desktop/Downloads and generated
+   * images in temp, which are otherwise outside the office worktree roots.
+   * Office task ownership checks keep their narrow roots when this is off.
+   */
+  includeUserFiles?: boolean;
+};
+
+/** Expands a leading `~` so chat can reference files with a home-relative path. */
+function expandHomePath(filePath: string): string {
+  if (filePath === '~') return os.homedir();
+  if (filePath.startsWith('~/')) return path.join(os.homedir(), filePath.slice(2));
+  return filePath;
+}
+
+/**
+ * Folders a desktop user or agent commonly references in chat. The
+ * authenticated local-image route is the only consumer; it still validates the
+ * real path and image MIME type before streaming anything.
+ */
+function getUserFileImageRoots(): string[] {
+  const home = os.homedir();
+  const configuredRoots = (process.env.CLOUDCLI_IMAGE_ROOTS || '')
+    .split(path.delimiter)
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+  return [
+    path.join(home, 'Desktop'),
+    path.join(home, 'Downloads'),
+    path.join(home, 'Pictures'),
+    path.join(home, 'Documents'),
+    path.join(home, 'Movies'),
+    os.tmpdir(),
+    '/tmp',
+    '/private/tmp',
+    path.join(home, '.codex'),
+    path.join(home, '.claude'),
+    path.join(home, '.gemini'),
+    path.join(home, '.kiro'),
+    path.join(home, '.cursor'),
+    path.join(home, '.local', 'share', 'opencode'),
+    path.join(home, '.playwright-mcp'),
+    ...configuredRoots,
+  ];
+}
+
 /** Used by assets routes to preview generated and workspace images for remote clients. */
-export async function openLocalChatImage(filePath: string, roots?: string[], userId?: number) {
-  if (!path.isAbsolute(filePath) || filePath.includes('\0')) return { status: 'invalid' as const };
+export async function openLocalChatImage(
+  filePath: string,
+  roots?: string[],
+  userId?: number,
+  options: LocalChatImageOptions = {},
+) {
+  const expandedPath = expandHomePath(filePath);
+  if (!path.isAbsolute(expandedPath) || expandedPath.includes('\0')) return { status: 'invalid' as const };
   const tasks = roots ? [] : tasksDb.listTasks({ userId, status: 'all' });
   const allowedRoots = roots ?? [
     path.join(process.env.CODEX_HOME || path.join(os.homedir(), '.codex'), 'generated_images'),
     getGlobalImageAssetsDir(),
     ...projectsDb.getProjectPaths().map((project) => project.project_path),
     ...tasks.flatMap((task) => [...(task.project_path ? [task.project_path] : []), ...workItemsDb.listWorkItems(task.task_id).flatMap((item) => item.worktree_path ? [item.worktree_path] : [])]),
+    ...(options.includeUserFiles ? getUserFileImageRoots() : []),
   ];
   try {
-    const resolved = await fs.realpath(filePath);
+    const resolved = await fs.realpath(expandedPath);
     const contained = await Promise.all(allowedRoots.map(async (root) => {
       try {
         const relative = path.relative(await fs.realpath(root), resolved);

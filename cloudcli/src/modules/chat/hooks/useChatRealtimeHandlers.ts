@@ -171,9 +171,13 @@ export function useChatRealtimeHandlers({
         case 'protocol_error': {
           console.error('[Chat] Protocol error:', msg.code, msg.error);
           if (sid) {
-            // Surface the failure in the conversation and stop the spinner —
-            // the run never started (or was rejected), so no `complete` follows.
-            onSessionIdle?.(sid);
+            // A failed stop or steer leaves the original task running. A
+            // duplicate send also leaves the admitted run active; only its
+            // complete ends it.
+            const keepsRunActive = msg.code === 'ABORT_FAILED'
+              || msg.code === 'RUN_IN_PROGRESS'
+              || msg.code === 'STEER_FAILED';
+            if (!keepsRunActive) onSessionIdle?.(sid);
             sessionStore.appendRealtime(sid, {
               id: `protocol_error_${Date.now()}`,
               sessionId: sid,
@@ -183,8 +187,10 @@ export function useChatRealtimeHandlers({
               content: String(msg.error || 'Request failed'),
             } as NormalizedMessage);
             // The refused request never ran, so the user turn that carried it
-            // is re-dispatched as-is rather than replaced.
-            onSessionRunFailed?.(sid, 'send_failed');
+            // is re-dispatched as-is rather than replaced. A failed steer keeps
+            // the already-admitted run alive but still marks the message
+            // resendable, just like a refused duplicate send.
+            if (msg.code !== 'ABORT_FAILED') onSessionRunFailed?.(sid, 'send_failed');
           }
           return;
         }
@@ -193,6 +199,7 @@ export function useChatRealtimeHandlers({
         case 'session_upserted':
         case 'session_activity':
         case 'loading_progress':
+        case 'chat_steered':
           return;
 
         default:

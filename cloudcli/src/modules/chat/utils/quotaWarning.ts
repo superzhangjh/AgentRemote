@@ -28,7 +28,7 @@ const CLAUDE_RESET_PATTERN = /Claude AI usage limit reached\|(\d{10,13})/;
  * ordinary assistant prose that merely mentions quota does not raise the
  * banner; assistant rows are gated by the Claude marker instead.
  */
-const QUOTA_ERROR_PATTERN = /(usage limit|insufficient[_ ]quota|quota (?:exceeded|exhausted|reached)|exceeded your (?:quota|usage)|out of (?:credits|quota)|no (?:credits|quota) (?:left|remaining)|reached your (?:usage|rate) limit|rate limit(?:ed)?|too many requests|\b429\b|额度(?:已)?(?:用完|用尽|不足)|余额不足)/i;
+const QUOTA_ERROR_PATTERN = /(usage limit|insufficient[_ ]quota|INSUFFICIENT_G1_CREDITS_BALANCE|credits balance is too low|quota (?:exceeded|exhausted|reached)|exceeded your (?:quota|usage)|out of (?:credits|quota)|no (?:credits|quota) (?:left|remaining)|reached your (?:usage|rate) limit|rate limit(?:ed)?|too many requests|\b429\b|额度(?:已)?(?:用完|用尽|不足)|余额不足)/i;
 
 type QuotaWindow = {
   usedPercent: number;

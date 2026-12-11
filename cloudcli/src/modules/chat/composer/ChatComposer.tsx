@@ -88,6 +88,8 @@ type ChatComposerProps = {
   /** Set while the composer is replacing an already-sent message. */
   isEditingSentMessage: boolean;
   onCancelEditMessage: () => void;
+  /** Provider accepts a new message mid-turn, so the send button steers instead of queueing. */
+  steerWhileRunning?: boolean;
   /** Provider quota exhaustion surfaced above the input; null hides the banner. */
   quotaWarning?: QuotaWarning | null;
   onDismissQuotaWarning?: () => void;
@@ -170,6 +172,7 @@ export default function ChatComposer({
   queuedDrafts,
   isEditingSentMessage,
   onCancelEditMessage,
+  steerWhileRunning,
   quotaWarning,
   onDismissQuotaWarning,
   onEditQueuedDraft,
@@ -278,19 +281,28 @@ export default function ChatComposer({
   const hasPendingPermissions = pendingPermissionRequests.length > 0;
   const hasActivityIndicator = Boolean(activity && !hasPendingPermissions);
 
-  const canQueueDraft = isLoading && Boolean(input.trim() || attachedFiles.length > 0);
-  const submitHint = canQueueDraft
-    ? t('input.hintText.queue', { defaultValue: 'Enter to queue your next message' })
-    : sendByCtrlEnter
-      ? t('input.hintText.ctrlEnter')
-      : t('input.hintText.enter');
+  // A running OpenCode turn can take this message immediately; other providers
+  // keep the durable queue so the turn is not lost while they are busy.
+  // Attachment turns stay queued because the steer frame carries text only.
+  const canSteerDraft = Boolean(steerWhileRunning) && isLoading
+    && Boolean(input.trim()) && attachedFiles.length === 0;
+  const canQueueDraft = isLoading && !canSteerDraft && Boolean(input.trim() || attachedFiles.length > 0);
+  const submitHint = canSteerDraft
+    ? t('input.hintText.steer', { defaultValue: 'Enter 发送并引导当前任务' })
+    : canQueueDraft
+      ? t('input.hintText.queue', { defaultValue: 'Enter to queue your next message' })
+      : sendByCtrlEnter
+        ? t('input.hintText.ctrlEnter')
+        : t('input.hintText.enter');
   const submitAriaLabel = isSubmitting
     ? t('input.sending', { defaultValue: 'Sending…' })
-    : canQueueDraft
-      ? t('input.queue.sendNext', { defaultValue: 'Queue next message' })
-      : isLoading
-        ? t('input.stop')
-        : t('input.send');
+    : canSteerDraft
+      ? t('input.steer', { defaultValue: '发送并引导' })
+      : canQueueDraft
+        ? t('input.queue.sendNext', { defaultValue: 'Queue next message' })
+        : isLoading
+          ? t('input.stop')
+          : t('input.send');
 
   return (
     <div className="chat-composer-shell relative flex-shrink-0 px-2 pb-2 pt-0 sm:px-4 sm:pb-4 md:px-4 md:pb-6">
@@ -553,7 +565,7 @@ export default function ChatComposer({
               onClick={
                 isSubmitting
                   ? undefined
-                  : canQueueDraft
+                  : canSteerDraft || canQueueDraft
                     ? (e: MouseEvent<HTMLButtonElement>) => {
                         e.preventDefault();
                         onSubmit(e);
@@ -584,7 +596,7 @@ export default function ChatComposer({
             >
               {isSubmitting || isTranscribing ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
-              ) : canQueueDraft ? (
+              ) : canSteerDraft || canQueueDraft ? (
                 <ArrowUpIcon className="h-4 w-4" />
               ) : undefined}
             </PromptInputSubmit>

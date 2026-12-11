@@ -27,7 +27,7 @@ const markdownPreviewComponents: Components = {
     </a>
   ),
   table: ({ children }) => (
-    <div className="my-2 overflow-x-auto">
+    <div className="markdown-table-scroll my-2 overflow-x-auto">
       <table className="min-w-full border-collapse border border-gray-200 dark:border-gray-700">{children}</table>
     </div>
   ),

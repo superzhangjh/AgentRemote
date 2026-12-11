@@ -192,6 +192,13 @@ export function useChatComposerState({
   setIsUserScrolledUp,
 }: UseChatComposerStateArgs) {
   const { t } = useTranslation('chat');
+  /**
+   * OpenCode runs keep reading user prompts while a turn is in flight, so the
+   * composer can steer the live turn instead of queueing the next message. The
+   * runtime exposes the same capability as `steer`; other providers still use
+   * the durable queue.
+   */
+  const canSteerWhileRunning = provider === 'opencode';
   // The composer text together with the chat scope it belongs to. They are one
   // state rather than a value plus a ref because they have to move in lockstep:
   // on a session switch there is one commit where the scope has already changed
@@ -432,7 +439,7 @@ export function useChatComposerState({
         const context = {
           projectPath: selectedProject.fullPath || selectedProject.path,
           projectId: selectedProject.projectId,
-          sessionId: currentSessionId || selectedSession?.id || null,
+          sessionId: selectedSession?.id || currentSessionId || null,
           provider,
           model: currentProviderModel,
           tokenUsage: tokenBudget,
@@ -794,10 +801,50 @@ export function useChatComposerState({
         return;
       }
 
-      // A turn is already in flight: stash this message instead of sending it.
-      // Upload attached files now so the queued record contains durable image
-      // descriptors that can be sent even if another session is open later.
+      // A turn is already in flight. OpenCode can take the message immediately;
+      // every other provider stashes it (uploading attachments first so the
+      // queued record stays sendable even from another session).
       if (isLoading) {
+        // OpenCode accepts a prompt while a turn is running and folds it into
+        // the live turn. Send it straight through so the user is not parked
+        // behind the completion queue; slash commands still queue because they
+        // drive local UI state rather than the provider.
+        const steerTargetId = selectedSession?.id || currentSessionId || null;
+        const steerText = currentInput.trim();
+        const looksLikeSlashCommand = steerText.startsWith('/') || steerText.toLowerCase() === 'help';
+        if (
+          canSteerWhileRunning
+          && steerTargetId
+          && steerText
+          && !looksLikeSlashCommand
+          && !queuedSubmission
+          && !editingAnchorId
+          // Attachment bytes are carried by the normal send path; a steer only
+          // carries text, so leave attachment turns in the durable queue.
+          && currentAttachments.length === 0
+        ) {
+          addMessage({
+            type: 'user',
+            content: currentInput,
+            images: [],
+            files: [],
+            timestamp: new Date(),
+          });
+          setIsUserScrolledUp(false);
+          setTimeout(() => scrollToBottom(), 100);
+
+          sendMessage({
+            type: 'chat.steer',
+            sessionId: steerTargetId,
+            content: currentInput,
+            options: buildSendOptions(currentInput),
+          });
+
+          recordSentMessage(currentInput, steerTargetId);
+          clearSentDraft();
+          return;
+        }
+
         // A run can restart in the tiny gap between scheduling and flushing a
         // queued submission. Put the same durable draft back without uploading
         // its files again.
@@ -1029,6 +1076,7 @@ export function useChatComposerState({
       selectedSession,
       attachedFiles,
       buildSendOptions,
+      canSteerWhileRunning,
       currentSessionId,
       editingAnchorId,
       executeCommand,
@@ -1438,6 +1486,8 @@ export function useChatComposerState({
     handleSubmit,
     /** True while a send is in flight, before the session's processing flag flips. */
     isSubmitting,
+    /** Whether the current provider can take a new message mid-turn instead of queueing it. */
+    canSteerWhileRunning,
     handleQuestionAnswer,
     handleResendMessage,
     /** Every queued turn for the open session, oldest first. */

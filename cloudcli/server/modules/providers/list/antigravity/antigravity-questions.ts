@@ -5,7 +5,14 @@ import { readAntigravityStepIndex } from '@/modules/providers/list/antigravity/a
 /** Runtime uses native waiting interactions, rather than planner tool-call arguments. */
 export function readAntigravityQuestion(step: AnyRecord, fallbackIndex: number) {
   if (step.status !== 'CORTEX_STEP_STATUS_WAITING' && step.status !== 'WAITING') return null;
-  const ask = readObjectRecord(readObjectRecord(step.requestedInteraction)?.askQuestion);
+  // A waiting step normally exposes the interaction, but some language-server
+  // revisions only annotate the step payload. Fall back to `askQuestion` only
+  // when no interaction was reported, so an explicitly empty request cannot be
+  // reopened from stale payload data.
+  const interaction = readObjectRecord(step.requestedInteraction);
+  const ask = readObjectRecord(interaction
+    ? interaction.askQuestion
+    : step.askQuestion);
   if (!Array.isArray(ask?.questions) || !ask.questions.length) return null;
   const info = readObjectRecord(readObjectRecord(step.metadata)?.sourceTrajectoryStepInfo);
   if (typeof info?.trajectoryId !== 'string') return null;

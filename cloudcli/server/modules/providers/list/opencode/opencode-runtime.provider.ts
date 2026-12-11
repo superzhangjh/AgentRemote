@@ -1256,12 +1256,92 @@ async function interruptOpenCodeSession(
   }
 }
 
-/** Reads the session row for an untracked abort; a lookup failure means nothing is stoppable. */
+/** Reads the session row for an untracked abort or steer; a lookup failure means nothing is addressable. */
 function findSessionForAbort(sessionId: string): ReturnType<typeof sessionsDb.getSessionById> {
   try {
     return sessionsDb.getSessionById(sessionId);
   } catch {
     return null;
+  }
+}
+
+/**
+ * Posts one mid-turn user message to an OpenCode session.
+ *
+ * OpenCode does not reject a prompt while its session is busy; the running loop
+ * reads the new user message after the current step and continues with it. That
+ * is what lets the chat composer "send now" instead of queueing. The desktop
+ * v2 service exposes this through its own prompt endpoint, while the native
+ * server uses the SDK's fire-and-forget prompt.
+ */
+async function postOpenCodeSteer(
+  client: OpenCodeClient,
+  serverConfig: OpenCodeServerConfig | undefined,
+  providerSessionId: string,
+  directory: string,
+  content: string,
+): Promise<void> {
+  if (serverConfig?.id?.startsWith('service:')) {
+    const response = await fetch(new URL(`/api/session/${encodeURIComponent(providerSessionId)}/prompt`, serverConfig.url), {
+      method: 'POST',
+      headers: { ...serverConfig.headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: content }),
+    });
+    if (!response.ok) throw new Error(`OpenCode request failed (${response.status}): ${await response.text()}`);
+    return;
+  }
+  await client.session.promptAsync(
+    {
+      sessionID: providerSessionId,
+      directory,
+      parts: [{ type: 'text', text: content }],
+    } as never,
+    { throwOnError: true },
+  );
+}
+
+/** Delivers one message to the active run, or to the session's provider when no run is tracked. */
+async function steerOpenCodeSession(sessionId: string, content: string): Promise<boolean> {
+  const message = content.trim();
+  if (!message) {
+    return false;
+  }
+
+  const run = activeOpenCodeRuns.get(sessionId);
+  if (run) {
+    try {
+      await postOpenCodeSteer(run.client, run.serverConfig, run.providerSessionId, run.directory, message);
+      return true;
+    } catch {
+      // A failed steer must not be retried against a different dialect; the
+      // caller reports it and keeps the original run intact.
+      return false;
+    }
+  }
+
+  // The run may be owned by the OpenCode app or have lost its in-memory entry
+  // after a CloudCLI restart. Resolve the stored route and post directly so the
+  // provider can apply its own steer/queue policy.
+  const session = findSessionForAbort(sessionId);
+  const providerSessionId = session?.provider_session_id;
+  if (!providerSessionId) {
+    return false;
+  }
+  const serverConfig = await findOpenCodeSessionServerConfig(providerSessionId);
+  if (!serverConfig) {
+    return false;
+  }
+  try {
+    await postOpenCodeSteer(
+      createOpenCodeServerClient(serverConfig),
+      serverConfig,
+      providerSessionId,
+      session?.project_path ?? '',
+      message,
+    );
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -1331,6 +1411,7 @@ const permissions: ProviderRuntimePermissionGateway = {
 export const opencodeRuntime = {
   run: runOpenCodeSession,
   abort: abortOpenCodeSession,
+  steer: steerOpenCodeSession,
   permissions,
 };
 

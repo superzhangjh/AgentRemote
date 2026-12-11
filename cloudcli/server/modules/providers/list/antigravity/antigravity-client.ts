@@ -161,9 +161,8 @@ export async function isAntigravityInstalled(): Promise<boolean> {
 /**
  * Finds the running Antigravity language server and the HTTP port it exposes.
  *
- * Antigravity starts the server with a random port and prints the CSRF token on
- * its command line. The HTTPS listener rejects plaintext requests, so each
- * candidate port is probed through `/healthz` until the HTTP one answers.
+ * Reads the daemon registry for new versions, or command-line credentials for
+ * older versions. Registry entries must belong to the running language server.
  */
 export async function discoverAntigravityConnection(): Promise<AntigravityConnection | null> {
   const now = Date.now();
@@ -203,7 +202,32 @@ export async function discoverAntigravityConnection(): Promise<AntigravityConnec
   const tokenMatch = processLine.match(/--csrf_token\s+(\S+)/);
   const pid = pidMatch ? Number.parseInt(pidMatch[1], 10) : 0;
   const csrfToken = tokenMatch?.[1] ?? '';
-  if (!pid || !csrfToken) {
+  if (!pid) {
+    cachedConnection = { value: null, readAt: now };
+    return null;
+  }
+
+  // Antigravity 2.37 publishes credentials here instead of --csrf_token.
+  const daemonDir = path.join(antigravityHomeDir(), 'daemon');
+  const records = await fsp.readdir(daemonDir).catch(() => [] as string[]);
+  for (const name of records) {
+    if (!/^hub_\d+\.json$/.test(name)) continue;
+    try {
+      const record = readObjectRecord(JSON.parse(await fsp.readFile(path.join(daemonDir, name), 'utf8')));
+      const port = record?.httpPort;
+      const token = record?.csrfToken;
+      if (record?.pid !== pid || typeof port !== 'number' || !Number.isInteger(port)
+        || port < 1 || port > 65535 || typeof token !== 'string' || !token.trim()) continue;
+      if (await isAntigravityHttpPort(port)) {
+        const connection = { address: `127.0.0.1:${port}`, csrfToken: token, pid };
+        cachedConnection = { value: connection, readAt: now };
+        return connection;
+      }
+    } catch {
+      // Ignore stale or partially written records.
+    }
+  }
+  if (!csrfToken) {
     cachedConnection = { value: null, readAt: now };
     return null;
   }
@@ -807,14 +831,40 @@ export async function readCascadeSteps(
   return Array.isArray(payload.steps) ? payload.steps.filter((step) => readObjectRecord(step)) : [];
 }
 
-/** Requests cancellation of the conversation's active turn. */
+/** Used by runtime cancellation and history recovery to read the native execution state. */
+export async function readAntigravityRunStatus(
+  conversationId: string,
+  connection: AntigravityConnection,
+  timeoutMs = 10_000,
+): Promise<string> {
+  const payload = await antigravityRpc('GetCascadeTrajectory', {
+    cascadeId: conversationId,
+    trajectoryVerbosity: 'CLIENT_TRAJECTORY_VERBOSITY_PROD_UI',
+    disableRehydration: true,
+  }, connection, timeoutMs);
+  return typeof payload.status === 'string' ? payload.status : '';
+}
+
+/** Runtime cancellation stops background work too, and only succeeds once the native turn is idle. */
 export async function cancelAntigravityConversation(
   conversationId: string,
   connection: AntigravityConnection,
 ): Promise<void> {
   try {
-    await antigravityRpc('CancelCascadeInvocation', { cascadeId: conversationId }, connection, 10_000);
+    await antigravityRpc('CancelCascadeInvocation', {
+      cascadeId: conversationId,
+      killBackgroundTasks: true,
+    }, connection, 10_000);
   } catch {
-    await antigravityRpc('CancelCascadeSteps', { cascadeId: conversationId }, connection, 10_000).catch(() => {});
+    // CancelCascadeSteps requires explicit step indices; an empty list is a
+    // no-op. The tree endpoint stops this conversation and its native children.
+    await antigravityRpc('ForceStopCascadeTree', { conversationId }, connection, 10_000);
   }
+  const deadline = Date.now() + 10_000;
+  while (Date.now() < deadline) {
+    const status = await readAntigravityRunStatus(conversationId, connection, Math.max(1, deadline - Date.now()));
+    if (status === 'CASCADE_RUN_STATUS_IDLE') return;
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  throw new Error('Antigravity 尚未确认停止，任务可能仍在执行，请重试停止。');
 }

@@ -68,6 +68,7 @@ The self-hosted HTTP port should be used only on a trusted local network or priv
 - **员工工作志**抽屉自动按标签沉淀每组的交付记录，作为可持续检索、可引用回输入框复用的技术手册；记录同时镜像到本机 Obsidian 库（默认 `~/.cloudcli/obsidian-vault`，可在工作志里改路径），并可连接 [ai-memory](https://github.com/akitaonrails/ai-memory)（环境变量 `AI_MEMORY_SERVER_URL` / `AI_MEMORY_AUTH_TOKEN`，不可用时自动降级且不阻塞调度）。
 - 员工在独立 Git worktree 中执行。可停止、重试、返工、查看差异和处理审批；中断任务不会自动重复执行文件修改。
 - 图片通过登录后的本地资源接口加载，支持手机与 Mac 预览；归档任务及员工工作目录的图片仍可查看。
+- 聊天内容里出现的本机图片路径会直接显示为可点开预览的图片，包括绝对路径、`~/` 路径、`file://` 链接、行内代码中的路径，以及桌面 Agent 会话里记录的本地附件路径。默认允许桌面、下载、图片、文档、影片、系统临时目录和常见 Agent 数据目录；如需追加目录，可设置环境变量 `CLOUDCLI_IMAGE_ROOTS`（多个目录用系统路径分隔符连接）后重启服务。
 
 任务状态每 3 秒刷新，并复用执行会话的实时通道。费用面板展示员工执行用量，不代表含 Boss 的完整费用；并发员工及交接摘要会产生实际模型用量。运行仍使用已配置的 Agent 运行时与额度。
 

@@ -26,8 +26,7 @@ test('local images stay within real approved directories, including symlink chec
 });
 
 
-test('owned archived task worktrees remain viewable without exposing other users', async (t) => {
-  const temp = await mkdtemp(path.join(os.tmpdir(), 'task-image-'));
+test('owned archived task worktrees remain viewable without exposing other users', async (t) => {  const temp = await mkdtemp(path.join(os.tmpdir(), 'task-image-'));
   const owned = path.join(temp, 'owned');
   const other = path.join(temp, 'other');
   await mkdir(owned); await mkdir(other);
@@ -46,3 +45,22 @@ test('owned archived task worktrees remain viewable without exposing other users
     assert.equal((await openLocalChatImage(path.join(other, 'delivery.png'), undefined, 1)).status, 'invalid');
   } finally { await rm(temp, { recursive: true, force: true }); }
 });
+
+
+test('chat preview can opt into temp and home-relative files without widening office roots', async (t) => {
+  const temp = await mkdtemp(path.join(os.tmpdir(), 'chat-user-image-'));
+  const image = path.join(temp, 'screenshot.png');
+  await writeFile(image, 'image');
+  t.mock.method(projectsDb, 'getProjectPaths', () => []);
+  t.mock.method(tasksDb, 'listTasks', () => []);
+  try {
+    // Office lookups keep the narrow worktree roots.
+    assert.equal((await openLocalChatImage(image, undefined, 1)).status, 'invalid');
+    const preview = await openLocalChatImage(image, undefined, 1, { includeUserFiles: true });
+    assert.equal(preview.status, 'found');
+    if (preview.status === 'found') preview.stream.destroy();
+    // A home-relative path is expanded before the containment check.
+    assert.equal((await openLocalChatImage('~/missing-preview.png', undefined, 1, { includeUserFiles: true })).status, 'missing');
+  } finally { await rm(temp, { recursive: true, force: true }); }
+});
+

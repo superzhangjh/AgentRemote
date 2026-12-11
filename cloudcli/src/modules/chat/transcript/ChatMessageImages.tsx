@@ -7,6 +7,7 @@ import { api } from '@/shared/api';
 import type { ChatImage } from '@/shared/types';
 import { registerNativeBackHandler } from '@/shared/utils';
 import { useImageZoom } from '@/shared/hooks/useImageZoom';
+import { normalizeLocalImageSource } from '@/modules/chat/utils/localImages';
 
 type ChatMessageImagesProps = {
   images: ChatImage[];
@@ -38,12 +39,14 @@ function useChatImageSrc(image: ChatImage, projectId?: string | null): { src: st
       return;
     }
 
-    const filename = imagePath.split(/[\\/]/).pop() || '';
+    // Desktop apps sometimes record `file://` URLs for attachments.
+    const localPath = normalizeLocalImageSource(imagePath) ?? imagePath;
+    const filename = localPath.split(/[\\/]/).pop() || '';
     let objectUrl: string | null = null;
     const controller = new AbortController();
 
     const candidateRequests: Array<() => Promise<Response>> = [
-      () => api.assets.localImage(imagePath, { signal: controller.signal }),
+      () => api.assets.localImage(localPath, { signal: controller.signal }),
       () => api.assets.image(filename, { signal: controller.signal }),
       ...(projectId
         ? [() => api.readFileBlob(projectId, imagePath, { signal: controller.signal })]

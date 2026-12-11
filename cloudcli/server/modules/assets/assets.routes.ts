@@ -99,7 +99,7 @@ router.get('/local-image', async (req, res) => {
   if (typeof req.query.path !== 'string') return res.status(400).json({ error: 'Image path required' });
   const userId = Number((req as express.Request & { user?: { id?: number | string } }).user?.id);
   if (!Number.isInteger(userId) || userId <= 0) return res.status(401).json({ error: 'Authentication required' });
-  const asset = await openLocalChatImage(req.query.path, undefined, userId);
+  const asset = await openLocalChatImage(req.query.path, undefined, userId, { includeUserFiles: true });
   if (asset.status !== 'found') return res.status(asset.status === 'invalid' ? 403 : 404).json({ error: 'Image unavailable' });
   res.setHeader('Content-Type', asset.contentType);
   res.setHeader('X-Content-Type-Options', 'nosniff');

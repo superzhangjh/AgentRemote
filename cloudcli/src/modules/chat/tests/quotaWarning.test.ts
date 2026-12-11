@@ -102,6 +102,24 @@ test('detects quota wording in a terminal provider error row', () => {
   assert.notEqual(findQuotaMessageWarning('codex', messages), null);
 });
 
+test('detects Antigravity credit exhaustion from its user message or native reason', () => {
+  for (const content of [
+    'Your AI credits balance is too low to continue.',
+    'INSUFFICIENT_G1_CREDITS_BALANCE',
+  ]) {
+    const warning = findQuotaMessageWarning('antigravity', [
+      { type: 'error', content, timestamp: 'now' } as ChatMessage,
+    ]);
+    assert.equal(warning?.provider, 'antigravity');
+    assert.equal(warning?.source, 'message');
+    assert.equal(warning?.message, content);
+    assert.equal(warning?.resetsAt, null);
+    assert.equal(findQuotaMessageWarning('antigravity', [
+      { type: 'assistant', content, timestamp: 'now' } as ChatMessage,
+    ]), null);
+  }
+});
+
 test('ignores rows that are not the final message', () => {
   const messages = [
     { type: 'error', content: 'quota exceeded', timestamp: 'now' },

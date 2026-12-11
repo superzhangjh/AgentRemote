@@ -183,6 +183,15 @@ export function parseAntigravityStep(step: unknown, fallbackIndex: number): Anti
     return parsed;
   }
 
+  if (type === 'CORTEX_STEP_TYPE_ASK_QUESTION') {
+    // A waiting question is owned by the live question panel: emitting a second
+    // static card here would show the same prompt twice. Terminal steps become
+    // the transcript's Question card, including the option the user picked.
+    const question = terminal ? parseAnsweredQuestion(record, metadata, index) : null;
+    if (question) parsed.tool = question;
+    return parsed;
+  }
+
   // Unknown step types still often carry a tool call; render those instead of
   // dropping the step from the transcript.
   if (metadata?.toolCall) {
@@ -195,15 +204,26 @@ export function parseAntigravityStep(step: unknown, fallbackIndex: number): Anti
 /**
  * Reads the failure text a step carries.
  *
- * Antigravity records API failures as `ERROR_MESSAGE` steps (the transcript
- * stores the message under `error`) and some tool/planner steps under
- * `errorDetails`. Only a step that is explicitly an error may fall back to the
+ * Antigravity records native API failures under `errorMessage.error`; the
+ * transcript uses `error`, and some tool/planner steps use `errorDetails`.
+ * Prefer the native user-facing explanation over model/debug details. Only a
+ * step that is explicitly an error may fall back to the
  * generic `message` field, so ordinary user/system text is never mistaken for
  * a failure.
  */
 function readStepErrorText(record: AnyRecord, type: string, status: string): string | undefined {
   const details = readObjectRecord(record.errorDetails);
-  const explicit = [details?.message, details?.error, record.error, record.errorMessage];
+  const nativeError = readObjectRecord(readObjectRecord(record.errorMessage)?.error);
+  const explicit = [
+    nativeError?.userErrorMessage,
+    details?.message,
+    details?.error,
+    record.error,
+    record.errorMessage,
+    nativeError?.modelErrorMessage,
+    nativeError?.shortError,
+    nativeError?.fullError,
+  ];
   for (const candidate of explicit) {
     if (typeof candidate === 'string' && candidate.trim()) {
       return candidate.trim();
@@ -375,6 +395,93 @@ function parseGenericTool(
     result,
     isError: record.status === 'CORTEX_STEP_STATUS_ERROR',
     terminal,
+  };
+}
+
+/** One answer option as the shared Question card expects it. */
+type SharedQuestionOption = { id?: string; label: string };
+
+/** Reads a native option, which is a string in tool args and `{id,text}` in a waiting interaction. */
+function readSharedQuestionOption(value: unknown): SharedQuestionOption | null {
+  if (typeof value === 'string') {
+    return value.trim() ? { label: value } : null;
+  }
+  const record = readObjectRecord(value);
+  const label = typeof record?.text === 'string'
+    ? record.text
+    : typeof record?.label === 'string'
+      ? record.label
+      : '';
+  if (!label.trim()) {
+    return null;
+  }
+  return {
+    ...(typeof record?.id === 'string' && record.id ? { id: record.id } : {}),
+    label,
+  };
+}
+
+/** Finds the native question payload on a step, however the language server exposes it. */
+function readAskQuestionSpec(record: AnyRecord, metadata: AnyRecord | null): AnyRecord | null {
+  return readObjectRecord(record.askQuestion)
+    ?? readObjectRecord(readObjectRecord(record.requestedInteraction)?.askQuestion)
+    ?? readObjectRecord(parseJson(readObjectRecord(metadata?.toolCall)?.argumentsJson));
+}
+
+/**
+ * Builds the shared Question card for a finished ask-question step.
+ *
+ * Antigravity records the model-facing tool call with string options and the
+ * answered interaction with `{id,text}` options. Both become the shared shape,
+ * and the selected ids are folded back into `answers` so the transcript shows
+ * which option the user picked instead of a raw `ask_question` JSON card.
+ */
+function parseAnsweredQuestion(
+  record: AnyRecord,
+  metadata: AnyRecord | null,
+  index: number,
+): NonNullable<AntigravityParsedStep['tool']> | null {
+  const spec = readAskQuestionSpec(record, metadata);
+  const entries = Array.isArray(spec?.questions) ? spec.questions : [];
+  const questions: Array<{ question: string; multiSelect?: boolean; options: Array<{ label: string }> }> = [];
+  const answers: Record<string, string> = {};
+
+  for (const rawEntry of entries) {
+    const entry = readObjectRecord(rawEntry);
+    const question = typeof entry?.question === 'string' ? entry.question.trim() : '';
+    if (!entry || !question) continue;
+    const options = (Array.isArray(entry.options) ? entry.options : [])
+      .map(readSharedQuestionOption)
+      .filter((option): option is SharedQuestionOption => Boolean(option));
+    const multiSelect = entry.isMultiSelect === true || entry.is_multi_select === true;
+    questions.push({
+      question,
+      ...(multiSelect ? { multiSelect: true } : {}),
+      options: options.map((option) => ({ label: option.label })),
+    });
+
+    const selectedIds = Array.isArray(entry.selectedOptionIds) ? entry.selectedOptionIds.map(String) : [];
+    const selectedLabels = selectedIds
+      .map((id) => options.find((option) => option.id === id)?.label)
+      .filter((label): label is string => Boolean(label));
+    const writeIn = typeof entry.writeInResponse === 'string' ? entry.writeInResponse.trim() : '';
+    const answer = [...selectedLabels, ...(writeIn ? [writeIn] : [])].join(', ');
+    if (answer) {
+      answers[question] = answer;
+    }
+  }
+
+  if (!questions.length) {
+    return null;
+  }
+
+  return {
+    id: readToolId(metadata, index),
+    name: 'AskUserQuestion',
+    input: { questions, ...(Object.keys(answers).length > 0 ? { answers } : {}) },
+    result: '',
+    isError: record.status === 'CORTEX_STEP_STATUS_ERROR',
+    terminal: true,
   };
 }
 

@@ -10,7 +10,7 @@ import {
   sessionsService,
 } from '@/modules/providers/index.js';
 import { chatRunRegistry } from '@/modules/websocket/services/chat-run-registry.service.js';
-import { isExternalSessionBusy, listExternalBusySessions } from '@/modules/websocket/services/external-session-activity.service.js';
+import { broadcastSessionActivity, isExternalSessionBusy, listExternalBusySessions, setExternalSessionActivity } from '@/modules/websocket/services/external-session-activity.service.js';
 import { connectedClients, WS_OPEN_STATE } from '@/modules/websocket/services/websocket-state.service.js';
 import {
   appendFilesInputTag,
@@ -28,7 +28,7 @@ import type {
   ProviderRuntimeWriter,
   RealtimeClientConnection,
 } from '@/shared/types.js';
-import { parseIncomingJsonObject } from '@/shared/utils.js';
+import { createCompleteMessage, parseIncomingJsonObject } from '@/shared/utils.js';
 
 /**
  * Trust boundary for client-supplied image attachments: chat.send options come
@@ -166,6 +166,58 @@ async function handleChatSend(
   }
 
   await dispatchRun(ws, userId, resolved.sessionId, resolved.session, data, dependencies);
+}
+
+/**
+ * Handles `chat.steer`: delivers a new user turn to a session that is already
+ * running instead of waiting for it to finish.
+ *
+ * A CloudCLI-owned run is steered through the provider runtime, which posts the
+ * message into the live turn; the run's existing event stream carries the
+ * answer, so no second run is registered. When no run is tracked locally the
+ * busy state belongs to an external client (for example the OpenCode desktop
+ * app), so the normal dispatch path asks the provider to apply its own
+ * steer/queue policy.
+ */
+async function handleChatSteer(
+  ws: WebSocket,
+  userId: string | number | null,
+  data: AnyRecord,
+  dependencies: ChatWebSocketDependencies
+): Promise<void> {
+  const resolved = resolveSendTarget(ws, data, dependencies, 'chat.steer');
+  if (!resolved) {
+    return;
+  }
+
+  const content = typeof data.content === 'string' ? data.content : '';
+  if (!content.trim()) {
+    sendProtocolError(ws, 'CONTENT_REQUIRED', 'chat.steer requires content.', resolved.sessionId);
+    return;
+  }
+
+  const run = chatRunRegistry.getRun(resolved.sessionId);
+  if (!run || run.status !== 'running') {
+    await dispatchRun(ws, userId, resolved.sessionId, resolved.session, data, dependencies);
+    return;
+  }
+
+  const steered = Boolean(await dependencies.runtime.steer?.(resolved.provider, resolved.sessionId, content));
+  if (!steered) {
+    sendProtocolError(
+      ws,
+      'STEER_FAILED',
+      `Provider "${resolved.provider}" could not accept a message while it is running.`,
+      resolved.sessionId
+    );
+    return;
+  }
+
+  sendJson(ws, {
+    kind: 'chat_steered',
+    sessionId: resolved.sessionId,
+    timestamp: new Date().toISOString(),
+  });
 }
 
 type ResolvedSendTarget = {
@@ -468,6 +520,24 @@ async function handleChatEditSend(
   );
 }
 
+/** User stops and scheduled interruptions share the same confirmed cancellation path. */
+async function interruptTrackedRun(
+  run: NonNullable<ReturnType<typeof chatRunRegistry.getRun>>,
+  dependencies: ChatWebSocketDependencies,
+): Promise<string | null> {
+  run.writer.send({ kind: 'status', provider: run.provider, sessionId: run.appSessionId, text: '正在停止，等待后台确认' });
+  try {
+    const success = await dependencies.runtime.abort(run.provider, run.appSessionId);
+    if (!success && run.status === 'running') throw new Error('后台未确认停止，任务可能仍在执行，请重试停止。');
+    chatRunRegistry.completeRunIfCurrent(run, { exitCode: 0, aborted: true });
+    return null;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    run.writer.send({ kind: 'status', provider: run.provider, sessionId: run.appSessionId, text: '停止未确认，任务可能仍在执行，可重试停止' });
+    return message;
+  }
+}
+
 /**
  * Handles `chat.abort`: cancels the run for one app session and emits the
  * terminal `complete` on its behalf (runtimes skip their own complete for
@@ -492,11 +562,8 @@ async function handleChatAbort(
   const run = chatRunRegistry.getRun(sessionId);
   if (run && run.status === 'running') {
     console.info('[Chat] Stop requested', { provider: run.provider, sessionId });
-    const success = await dependencies.runtime.abort(run.provider, sessionId);
-    chatRunRegistry.completeRun(sessionId, {
-      exitCode: success ? 0 : 1,
-      aborted: true,
-    });
+    const error = await interruptTrackedRun(run, dependencies);
+    if (error) sendProtocolError(ws, 'ABORT_FAILED', error, sessionId);
     return;
   }
 
@@ -506,9 +573,16 @@ async function handleChatAbort(
   const session = sessionsDb.getSessionById(sessionId);
   if (session) {
     console.info('[Chat] Stop requested for an untracked run', { provider: session.provider, sessionId });
-    const success = await dependencies.runtime.abort(session.provider as LLMProvider, sessionId);
-    if (success) {
-      chatRunRegistry.completeRun(sessionId, { exitCode: 0, aborted: true });
+    try {
+      const success = await dependencies.runtime.abort(session.provider as LLMProvider, sessionId);
+      if (success) {
+        setExternalSessionActivity(sessionId, session.provider as LLMProvider, false);
+        broadcastSessionActivity(sessionId, false);
+        sendJson(ws, createCompleteMessage({ provider: session.provider as LLMProvider, sessionId, exitCode: 0, aborted: true }));
+        return;
+      }
+    } catch (error) {
+      sendProtocolError(ws, 'ABORT_FAILED', error instanceof Error ? error.message : String(error), sessionId);
       return;
     }
   }
@@ -641,6 +715,7 @@ function handlePermissionResponse(ws: WebSocket, userId: string | number | null,
  *
  * Inbound protocol (client to server):
  * - `chat.send`                { sessionId, content, options? }
+ * - `chat.steer`               { sessionId, content, options? }
  * - `chat.abort`               { sessionId }
  * - `chat.subscribe`           { sessions: [{ sessionId, lastSeq? }] }
  * - `chat.permission-response` { requestId, allow, updatedInput?, message?, rememberEntry? }
@@ -709,11 +784,8 @@ export async function runDetachedChatTurn(
     // interrupted run end before this turn's stream begins. The interrupted
     // run's own dispatch settles later through completeRunIfCurrent, which is
     // scoped to that run and cannot touch the one started here.
-    const aborted = await dependencies.runtime.abort(activeRun.provider, input.sessionId);
-    chatRunRegistry.completeRun(input.sessionId, {
-      exitCode: aborted ? 0 : 1,
-      aborted: true,
-    });
+    const error = await interruptTrackedRun(activeRun, dependencies);
+    if (error) return { started: false, error };
   }
 
   return dispatchRun(
@@ -768,6 +840,9 @@ export function handleChatConnection(
           return;
         case 'chat.send':
           await handleChatSend(ws, userId, data, dependencies);
+          return;
+        case 'chat.steer':
+          await handleChatSteer(ws, userId, data, dependencies);
           return;
         case 'chat.abort':
           await handleChatAbort(ws, data, dependencies);

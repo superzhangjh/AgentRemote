@@ -111,6 +111,27 @@ test('choosing a model persists it under that provider’s key only', async () =
   assert.equal(localStorage.getItem('claude-model'), null);
 });
 
+test('an Antigravity display-name selection migrates to its CLI ID without switching models', async () => {
+  localStorage.setItem('antigravity-model', 'Gemini 3.8 Flash (Low)');
+  const { api } = await import('@/shared/api');
+  vi.spyOn(api.providers, 'models').mockImplementation(async (provider) => await okJson({
+    success: true,
+    data: provider === 'antigravity' ? { models: {
+      OPTIONS: [
+        { value: 'gemini-4-neon-high', label: 'Gemini 4 Neon (High)' },
+        { value: 'gemini-3.8-flash-low', label: 'Gemini 3.8 Flash (Low)' },
+      ],
+      DEFAULT: 'gemini-4-neon-high',
+    } } : null,
+  }) as Response);
+
+  const { result } = await renderProviderState();
+  await waitFor(() => {
+    assert.equal(result.current.providerModels.antigravity, 'gemini-3.8-flash-low');
+  });
+  assert.equal(localStorage.getItem('antigravity-model'), 'gemini-3.8-flash-low');
+});
+
 test('setting the same model twice keeps the record identity stable', async () => {
   const { result } = await renderProviderState();
   await waitFor(() => {

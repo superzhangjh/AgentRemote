@@ -844,6 +844,17 @@
   }
 }
 
+@media (max-width: 768px) {
+  .markdown-table-scroll {
+    overscroll-behavior-x: contain;
+  }
+
+  .markdown-table-scroll :is(th, td) {
+    min-width: 7em;
+    overflow-wrap: anywhere;
+  }
+}
+
 /* Hide markdown backticks in prose content */
 .prose code::before,
 .prose code::after {

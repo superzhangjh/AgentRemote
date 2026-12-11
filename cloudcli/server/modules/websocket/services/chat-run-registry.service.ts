@@ -149,11 +149,9 @@ function persistRunOutcome(appSessionId: string, outcome: SessionRunOutcome | nu
  * 4. Flip the run to `completed` when the terminal `complete` event passes by.
  */
 function decorateAndRecordEvent(run: ChatRun, message: NormalizedMessage): NormalizedMessage | null {
-  // Exactly-one-complete contract: when a run is aborted the chat handler
-  // emits the terminal `complete` immediately, but the killed runtime may
-  // still emit its own `complete` from its exit handler moments later.
-  // Whichever arrives first wins; the duplicate is dropped here.
-  if (message.kind === 'complete' && run.status === 'completed') {
+  // A stopped runtime can still return an in-flight poll or exit callback.
+  // Nothing from that finished turn may revive activity or enter a newer run.
+  if (run.status === 'completed') {
     return null;
   }
 
@@ -269,7 +267,7 @@ function decorateAndRecordEvent(run: ChatRun, message: NormalizedMessage): Norma
  * happens first wins; later calls with the same id are no-ops.
  */
 function recordProviderSessionId(run: ChatRun, providerSessionId: string): void {
-  if (!providerSessionId || run.providerSessionId === providerSessionId) {
+  if (run.status === 'completed' || !providerSessionId || run.providerSessionId === providerSessionId) {
     return;
   }
 

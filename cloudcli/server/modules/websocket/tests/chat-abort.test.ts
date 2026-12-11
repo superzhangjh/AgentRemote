@@ -7,7 +7,7 @@ import test from 'node:test';
 
 import { closeConnection, initializeDatabase, sessionsDb } from '@/modules/database/index.js';
 import { chatRunRegistry } from '@/modules/websocket/services/chat-run-registry.service.js';
-import { handleChatConnection } from '@/modules/websocket/services/chat-websocket.service.js';
+import { handleChatConnection, runDetachedChatTurn } from '@/modules/websocket/services/chat-websocket.service.js';
 import { connectedClients } from '@/modules/websocket/services/websocket-state.service.js';
 
 const SESSION_ID = 'abort-untracked-session';
@@ -89,6 +89,61 @@ test('chat.abort interrupts an untracked session instead of reporting nothing to
 
     assert.deepEqual(aborts[0], { provider: 'opencode', sessionId: SESSION_ID });
     assert.equal(socket.frames.some((frame) => frame.code === 'NO_ACTIVE_RUN'), false);
+    await waitFor(() => socket.frames.some((frame) => frame.kind === 'complete' && frame.aborted));
+  });
+});
+
+for (const failure of ['false', 'throw'] as const) {
+  test(`chat.abort keeps the tracked task running when cancellation fails (${failure})`, async () => {
+    await withGateway(async () => {
+      if (failure === 'throw') throw new Error('native stop failed');
+      return false;
+    }, async ({ socket }) => {
+      const run = chatRunRegistry.startRun({ appSessionId: SESSION_ID, provider: 'opencode', providerSessionId: null, connection: socket as never, userId: null });
+      assert.ok(run);
+      socket.emit('message', JSON.stringify({ type: 'chat.abort', sessionId: SESSION_ID }));
+      await waitFor(() => socket.frames.some((frame) => frame.code === 'ABORT_FAILED'));
+      assert.equal(chatRunRegistry.isProcessing(SESSION_ID), true);
+      assert.equal(run.events.some((event) => event.kind === 'complete'), false);
+      assert.match(run.notificationDetail ?? '', /停止未确认/);
+    });
+  });
+}
+
+test('a delayed stop acknowledgement cannot terminate a newer turn', async () => {
+  let acknowledge!: (success: boolean) => void;
+  await withGateway(() => new Promise((resolve) => { acknowledge = resolve; }), async ({ socket, aborts }) => {
+    const first = chatRunRegistry.startRun({ appSessionId: SESSION_ID, provider: 'opencode', providerSessionId: null, connection: socket as never, userId: null });
+    assert.ok(first);
+    socket.emit('message', JSON.stringify({ type: 'chat.abort', sessionId: SESSION_ID }));
+    await waitFor(() => aborts.length === 1);
+    assert.equal(first.status, 'running', 'stop must wait for the provider acknowledgement');
+    chatRunRegistry.completeRunIfCurrent(first, { exitCode: 0 });
+    const second = chatRunRegistry.startRun({ appSessionId: SESSION_ID, provider: 'opencode', providerSessionId: null, connection: socket as never, userId: null });
+    assert.ok(second);
+    acknowledge(true);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(chatRunRegistry.getRun(SESSION_ID), second);
+    assert.equal(second.status, 'running');
+  });
+});
+
+test('scheduled interruption does not dispatch another turn after a failed stop', async () => {
+  await withGateway(async () => false, async () => {
+    const run = chatRunRegistry.startRun({ appSessionId: SESSION_ID, provider: 'opencode', providerSessionId: null, connection: null, userId: null });
+    assert.ok(run);
+    let dispatched = false;
+    const result = await runDetachedChatTurn({ sessionId: SESSION_ID, content: 'scheduled', userId: null, interruptActiveRun: true }, {
+      runtime: {
+        hasRuntime: () => true,
+        abort: async () => false,
+        run: async () => { dispatched = true; },
+      } as never,
+    });
+    assert.equal(result.started, false);
+    assert.ok(result.error);
+    assert.equal(dispatched, false);
+    assert.equal(run.status, 'running');
   });
 });
 

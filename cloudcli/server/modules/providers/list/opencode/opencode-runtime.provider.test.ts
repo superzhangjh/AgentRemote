@@ -1053,3 +1053,26 @@ test('opencode runtime reports one failed terminal completion when the server re
     await stub.close();
   }
 });
+
+test('steering an untracked OpenCode session posts to the native prompt endpoint', async () => {
+  const stub = await startServerStub({ existingSession: { id: 'ses_steer', directory: '/tmp', permission: [] } });
+  try {
+    await withServerEnv(stub.url, async () => {
+      await withIsolatedDatabase(async () => {
+        sessionsDb.createAppSession('ses_steer', 'opencode', '/tmp');
+        sessionsDb.assignProviderSessionId('ses_steer', 'ses_steer');
+
+        const steered = await opencodeRuntime.steer?.('ses_steer', '先检查现有状态');
+
+        assert.equal(steered, true);
+        const prompt = stub.requests.find((request) => request.method === 'POST' && request.path.endsWith('/prompt_async'));
+        assert.ok(prompt, 'steer should submit a prompt');
+        const parts = prompt.body?.parts as Array<{ type: string; text: string }>;
+        assert.equal(parts[0]?.type, 'text');
+        assert.equal(parts[0]?.text, '先检查现有状态');
+      });
+    });
+  } finally {
+    await stub.close();
+  }
+});

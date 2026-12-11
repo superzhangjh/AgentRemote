@@ -17,6 +17,7 @@ import type { SessionStore } from '@/modules/chat/hooks/useSessionStore';
 const renderHandlers = (provider: LLMProvider = 'claude') => {
   let listener: ((event: ServerEvent) => void) | null = null;
   const failures: Array<{ sessionId: string; reason: RunFailure }> = [];
+  const idleSessions: Array<string | null | undefined> = [];
 
   renderHook(() => useChatRealtimeHandlers({
     isActive: true,
@@ -36,17 +37,26 @@ const renderHandlers = (provider: LLMProvider = 'claude') => {
     statusCheckSentAtRef: { current: new Map() },
     requestLatestMessages: async () => {},
     onSessionRunFailed: (sessionId, reason) => failures.push({ sessionId, reason }),
+    onSessionIdle: (sessionId) => { idleSessions.push(sessionId); },
     sessionStore: { appendRealtime: () => {} } as unknown as SessionStore,
   }));
 
   const dispatch = (event: ServerEvent) => listener?.(event);
-  return { dispatch, failures };
+  return { dispatch, failures, idleSessions };
 };
 
 test('a refused protocol request marks the session resendable', () => {
-  const { dispatch, failures } = renderHandlers();
+  const { dispatch, failures, idleSessions } = renderHandlers();
   dispatch({ kind: 'protocol_error', code: 'RUN_IN_PROGRESS', error: 'busy', sessionId: 'viewed-session' } as unknown as ServerEvent);
   assert.deepEqual(failures, [{ sessionId: 'viewed-session', reason: 'send_failed' }]);
+  assert.deepEqual(idleSessions, [], 'a rejected duplicate must not hide the running task');
+});
+
+test('a failed cancellation keeps the running task visible and does not offer a duplicate resend', () => {
+  const { dispatch, failures, idleSessions } = renderHandlers('antigravity');
+  dispatch({ kind: 'protocol_error', code: 'ABORT_FAILED', error: 'stop failed', sessionId: 'viewed-session' } as unknown as ServerEvent);
+  assert.deepEqual(idleSessions, []);
+  assert.deepEqual(failures, []);
 });
 
 test('a run that ended with success false marks the session resendable', () => {

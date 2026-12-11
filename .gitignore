@@ -60,3 +60,7 @@ app.*.map.json
 
 # Built APKs distributed out of band
 /apk/
+
+# Gemini MCP 本地凭据与二进制(凭据按密码对待,绝不入库)
+tools/gemini_mcp/.secret
+tools/gemini_mcp/bin/

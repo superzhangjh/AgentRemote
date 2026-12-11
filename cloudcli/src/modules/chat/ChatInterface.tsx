@@ -345,6 +345,7 @@ function ChatInterface({
     openAttachmentPicker,
     handleSubmit,
     isSubmitting,
+    canSteerWhileRunning,
     handleQuestionAnswer,
     queuedDrafts,
     queuedDraft,
@@ -601,23 +602,24 @@ function ChatInterface({
     handlePermissionDecision: handlePermissionDecisionWithRetry,
   }), [pendingPermissionRequests, handlePermissionDecisionWithRetry]);
 
+  const viewedSessionId = selectedSession?.id || currentSessionId || null;
   // A composer pick becomes the default for new chats and, when a session is
   // open, is recorded against that session so reopening it restores this model.
   const handleSelectComposerModel = useCallback(async (model: string) => {
     try {
-      await selectProviderModel(provider, model, currentSessionId || selectedSession?.id || null);
+      await selectProviderModel(provider, model, viewedSessionId);
     } catch (error) {
       console.error('Error changing the active session model:', error);
     }
-  }, [currentSessionId, provider, selectProviderModel, selectedSession?.id]);
+  }, [provider, selectProviderModel, viewedSessionId]);
 
   const handleSelectComposerEffort = useCallback(async (effort: string) => {
     try {
-      await selectProviderEffort(provider, effort, currentSessionId || selectedSession?.id || null);
+      await selectProviderEffort(provider, effort, viewedSessionId);
     } catch (error) {
       console.error('Error changing the active session reasoning effort:', error);
     }
-  }, [currentSessionId, provider, selectProviderEffort, selectedSession?.id]);
+  }, [provider, selectProviderEffort, viewedSessionId]);
 
   // Mirrors ChatComposer's own visibility check so the message pane can
   // reserve enough bottom space to keep the floating status tab from
@@ -626,7 +628,6 @@ function ChatInterface({
 
   // The viewed session's last run outcome, if it did not succeed, so the pane
   // can mark the user turn that produced it as resendable.
-  const viewedSessionId = selectedSession?.id || currentSessionId || null;
   const activeRunFailure = viewedSessionId ? runFailures[viewedSessionId] : undefined;
 
   const selectedProviderLabel =
@@ -757,6 +758,7 @@ function ChatInterface({
           onToggleFastMode={provider === 'codex' ? toggleFastMode : undefined}
           isEditingSentMessage={Boolean(editingAnchorId)}
           onCancelEditMessage={cancelEditMessage}
+          steerWhileRunning={canSteerWhileRunning}
           quotaWarning={visibleQuotaWarning}
           onDismissQuotaWarning={handleDismissQuotaWarning}
           slashCommandsCount={slashCommandsCount}
@@ -815,7 +817,7 @@ function ChatInterface({
         providerModelActions={providerModelActions}
         activeProvider={provider}
         activeProviderModel={currentProviderModel}
-        currentSessionId={currentSessionId || selectedSession?.id || null}
+        currentSessionId={viewedSessionId}
         onSelectProviderModel={selectProviderModel}
       />
     </PermissionContext.Provider>

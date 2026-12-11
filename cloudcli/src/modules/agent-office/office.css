@@ -194,6 +194,9 @@
 .office-root .prose ul, .office-root .prose ol { margin: 6px 0; padding-left: 20px; }
 .office-root .prose li { margin: 3px 0; }
 .office-root .prose table { display: block; max-width: 100%; overflow-x: auto; font-size: 12px; }
+@media (max-width: 768px) {
+  .office-root .markdown-table-scroll > table { display: table; }
+}
 .office-root .prose a { color: var(--office-accent); }
 .office-root .prose strong, .office-root .prose th { color: var(--office-ink); }
 .office-root .prose :not(pre) > code { color: var(--office-ink); background: var(--office-soft); }

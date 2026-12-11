@@ -1,5 +1,5 @@
 import React, { memo, useMemo, useState } from 'react';
-import ReactMarkdown from 'react-markdown';
+import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
 import remarkBreaks from 'remark-breaks';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
@@ -15,6 +15,7 @@ import { usePaletteOps } from '@/modules/command-palette';
 import { buildSyntaxTheme } from '@/modules/chat/utils/syntaxHighlightTheme';
 import type { PrismStyleSheet } from '@/modules/chat/utils/syntaxHighlightTheme';
 import { MarkdownImage } from '@/modules/chat/transcript/MarkdownImage';
+import { isLocalImageReference, localImageLabel, normalizeLocalImageSource, remarkLocalImages } from '@/modules/chat/utils/localImages';
 
 type MarkdownProps = {
   children: React.ReactNode;
@@ -63,6 +64,12 @@ const MATH_DELIMITER = /\$\$|\\\(|\\\[/;
 
 const EMPTY_PLUGINS: never[] = [];
 
+// React Markdown drops custom protocols such as `file:` by default. Keep local
+// image destinations intact so MarkdownImage can fetch them through the asset
+// route; every other URL keeps the library's safety transform.
+const keepLocalImageUrl = (url: string): string =>
+  normalizeLocalImageSource(url) ? url : defaultUrlTransform(url);
+
 type CodeBlockProps = {
   node?: any;
   className?: string;
@@ -83,6 +90,12 @@ const CodeBlock = ({ node: _node, className, children, forceBlock, ...props }: C
   const shouldInline = !forceBlock && !/[\r\n]/.test(raw);
 
   if (shouldInline) {
+    // Agent replies commonly put a local screenshot path in inline code. On a
+    // phone that path is unreadable, so show the image itself.
+    const inlinePath = raw.trim();
+    if (isLocalImageReference(inlinePath)) {
+      return <MarkdownImage src={inlinePath} alt={localImageLabel(inlinePath)} />;
+    }
     return (
       <code
         className={`whitespace-pre-wrap break-words rounded-md border border-border/70 bg-muted px-1.5 py-0.5 font-mono text-[0.875em] text-foreground ${className || ''
@@ -222,7 +235,7 @@ const markdownComponents = {
   ),
   li: ({ children }: { children?: React.ReactNode }) => <li className="[&>div:last-child]:mb-0 [&>div]:mb-1">{children}</li>,
   table: ({ children }: { children?: React.ReactNode }) => (
-    <div className="my-3 overflow-x-auto rounded-lg border border-border">
+    <div className="markdown-table-scroll my-3 overflow-x-auto rounded-lg border border-border">
       {/* my-0 cancels Tailwind Typography's table margin, which would show as blank bands inside the border */}
       <table className="my-0 min-w-full border-collapse text-sm">{children}</table>
     </div>
@@ -255,7 +268,9 @@ function MarkdownBodyRenderer({ children, breaks = false }: Omit<MarkdownProps, 
   const hasMath = useMemo(() => MATH_DELIMITER.test(content), [content]);
   const remarkPlugins = useMemo(
     () => {
-      const plugins: unknown[] = [remarkGfm];
+      // Run local-path promotion before GFM so a bare path becomes an image
+      // node instead of being parsed as plain paragraph text.
+      const plugins: unknown[] = [remarkLocalImages, remarkGfm];
       if (hasMath) {
         plugins.push([remarkMath, { singleDollarTextMath: false }]);
       }
@@ -313,7 +328,7 @@ function MarkdownBodyRenderer({ children, breaks = false }: Omit<MarkdownProps, 
   );
 
   return (
-    <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={components as any}>
+    <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={components as any} urlTransform={keepLocalImageUrl}>
       {content}
     </ReactMarkdown>
   );
