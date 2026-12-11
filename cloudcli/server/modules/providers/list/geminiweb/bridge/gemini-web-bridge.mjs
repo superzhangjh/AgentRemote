@@ -37,6 +37,7 @@ const CONNECTOR_MENTION = process.env.GEMINI_WEB_CONNECTOR_MENTION?.trim() ?? 'G
 const SESSION_TITLE = process.env.GEMINI_WEB_SESSION_TITLE?.trim() ?? 'Local Mcp Stockstock';
 // 网页对 MCP 工具调用会弹「允许」授权,无人值守场景默认自动批准。
 const AUTO_ALLOW = process.env.GEMINI_WEB_AUTO_ALLOW !== '0';
+const TOOL_HINT = process.env.GEMINI_WEB_TOOL_HINT !== '0';
 const POLL_INTERVAL_MS = 600;
 const TURN_TIMEOUT_MS = 10 * 60 * 1000;
 const STABLE_ROUNDS_FOR_DONE = 3;
@@ -374,19 +375,24 @@ class GeminiWebBridge {
       throw new Error('未登录 Google 账号：请在弹出的浏览器窗口完成登录后重试。');
     }
 
-    // 每回合从主页出发:解析侧栏找到目标会话条目并点击进入(SPA 内部
-    // 导航,不受深链重定向影响),在会话页发送即可真正续接上下文;
-    // 会话历史由 Gemini 服务端维护,无需把旧对话拼进 prompt。
-    await page.goto(GEMINI_HOME_URL, { waitUntil: 'domcontentloaded', timeout: 45_000 });
+    // 侧栏会话列表只在「会话页」渲染(主页 /app 不渲染),先深链到任一
+    // 已知会话页让侧栏加载,再解析定位目标会话;都不匹配则回退主页新对话。
+    const seedWebId = Object.values(this.loadSessions())[0]?.webId ?? 'cbffe0a061be7ead';
+    await page.goto(`https://gemini.google.com/app/${seedWebId}`, { waitUntil: 'domcontentloaded', timeout: 45_000 }).catch(() => {});
+    await queryLast(page, RESPONSE_SELECTORS, 8_000).catch(() => {});
 
     const registered = conversationId ? this.getSession(conversationId) : null;
     if (registered?.webId) {
       await this.openConversation(page, registered.webId);
     } else if (await this.tryOpenByTitle(page, SESSION_TITLE, conversationId, turn)) {
       // 已打开默认会话(含本地 MCP 授权与历史),回合在此会话内续接。
-    } else if (!(await queryFirst(page, INPUT_SELECTORS, 10_000))) {
-      await this.bringToFront();
-      throw new Error('未找到 Gemini 输入框（页面可能改版或尚未登录）。');
+    } else {
+      // 回退:主页发起全新对话(无本地工具,仅普通聊天)。
+      await page.goto(GEMINI_HOME_URL, { waitUntil: 'domcontentloaded', timeout: 45_000 }).catch(() => {});
+      if (!(await queryFirst(page, INPUT_SELECTORS, 10_000))) {
+        await this.bringToFront();
+        throw new Error('未找到 Gemini 输入框（页面可能改版或尚未登录）。');
+      }
     }
 
     // 发送前的最后一个回复即"基线"：新回合的回复必须与它不同，
@@ -407,12 +413,15 @@ class GeminiWebBridge {
     // @ 提及连接器:网页对话不通过菜单提及就不会挂载本地 MCP 工具。
     if (CONNECTOR_MENTION) {
       const mentioned = await mentionConnector(page, CONNECTOR_MENTION);
-      if (!mentioned) {
-        body = `@${CONNECTOR_MENTION} ${body}`;
-        console.warn('[gemini-web-bridge] 提及菜单未找到连接器，保留纯文本 @ 前缀');
-      } else {
-        console.log('[gemini-web-bridge] 已通过菜单提及连接器:', CONNECTOR_MENTION);
-      }
+      // 能力指引:告知 Gemini 它拥有的本机工具与仓库范围,否则模糊指令
+      // (如「改一下版本号」)会被它当成普通聊天拒绝,而不是主动调用工具。
+      const toolHint = TOOL_HINT
+        ? `（你已通过 @${CONNECTOR_MENTION} 连接本机工具：可用 read_file / write_file / edit_file / search_text 直接读写 /Users/zhangjianhong/project/StockStock 仓库。涉及该仓库的请求请直接调用工具完成后再回复，不要询问我是否可以。）\n`
+        : '';
+      body = mentioned ? `${toolHint}${body}` : `@${CONNECTOR_MENTION} ${toolHint}${body}`;
+      console.log(mentioned
+        ? '[gemini-web-bridge] 已通过菜单提及连接器并附加工具指引'
+        : '[gemini-web-bridge] 提及菜单未找到连接器，保留纯文本 @ 前缀');
     }
 
     await page.keyboard.insertText(body);
@@ -598,6 +607,15 @@ class GeminiWebBridge {
       return JSON.parse(readFileSync(SESSIONS_FILE, 'utf8'))[anchorId] ?? null;
     } catch {
       return null;
+    }
+  }
+
+  /** 读取锚点→网页会话 id 的持久映射。 */
+  loadSessions() {
+    try {
+      return JSON.parse(readFileSync(SESSIONS_FILE, 'utf8'));
+    } catch {
+      return {};
     }
   }
 
