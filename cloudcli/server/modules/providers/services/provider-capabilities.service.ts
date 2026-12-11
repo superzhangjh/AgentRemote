@@ -142,7 +142,7 @@ const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
     supportsFiles: false,
     fileDelivery: 'path',
     supportsAbort: true,
-    supportsPermissionRequests: false,
+    supportsPermissionRequests: true,
     supportsTokenUsage: false,
     supportsEffort: false,
     supportsMessageEditing: false,

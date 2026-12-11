@@ -238,11 +238,15 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
                           ? t('messageTypes.codex')
                           : provider === 'gemini'
                             ? t('messageTypes.gemini', { defaultValue: 'Gemini' })
+                            : provider === 'geminiweb'
+                              ? t('messageTypes.geminiweb', { defaultValue: 'Gemini Web' })
                             : provider === 'antigravity'
                               ? t('messageTypes.antigravity', { defaultValue: 'Antigravity' })
                             : provider === 'opencode'
                                 ? t('messageTypes.opencode', { defaultValue: 'OpenCode' })
-                                : t('messageTypes.claude'))}
+                                : provider === 'kiro'
+                                  ? t('messageTypes.kiro', { defaultValue: 'Kiro' })
+                                  : t('messageTypes.claude'))}
               </div>
             </div>
           )}

@@ -1,6 +1,7 @@
 import { notifyRunFailed, notifyRunStopped } from '@/modules/notifications/index.js';
 import type {
   AnyRecord,
+  ProviderPermissionDecision,
   ProviderRuntimeContext,
   ProviderRuntimeWriter,
 } from '@/shared/types.js';
@@ -8,7 +9,11 @@ import {
   appendFilesInputTag,
   appendImagesInputTag,
 } from '@/shared/image-attachments.js';
-import { createCompleteMessage, createNormalizedMessage } from '@/shared/utils.js';
+import {
+  createCompleteMessage,
+  createNormalizedMessage,
+  readObjectRecord,
+} from '@/shared/utils.js';
 
 import {
   bridgeRequest,
@@ -20,14 +25,19 @@ const POLL_INTERVAL_MS = 1000;
 const MAX_TURN_DURATION_MS = 12 * 60 * 1000;
 
 type TurnSnapshot = {
-  status: 'running' | 'done' | 'error' | 'aborted';
+  status: 'running' | 'queued' | 'done' | 'error' | 'aborted' | 'choices';
   text: string;
+  choices: { label: string }[];
   conversationId: string | null;
   error: string | null;
   aborted: boolean;
 };
 
 const activeTurns = new Map<string, { turnId: string; controller: AbortController }>();
+
+/** Gemini 选择题审批卡片的 requestId → 决议回调(chat.permission-response 唤醒)。 */
+const pendingChoiceDecisions = new Map<string, (decision: ProviderPermissionDecision) => void>();
+const CHOICE_QUESTION = '请选择你的答案';
 
 /** Builds the prompt, appending attachment paths when this turn carries them. */
 function buildPrompt(command: string, options: AnyRecord): string {
@@ -74,10 +84,15 @@ export async function spawnGeminiWeb(
   context: ProviderRuntimeContext,
 ): Promise<void> {
   const appSessionId = typeof options.sessionId === 'string' ? options.sessionId : null;
-  const providerSessionId = context.resolveProviderSessionId(appSessionId);
+  const existingProviderSessionId = context.resolveProviderSessionId(appSessionId);
+  // 网页端每个回合都是全新对话(上下文由桥注入历史承载),网页自身的
+  // conversationId 每回合都会变;因此锚点由这里生成并稳定复用,网页
+  // 返回的 id 仅作调试信息,不再写回绑定。
+  const anchorId = existingProviderSessionId
+    ?? `gmweb-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
   const prompt = buildPrompt(command, options);
 
-  let sessionId = providerSessionId ?? appSessionId;
+  let sessionId = existingProviderSessionId ?? appSessionId;
   let turnId: string | null = null;
   const controller = new AbortController();
   if (appSessionId) {
@@ -102,14 +117,39 @@ export async function spawnGeminiWeb(
     if (controller.signal.aborted) return;
 
     if (!health.loggedIn) {
+      // 桥刚启动时登录检测可能滞后(watchAuthLoop 首轮要等页面就绪),
+      // 轮询等待至多 30 秒再下结论,避免把启动窗口误报成未登录。
+      const deadline = Date.now() + 30_000;
+      while (!health.loggedIn && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 3000));
+        health = await ensureGeminiWebBridge();
+      }
+    }
+    if (!health.loggedIn) {
       await bridgeRequest('POST', '/auth/open').catch(() => {});
       throw new Error('Gemini 网页尚未登录：已在屏幕上打开登录窗口，请完成 Google 登录后重新发送这条消息。');
     }
 
     emit({ kind: 'status', text: '正在把消息提交到 Gemini 网页会话' });
+
+    // 首轮先建立锚点绑定:后续回合 chat 层会经 resolveProviderSessionId
+    // 把同一锚点传回,桥以锚点命名 transcript 并注入历史。
+    if (!existingProviderSessionId) {
+      sessionId = anchorId;
+      if (ws.setSessionId && typeof ws.setSessionId === 'function') {
+        ws.setSessionId(anchorId);
+      }
+      ws.send(createNormalizedMessage({
+        kind: 'session_created',
+        newSessionId: anchorId,
+        sessionId: anchorId,
+        provider: 'geminiweb',
+      }));
+    }
+
     const accepted = await bridgeRequest<{ ok: boolean; turnId: string }>('POST', '/send', {
       prompt,
-      conversationId: providerSessionId,
+      conversationId: anchorId,
     });
     turnId = accepted.turnId;
     if (appSessionId) {
@@ -118,7 +158,7 @@ export async function spawnGeminiWeb(
     }
 
     const startedAt = Date.now();
-    let emittedLength = 0;
+    let lastSeenText = '';
     let snapshot: TurnSnapshot | null = null;
     for (;;) {
       if (controller.signal.aborted) {
@@ -136,24 +176,59 @@ export async function spawnGeminiWeb(
       }
       snapshot = await bridgeRequest<TurnSnapshot & { ok: boolean }>('GET', `/turn/${turnId}`);
 
-      if (snapshot.conversationId && snapshot.conversationId !== providerSessionId) {
-        const nextSessionId = snapshot.conversationId;
-        sessionId = nextSessionId;
-        if (ws.setSessionId && typeof ws.setSessionId === 'function') {
-          ws.setSessionId(nextSessionId);
+      // 文本回传:同一回复单调追加走增量;网页换了新对话(选项提交后、
+      // 历史注入后的新回合)则以新段落补发全量。
+      if (snapshot.text && snapshot.text !== lastSeenText) {
+        if (lastSeenText && snapshot.text.startsWith(lastSeenText)) {
+          emit({ kind: 'stream_delta', content: snapshot.text.slice(lastSeenText.length) });
+        } else if (lastSeenText) {
+          emit({ kind: 'stream_delta', content: `\n\n${snapshot.text}` });
+        } else {
+          emit({ kind: 'stream_delta', content: snapshot.text });
         }
-        ws.send(createNormalizedMessage({
-          kind: 'session_created',
-          newSessionId: nextSessionId,
-          sessionId: nextSessionId,
-          provider: 'geminiweb',
-        }));
+        lastSeenText = snapshot.text;
       }
 
-      if (snapshot.text.length > emittedLength) {
-        const delta = snapshot.text.slice(emittedLength);
-        emittedLength = snapshot.text.length;
-        emit({ kind: 'stream_delta', content: delta });
+      if (snapshot.status === 'choices' && snapshot.choices.length >= 2) {
+        // Gemini 出了选择题(radio):映射成 AskUserQuestion 审批卡片,
+        // 手机/网页可直接点选,选择会点回网页的选项按钮。
+        const requestId = `geminiweb:${turnId}:choice`;
+        emit({
+          kind: 'permission_request',
+          requestId,
+          toolName: 'AskUserQuestion',
+          input: {
+            questions: [{
+              question: CHOICE_QUESTION,
+              multiSelect: false,
+              options: snapshot.choices.map((choice) => ({ label: choice.label })),
+            }],
+          },
+        });
+        emit({ kind: 'status', text: 'Gemini 出了选择题，等待你在审批卡片中选择' });
+        const decision = await new Promise<ProviderPermissionDecision>((resolve) => {
+          pendingChoiceDecisions.set(requestId, resolve);
+        });
+        if (controller.signal.aborted) {
+          await bridgeRequest('POST', `/turn/${turnId}/abort`).catch(() => {});
+          break;
+        }
+        const answers = readObjectRecord(readObjectRecord(decision.updatedInput)?.answers);
+        const answerText = typeof answers?.[CHOICE_QUESTION] === 'string' ? answers[CHOICE_QUESTION] as string : '';
+        const indices = decision.allow
+          ? snapshot.choices
+              .map((choice, index) => (answerText.includes(choice.label) ? index : -1))
+              .filter((index) => index >= 0)
+          : [];
+        if (indices.length === 0) {
+          emit({ kind: 'status', text: '已跳过选择，结束本回合' });
+          await bridgeRequest('POST', `/turn/${turnId}/answer`, { skip: true }).catch(() => {});
+        } else {
+          emit({ kind: 'status', text: '已提交选择，等待 Gemini 响应' });
+          await bridgeRequest('POST', `/turn/${turnId}/answer`, { indices }).catch(() => {});
+        }
+        emit({ kind: 'permission_resolved', requestId });
+        continue;
       }
 
       if (snapshot.status === 'done' || snapshot.status === 'aborted') break;
@@ -213,4 +288,19 @@ export const geminiWebRuntime = {
     context: ProviderRuntimeContext,
   ) => spawnGeminiWeb(command, options, writer, context),
   abort: (sessionId: string) => abortGeminiWebSession(sessionId),
+  permissions: {
+    /** 选择题决议回调:chat.permission-response 由服务层广播到这里。 */
+    resolve(requestId: string, decision: ProviderPermissionDecision): void {
+      const resolver = pendingChoiceDecisions.get(requestId);
+      if (resolver) {
+        pendingChoiceDecisions.delete(requestId);
+        resolver(decision);
+      }
+    },
+    listPending(_sessionId: string): unknown[] {
+      // 选择题卡片不跨服务重启恢复:重启后 Gemini 会话页里的选项仍在,
+      // 用户直接发下一条消息即可继续。
+      return [];
+    },
+  },
 };

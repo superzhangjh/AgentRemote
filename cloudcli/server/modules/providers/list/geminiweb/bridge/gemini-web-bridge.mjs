@@ -14,7 +14,7 @@
  */
 
 import { createRequire } from 'node:module';
-import { existsSync, mkdirSync, appendFileSync } from 'node:fs';
+import { existsSync, mkdirSync, appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -30,6 +30,7 @@ const DATA_DIR = process.env.GEMINI_WEB_BRIDGE_DATA_DIR
   || path.join(os.homedir(), '.cloudcli', 'gemini-web');
 const PROFILE_DIR = path.join(DATA_DIR, 'profile');
 const TRANSCRIPTS_DIR = path.join(DATA_DIR, 'transcripts');
+const SESSIONS_FILE = path.join(DATA_DIR, 'sessions.json');
 const POLL_INTERVAL_MS = 600;
 const TURN_TIMEOUT_MS = 10 * 60 * 1000;
 const STABLE_ROUNDS_FOR_DONE = 3;
@@ -93,6 +94,47 @@ async function readLastReplyText(page) {
   return '';
 }
 
+/** 从回复文本解析选择题选项:连续的「A. / A) / A、」行,2-6 个视为选择题。 */
+function parseChoicesFromText(text) {
+  const lines = String(text).split('\n').map((line) => line.trim()).filter(Boolean);
+  const optionRe = /^(?:\(?([A-Fa-f])[).、.:：]\s*)(.+)$/;
+  const choices = [];
+  for (const line of lines) {
+    const match = optionRe.exec(line);
+    if (match) {
+      choices.push({ label: `${match[1].toUpperCase()}. ${match[2]}`.trim() });
+    } else if (choices.length >= 2) {
+      break;
+    } else if (choices.length > 0) {
+      choices.length = 0;
+    }
+  }
+  return choices.length >= 2 && choices.length <= 6 ? choices : [];
+}
+
+/** 读取当前页面最后一个回复元素文本,并尝试解析其中的选择题选项。 */
+async function readChoices(page) {
+  const text = await readLastReplyText(page);
+  return parseChoicesFromText(text);
+}
+
+/** 把文本送进 Gemini 输入框并发送(供回合消息与选择题回答复用)。 */
+async function sendIntoPage(page, text) {
+  const input = await queryFirst(page, INPUT_SELECTORS, 10_000);
+  if (!input) {
+    throw new Error('未找到 Gemini 输入框（页面可能改版或尚未登录）。');
+  }
+  await input.click();
+  await page.keyboard.insertText(text);
+  await page.waitForTimeout(300);
+  const sendButton = await queryFirst(page, SEND_BUTTON_SELECTORS, 2000);
+  if (sendButton) {
+    await sendButton.click().catch(() => {});
+  } else {
+    await page.keyboard.press('Enter');
+  }
+}
+
 /** 连续文本选择器兜底：返回第一个可见命中的元素。 */
 async function queryFirst(page, selectors, timeoutMs = 5000) {
   for (const selector of selectors) {
@@ -117,7 +159,6 @@ const RESPONSE_SELECTORS = [
   'model-response message-content',
   'model-response .markdown',
   'model-response',
-  'message-content',
 ];
 
 const SEND_BUTTON_SELECTORS = [
@@ -131,6 +172,7 @@ const STOP_BUTTON_SELECTORS = [
   'button[aria-label*="停止"]',
 ];
 
+
 function readConversationIdFromUrl(url) {
   const match = /gemini\.google\.com\/app\/([0-9a-f]{8,})/i.exec(url || '');
   return match ? match[1] : null;
@@ -140,6 +182,7 @@ class GeminiWebBridge {
   constructor() {
     this.turns = new Map();
     this.currentTurnId = null;
+    this.turnQueue = [];
     this.loggedIn = false;
     this.ready = false;
     this.context = null;
@@ -167,6 +210,10 @@ class GeminiWebBridge {
     });
     this.page = this.context.pages()[0] ?? await this.context.newPage();
     await this.openGemini();
+    // ready 之前先同步完成一次登录判定:runtime 在 ready=true 后立即读
+    // /health,若此时 loggedIn 还是初始 false,首个回合会被误拒成
+    // 「尚未登录」。cookie 判定不受页面渲染进度影响,一轮即可得到准确值。
+    this.loggedIn = await this.detectLoggedIn(15_000);
     // 后台轮询登录态：跳到 Google 登录页或输入框消失都视为未登录。
     void this.watchAuthLoop();
     this.ready = true;
@@ -221,22 +268,36 @@ class GeminiWebBridge {
     }
   }
 
-  ensureReadyForSend() {
-    if (!this.ready || !this.page) throw new Error('桥尚未完成浏览器启动，请稍后重试。');
-    if (this.currentTurnId) throw new Error('上一次回合仍在运行，请等待完成或先中止。');
+  /** 把回合放进执行队列:桥只有一套浏览器页面,多会话并发在此串行化,
+   *  排队中的回合对 CloudCLI 呈现为 status=queued,互不交叉。 */
+  enqueueTurn(turnId, prompt, conversationId, turn) {
+    turn.status = 'queued';
+    this.turnQueue.push({ turnId, prompt, conversationId, turn });
+    this.pumpTurns();
   }
 
-  async sendTurn(turnId, prompt, conversationId) {
-    const page = this.page;
-    const turn = { status: 'running', text: '', delta: '', conversationId: conversationId ?? null, error: null, aborted: false, startedAt: Date.now() };
-    this.turns.set(turnId, turn);
-    this.currentTurnId = turnId;
-    void this.runTurn(turnId, prompt, conversationId, turn, page).catch((error) => {
-      turn.status = 'error';
-      turn.error = error instanceof Error ? error.message : String(error);
-    }).finally(() => {
-      if (this.currentTurnId === turnId) this.currentTurnId = null;
-    });
+  /** 依次执行队列中的回合;同一时间只有一个回合使用页面。 */
+  pumpTurns() {
+    if (this.currentTurnId || !this.page) return;
+    const next = this.turnQueue.shift();
+    if (!next) return;
+    const turn = this.turns.get(next.turnId);
+    if (!turn || turn.aborted) {
+      this.pumpTurns();
+      return;
+    }
+    this.currentTurnId = next.turnId;
+    turn.status = 'running';
+    turn.startedAt = Date.now();
+    void this.runTurn(next.turnId, next.prompt, next.conversationId, turn, this.page)
+      .catch((error) => {
+        turn.status = 'error';
+        turn.error = error instanceof Error ? error.message : String(error);
+      })
+      .finally(() => {
+        if (this.currentTurnId === next.turnId) this.currentTurnId = null;
+        this.pumpTurns();
+      });
   }
 
   async runTurn(turnId, prompt, conversationId, turn, page) {
@@ -245,18 +306,15 @@ class GeminiWebBridge {
       throw new Error('未登录 Google 账号：请在弹出的浏览器窗口完成登录后重试。');
     }
 
-    // 续会话先回到原对话页，并等历史回复渲染完成——网页端在历史未加载
-    // 完成时提交消息会丢失先前的上下文。
-    if (conversationId) {
-      await page.goto(`https://gemini.google.com/app/${conversationId}`, { waitUntil: 'domcontentloaded', timeout: 45_000 });
-      await queryLast(page, RESPONSE_SELECTORS, 10_000);
-      await page.waitForTimeout(1500);
-    } else if (!page.url().startsWith('https://gemini.google.com/app')) {
-      await page.goto(GEMINI_HOME_URL, { waitUntil: 'domcontentloaded', timeout: 45_000 });
-    }
+    // 每回合从主页出发:解析侧栏找到目标会话条目并点击进入(SPA 内部
+    // 导航,不受深链重定向影响),在会话页发送即可真正续接上下文;
+    // 会话历史由 Gemini 服务端维护,无需把旧对话拼进 prompt。
+    await page.goto(GEMINI_HOME_URL, { waitUntil: 'domcontentloaded', timeout: 45_000 });
 
-    const input = await queryFirst(page, INPUT_SELECTORS, 10_000);
-    if (!input) {
+    const registered = conversationId ? this.getSession(conversationId) : null;
+    if (registered?.webId) {
+      await this.openConversation(page, registered.webId);
+    } else if (!(await queryFirst(page, INPUT_SELECTORS, 10_000))) {
       await this.bringToFront();
       throw new Error('未找到 Gemini 输入框（页面可能改版或尚未登录）。');
     }
@@ -265,62 +323,78 @@ class GeminiWebBridge {
     // 否则会把续会话页面里的历史回复当成新回复抓回去。
     const baselineText = await readLastReplyText(page);
 
-    await input.click();
-    await page.keyboard.insertText(prompt);
-    await page.waitForTimeout(300);
+    // 隔离声明:Gemini 账号级记忆(Saved Info)会把之前会话的话题带进新
+    // 对话,开头显式声明独立请求可以显著缓解内容漂移。
+    await sendIntoPage(page, `（这是一次全新的独立提问，不要参考你记忆中的任何旧话题）\n${prompt}`);
 
-    const sendButton = await queryFirst(page, SEND_BUTTON_SELECTORS, 2000);
-    if (sendButton) {
-      await sendButton.click().catch(() => {});
-    } else {
-      await page.keyboard.press('Enter');
-    }
-
-    // 新会话在首个回合提交后 URL 会出现 conversationId。
-    if (!turn.conversationId) {
+    if (!turn.webId) {
       try {
         await page.waitForURL(/\/app\/[0-9a-f]{8,}/i, { timeout: 15_000 });
       } catch {
         // 部分改版可能不改变 URL，继续以轮询回复为准。
       }
     }
-    turn.conversationId = readConversationIdFromUrl(page.url()) ?? turn.conversationId ?? null;
+    turn.webId = readConversationIdFromUrl(page.url()) ?? turn.webId ?? null;
+    if (conversationId && turn.webId && registered?.webId !== turn.webId) {
+      this.saveSession(conversationId, turn.webId);
+    }
 
     await this.pollTurnReply(turn, page, baselineText);
+    if (turn.status === 'choices') {
+      // Gemini 出了选择题:保持 choices 状态等待用户点选(runtime 会把
+      // 审批卡片发给前端;answerTurn 提交后恢复 running)。此刻回合尚未
+      // 结束,不覆盖状态、不归档 transcript。
+      return;
+    }
     turn.status = turn.aborted ? 'aborted' : 'done';
-    this.appendTranscript(turn.conversationId, [
+    // transcript 按"网页会话 id"归档:与网页会话一一对应,续接时靠
+    // sessions.json 里的锚点→网页 id 映射找回会话。
+    this.appendTranscript(turn.webId, [
       { type: 'user', content: prompt, ts: new Date(turn.startedAt).toISOString() },
       { type: 'gemini', content: turn.text, model: 'web', ts: new Date().toISOString() },
     ]);
   }
 
-  /** 轮询最后一个回复元素的文本；与发送前基线不同且稳定即视为回合完成。 */
+  /** 轮询最后一个回复元素的文本；完成判定以「停止按钮消失」为主导。
+   *  回复完成后网页会弹出推荐卡片等动画元素,回复文本持续微变,按文本
+   *  相等判定永远无法收敛;光标类装饰字符在 clean() 里剔除。 */
   async pollTurnReply(turn, page, baselineText) {
-    let stableRounds = 0;
-    let lastText = baselineText;
+    const clean = (value) => String(value || '').replace(/[\u2588\u258d\u258f\u00b7\u2022\u25c6\u258c]/g, '').trim();
+    const baseline = clean(baselineText);
+    let stableStopRounds = 0;
+    let lastText = baseline;
     while (Date.now() - turn.startedAt < TURN_TIMEOUT_MS) {
       if (turn.aborted) {
-        turn.text = lastText === baselineText ? '' : lastText;
+        turn.text = lastText === baseline ? '' : lastText;
         return;
       }
       if (page.url().includes('accounts.google.com')) {
         throw new Error('登录已过期：请重新打开登录窗口完成 Google 登录。');
       }
-      const text = await readLastReplyText(page);
-      if (text && text !== baselineText) {
-        turn.text = text;
+      const text = clean(await readLastReplyText(page));
+      if (text && text !== baseline) {
+        if (text.length > (turn.text || '').length) {
+          turn.text = text;
+        }
         const stopVisible = await queryFirst(page, STOP_BUTTON_SELECTORS, 300);
-        stableRounds = text === lastText && !stopVisible ? stableRounds + 1 : 0;
+        stableStopRounds = stopVisible ? 0 : stableStopRounds + 1;
         lastText = text;
-        if (stableRounds >= STABLE_ROUNDS_FOR_DONE) {
+        if (stableStopRounds >= STABLE_ROUNDS_FOR_DONE + 2) {
+          // 回复稳定后,从文本解析 Gemini 是否出了选择题(连续 A./B./C. 行)。
+          const choices = parseChoicesFromText(lastText);
+          if (!turn.aborted && choices.length >= 2) {
+            turn.choices = choices;
+            turn.status = 'choices';
+            return;
+          }
           return;
         }
       } else {
-        stableRounds = 0;
+        stableStopRounds = 0;
       }
       await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
     }
-    turn.text = lastText === baselineText ? '' : lastText;
+    turn.text = lastText === baseline ? '' : lastText;
     throw new Error('回合等待超过 10 分钟，已停止。');
   }
 
@@ -328,9 +402,119 @@ class GeminiWebBridge {
     const turn = this.turns.get(turnId);
     if (!turn) return { aborted: false };
     turn.aborted = true;
+    if (turn.status === 'queued') {
+      // 还在队列里:直接标记结束,等 pump 跳过它。
+      turn.status = 'aborted';
+      this.turnQueue = this.turnQueue.filter((entry) => entry.turnId !== turnId);
+      return { aborted: true };
+    }
     const stop = this.page ? await queryFirst(this.page, STOP_BUTTON_SELECTORS, 500) : null;
     if (stop) await stop.click().catch(() => {});
     return { aborted: true };
+  }
+
+  /** 用户在 CloudCLI(手机/网页)点选了选择题:把所选选项作为消息发回 Gemini,并继续等待其响应。 */
+  async answerTurn(turnId, indices, skip) {
+    const turn = this.turns.get(turnId);
+    if (!turn) return { ok: false, error: '未知 turnId' };
+    if (skip) {
+      turn.choices = [];
+      turn.status = 'done';
+      return { ok: true, skipped: true };
+    }
+    const index = Array.isArray(indices) && indices.length > 0 ? indices[0] : null;
+    if (index === null || typeof index !== 'number' || !this.page
+      || !Array.isArray(turn.choices) || !turn.choices[index]) {
+      return { ok: false, error: '缺少有效的选项序号' };
+    }
+    const label = turn.choices[index].label;
+    turn.startedAt = Date.now();
+    turn.status = 'running';
+    turn.choices = [];
+    await sendIntoPage(this.page, label);
+    const baselineText = await readLastReplyText(this.page);
+    turn.status = 'running';
+    void this.pollTurnReply(turn, this.page, baselineText).then(() => {
+      // 选择题之后的回合完成:归档该轮(选项 + Gemini 的回应);若又出了
+      // 连环选择题,状态会停在 choices,由下一次点选继续驱动。
+      if (turn.status === 'done') {
+        this.appendTranscript(turn.webId, [
+          { type: 'user', content: label, ts: new Date().toISOString() },
+          { type: 'gemini', content: turn.text, model: 'web', ts: new Date().toISOString() },
+        ]);
+      }
+    }).catch((error) => {
+      turn.status = 'error';
+      turn.error = error instanceof Error ? error.message : String(error);
+    });
+    return { ok: true, answered: true };
+  }
+
+  /** 读取锚点→网页会话 id 的持久映射。 */
+  getSession(anchorId) {
+    try {
+      return JSON.parse(readFileSync(SESSIONS_FILE, 'utf8'))[anchorId] ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  saveSession(anchorId, webId) {
+    try {
+      const all = (() => {
+        try {
+          return JSON.parse(readFileSync(SESSIONS_FILE, 'utf8'));
+        } catch {
+          return {};
+        }
+      })();
+      all[anchorId] = { webId, updatedAt: new Date().toISOString() };
+      writeFileSync(SESSIONS_FILE, JSON.stringify(all, null, 1), 'utf8');
+    } catch (error) {
+      console.warn('[gemini-web-bridge] sessions.json 写入失败:', error instanceof Error ? error.message : error);
+    }
+  }
+
+  /** 解析侧栏会话列表:返回 [{id, href, title}](Playwright locator 穿透 open shadow DOM)。 */
+  async listSidebarConversations(page) {
+    const links = page.locator('a[href*="/app/"]');
+    const count = await links.count();
+    const items = [];
+    for (let i = 0; i < count; i += 1) {
+      const item = links.nth(i);
+      const href = await item.getAttribute('href').catch(() => null);
+      if (!href) continue;
+      const id = readConversationIdFromUrl(href.startsWith('http') ? href : `https://gemini.google.com${href}`);
+      if (!id) continue;
+      const title = (await item.innerText().catch(() => '')).trim().slice(0, 80);
+      items.push({ id, href, title });
+    }
+    return items;
+  }
+
+  /** 打开 webId 对应的会话:优先深链直达(实测可靠),异常时回退侧栏点击。 */
+  async openConversation(page, webId) {
+    await page.goto(`https://gemini.google.com/app/${webId}`, { waitUntil: 'domcontentloaded', timeout: 45_000 });
+    // 等历史渲染完成,轮询基线才可靠。
+    await queryLast(page, RESPONSE_SELECTORS, 12_000);
+    if (page.url().includes(webId)) {
+      await page.waitForTimeout(800);
+      return;
+    }
+    // 深链被重定向时回退:解析侧栏,点击目标会话条目(SPA 内部导航)。
+    const items = await this.listSidebarConversations(page);
+    const match = items.find((item) => item.id === webId);
+    if (!match) {
+      await this.bringToFront();
+      throw new Error(`Gemini 侧栏中未找到会话 ${webId}（可见 ${items.length} 条）。它可能已被删除或超出侧栏加载范围；也可以在 Gemini 网页手动打开该会话后重试。`);
+    }
+    await page.locator(`a[href="${match.href}"]`).last().click();
+    await page.waitForURL(new RegExp(`/app/${webId}(?:$|[/?#])`), { timeout: 20_000 }).catch(() => {});
+    if (!page.url().includes(webId)) {
+      throw new Error('点击侧栏会话后未能进入目标会话页。');
+    }
+    await queryLast(page, RESPONSE_SELECTORS, 12_000);
+    await page.waitForTimeout(800);
   }
 
   appendTranscript(conversationId, rows) {
@@ -349,11 +533,13 @@ class GeminiWebBridge {
     return {
       status: turn.status,
       text: turn.text,
-      conversationId: turn.conversationId,
+      choices: turn.choices ?? [],
+      conversationId: turn.webId,
       error: turn.error,
       aborted: turn.aborted,
     };
   }
+
 
   async startHttpServer() {
     const server = http.createServer((request, response) => {
@@ -404,13 +590,23 @@ class GeminiWebBridge {
           sendJson(400, { ok: false, error: 'prompt 不能为空' });
           return;
         }
-        try {
-          this.ensureReadyForSend();
-        } catch (error) {
-          sendJson(409, { ok: false, error: error instanceof Error ? error.message : String(error) });
+        if (!this.ready || !this.page) {
+          sendJson(503, { ok: false, error: '桥尚未完成浏览器启动，请稍后重试。' });
           return;
         }
-        void this.sendTurn(turnId, prompt, conversationId);
+        const turn = {
+          status: 'queued',
+          text: '',
+          choices: [],
+          conversationId,
+          webId: null,
+          prompt,
+          error: null,
+          aborted: false,
+          startedAt: null,
+        };
+        this.turns.set(turnId, turn);
+        this.enqueueTurn(turnId, prompt, conversationId, turn);
         sendJson(202, { ok: true, turnId });
         return;
       }
@@ -429,10 +625,96 @@ class GeminiWebBridge {
         sendJson(200, { ok: true, ...(await this.abortTurn(abortMatch[1])) });
         return;
       }
+      const answerMatch = /^\/turn\/([^/]+)\/answer$/.exec(url.pathname);
+      if (request.method === 'POST' && answerMatch) {
+        const body = JSON.parse((await readBody()) || '{}');
+        const indices = Array.isArray(body.indices) ? body.indices.filter((n) => Number.isInteger(n)) : [];
+        sendJson(200, { ok: true, ...(await this.answerTurn(answerMatch[1], indices, Boolean(body.skip))) });
+        return;
+      }
       if (request.method === 'GET' && url.pathname === '/debug/screenshot') {
         const file = '/tmp/gemini-web-debug.png';
         if (this.page) await this.page.screenshot({ path: file });
         sendJson(200, { ok: true, file: existsSync(file) ? file : null, url: this.page?.url() ?? null });
+        return;
+      }
+      if (request.method === 'GET' && url.pathname === '/debug/choices') {
+        const choices = this.page ? await readChoices(this.page) : [];
+        const domSample = this.page
+          ? await this.page.evaluate(() => {
+              const containers = Array.from(document.querySelectorAll('model-response'));
+              const root = containers[containers.length - 1];
+              if (!root) return { html: '', candidates: 0 };
+              const html = root.innerHTML.slice(0, 4000);
+              const candidates = {
+                inputRadio: root.querySelectorAll('input[type="radio"]').length,
+                roleRadio: root.querySelectorAll('[role="radio"]').length,
+                matRadio: root.querySelectorAll('mat-radio-button').length,
+                anyRadioWord: Array.from(root.querySelectorAll('*')).filter((el) => /radio/i.test(el.tagName) || String(el.className).toLowerCase().includes('radio')).length,
+              };
+              return { html, candidates };
+            })
+          : null;
+        sendJson(200, { ok: true, choices, url: this.page?.url() ?? null, dom: domSample });
+        return;
+      }
+      if (request.method === 'GET' && url.pathname === '/debug/turns') {
+        const turns = [];
+        for (const [id, t] of this.turns.entries()) {
+          turns.push({
+            id,
+            status: t.status,
+            choices: t.choices ?? [],
+            webId: t.webId ?? null,
+            textLen: (t.text || '').length,
+            error: t.error ?? null,
+          });
+        }
+        sendJson(200, { ok: true, turns });
+        return;
+      }
+      if (request.method === 'GET' && url.pathname === '/debug/sidebar') {
+        const items = this.page ? await this.listSidebarConversations(this.page) : [];
+        const probe = this.page
+          ? await (async () => {
+              const counts = {};
+              for (const selector of ['a', 'a[href]', '[role="link"]', 'nav', 'side-nav', 'mat-sidenav-container', '[href*="app"]']) {
+                try {
+                  counts[selector] = await this.page.locator(selector).count();
+                } catch {
+                  counts[selector] = -1;
+                }
+              }
+              const samples = [];
+              const anchors = this.page.locator('a');
+              const anchorCount = Math.min(await anchors.count(), 20);
+              for (let i = 0; i < anchorCount; i += 1) {
+                const href = await anchors.nth(i).getAttribute('href').catch(() => null);
+                if (href && /app|conversation/i.test(href)) {
+                  samples.push({ href, text: (await anchors.nth(i).innerText().catch(() => '')).slice(0, 40) });
+                }
+              }
+              return { counts, samples };
+            })()
+          : null;
+        sendJson(200, { ok: true, items: items.slice(0, 15), total: items.length, probe });
+        return;
+      }
+      if (request.method === 'POST' && url.pathname === '/debug/goto') {
+        const body = JSON.parse((await readBody()) || '{}');
+        const target = typeof body.url === 'string' && body.url ? body.url : null;
+        if (!target || !/^https:\/\/gemini\.google\.com\/app\/[0-9a-f]{8,}$/i.test(target)) {
+          sendJson(400, { ok: false, error: 'url 必须是 gemini.google.com/app/<id> 会话链接' });
+          return;
+        }
+        if (!this.page) {
+          sendJson(503, { ok: false, error: '桥尚未就绪' });
+          return;
+        }
+        await this.page.goto(target, { waitUntil: 'domcontentloaded', timeout: 45_000 });
+        await new Promise((resolve) => setTimeout(resolve, 4000));
+        const choices = await readChoices(this.page);
+        sendJson(200, { ok: true, url: this.page.url(), choices });
         return;
       }
       sendJson(404, { ok: false, error: 'Not Found' });
