@@ -67,6 +67,32 @@ function resolveChromeExecutable(pw) {
   }
 }
 
+/** 连续文本选择器兜底：返回最后一个可见命中的元素（对话页历史在前、新回复在后）。 */
+async function queryLast(page, selectors, timeoutMs = 5000) {
+  for (const selector of selectors) {
+    try {
+      const locator = page.locator(selector).last();
+      await locator.waitFor({ state: 'visible', timeout: timeoutMs });
+      return locator;
+    } catch {
+      // 试下一个选择器。
+    }
+  }
+  return null;
+}
+
+/** 读取当前页面最后一个回复元素的文本；没有任何回复时返回空串。 */
+async function readLastReplyText(page) {
+  for (const selector of RESPONSE_SELECTORS) {
+    const locator = page.locator(selector).last();
+    if ((await locator.count()) > 0) {
+      const text = (await locator.innerText().catch(() => '')).trim();
+      if (text) return text;
+    }
+  }
+  return '';
+}
+
 /** 连续文本选择器兜底：返回第一个可见命中的元素。 */
 async function queryFirst(page, selectors, timeoutMs = 5000) {
   for (const selector of selectors) {
@@ -223,7 +249,7 @@ class GeminiWebBridge {
     // 完成时提交消息会丢失先前的上下文。
     if (conversationId) {
       await page.goto(`https://gemini.google.com/app/${conversationId}`, { waitUntil: 'domcontentloaded', timeout: 45_000 });
-      await queryFirst(page, RESPONSE_SELECTORS, 10_000);
+      await queryLast(page, RESPONSE_SELECTORS, 10_000);
       await page.waitForTimeout(1500);
     } else if (!page.url().startsWith('https://gemini.google.com/app')) {
       await page.goto(GEMINI_HOME_URL, { waitUntil: 'domcontentloaded', timeout: 45_000 });
@@ -234,6 +260,10 @@ class GeminiWebBridge {
       await this.bringToFront();
       throw new Error('未找到 Gemini 输入框（页面可能改版或尚未登录）。');
     }
+
+    // 发送前的最后一个回复即"基线"：新回合的回复必须与它不同，
+    // 否则会把续会话页面里的历史回复当成新回复抓回去。
+    const baselineText = await readLastReplyText(page);
 
     await input.click();
     await page.keyboard.insertText(prompt);
@@ -256,7 +286,7 @@ class GeminiWebBridge {
     }
     turn.conversationId = readConversationIdFromUrl(page.url()) ?? turn.conversationId ?? null;
 
-    await this.pollTurnReply(turn, page);
+    await this.pollTurnReply(turn, page, baselineText);
     turn.status = turn.aborted ? 'aborted' : 'done';
     this.appendTranscript(turn.conversationId, [
       { type: 'user', content: prompt, ts: new Date(turn.startedAt).toISOString() },
@@ -264,26 +294,25 @@ class GeminiWebBridge {
     ]);
   }
 
-  /** 轮询最后一个回复元素的文本，稳定即视为回合完成。 */
-  async pollTurnReply(turn, page) {
+  /** 轮询最后一个回复元素的文本；与发送前基线不同且稳定即视为回合完成。 */
+  async pollTurnReply(turn, page, baselineText) {
     let stableRounds = 0;
-    let lastText = '';
+    let lastText = baselineText;
     while (Date.now() - turn.startedAt < TURN_TIMEOUT_MS) {
       if (turn.aborted) {
-        turn.text = lastText;
+        turn.text = lastText === baselineText ? '' : lastText;
         return;
       }
       if (page.url().includes('accounts.google.com')) {
         throw new Error('登录已过期：请重新打开登录窗口完成 Google 登录。');
       }
-      const response = await queryFirst(page, RESPONSE_SELECTORS, 1500);
-      const text = response ? (await response.innerText().catch(() => '')).trim() : '';
-      if (text) {
+      const text = await readLastReplyText(page);
+      if (text && text !== baselineText) {
         turn.text = text;
         const stopVisible = await queryFirst(page, STOP_BUTTON_SELECTORS, 300);
         stableRounds = text === lastText && !stopVisible ? stableRounds + 1 : 0;
         lastText = text;
-        if (stableRounds >= STABLE_ROUNDS_FOR_DONE && text.length > 0) {
+        if (stableRounds >= STABLE_ROUNDS_FOR_DONE) {
           return;
         }
       } else {
@@ -291,7 +320,7 @@ class GeminiWebBridge {
       }
       await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
     }
-    turn.text = lastText;
+    turn.text = lastText === baselineText ? '' : lastText;
     throw new Error('回合等待超过 10 分钟，已停止。');
   }
 
