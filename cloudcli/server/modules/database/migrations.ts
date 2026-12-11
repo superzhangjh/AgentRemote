@@ -81,7 +81,7 @@ const rebuildProviderModelsForNewProviders = (db: Database): void => {
   const row = db
     .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'provider_models'")
     .get() as { sql?: string } | undefined;
-  if (!row?.sql || (row.sql.includes("'gemini'") && row.sql.includes("'antigravity'"))) {
+  if (!row?.sql || (row.sql.includes("'antigravity'") && row.sql.includes("'geminiweb'"))) {
     return;
   }
 

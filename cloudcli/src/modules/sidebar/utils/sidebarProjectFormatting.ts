@@ -244,6 +244,7 @@ export const PROVIDER_LABELS: Record<LLMProvider, string> = {
   codex: 'Codex',
   cursor: 'Cursor',
   gemini: 'Gemini',
+  geminiweb: 'Gemini Web',
   antigravity: 'Antigravity',
   opencode: 'OpenCode',
   kiro: 'Kiro',

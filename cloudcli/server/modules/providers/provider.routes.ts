@@ -14,6 +14,10 @@ import { sessionConversationsSearchService } from '@/modules/providers/services/
 import { sessionReadService } from '@/modules/providers/services/session-read.service.js';
 import { sessionsService } from '@/modules/providers/services/sessions.service.js';
 import { findOpenCodeServerConfig, listOpenCodeServers } from '@/modules/providers/list/opencode/opencode-server.js';
+import {
+  getGeminiWebBridgeStatus,
+  openGeminiWebLoginWindow,
+} from '@/modules/providers/list/geminiweb/geminiweb-bridge-status.js';
 import { officeMemoryService } from '@/modules/office-memory/index.js';
 import { broadcastSessionUpserted } from '@/modules/websocket/index.js';
 import type {
@@ -58,6 +62,28 @@ router.post(
   asyncHandler(async (req: Request, res: Response) => {
     const input = parseConsumeCodexResetCreditPayload(req.body);
     const result = await providerQuotaService.consumeCodexResetCredit(input);
+    res.json(createApiSuccessResponse(result));
+  }),
+);
+
+// Gemini 网页桥：登录窗口与实时登录态。字面量路由同样注册在 `/:provider` 之前。
+router.get(
+  '/geminiweb/bridge/health',
+  asyncHandler(async (_req: Request, res: Response) => {
+    const status = await getGeminiWebBridgeStatus();
+    res.json(createApiSuccessResponse({
+      installed: status.installed,
+      loggedIn: status.loggedIn,
+      running: Boolean(status.health?.ready),
+      busy: Boolean(status.health?.busy),
+    }));
+  }),
+);
+
+router.post(
+  '/geminiweb/bridge/open-login',
+  asyncHandler(async (_req: Request, res: Response) => {
+    const result = await openGeminiWebLoginWindow();
     res.json(createApiSuccessResponse(result));
   }),
 );
@@ -468,6 +494,7 @@ const parseProvider = (value: unknown): LLMProvider => {
     || normalized === 'antigravity'
     || normalized === 'opencode'
     || normalized === 'kiro'
+    || normalized === 'geminiweb'
   ) {
     return normalized;
   }

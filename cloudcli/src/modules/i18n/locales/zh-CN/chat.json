@@ -136,10 +136,12 @@
     "send": "发送",
     "sending": "发送中…",
     "stop": "停止",
+    "steer": "发送并引导",
     "hintText": {
       "ctrlEnter": "Ctrl+Enter 发送 • Shift+Enter 换行 • Tab 切换模式 • / 斜杠命令",
       "enter": "Enter 发送 • Shift+Enter 换行 • Tab 切换模式 • / 斜杠命令",
       "queue": "Enter 排队发送下一条消息",
+      "steer": "Enter 立即发送并引导当前任务",
       "updateQueued": "Enter 更新排队消息"
     },
     "clickToChangeMode": "点击更改权限模式（或在输入框中按 Tab）",
@@ -171,6 +173,7 @@
       "codex": "准备好使用带有 {{model}} 的 Codex。请在下方开始输入您的消息。",
       "opencode": "准备好使用带有 {{model}} 的 OpenCode。请在下方开始输入您的消息。",
       "gemini": "准备好使用带有 {{model}} 的 Gemini。请在下方开始输入您的消息。",
+      "geminiweb": "准备好使用带有 {{model}} 的 Gemini Web。请在下方开始输入您的消息。",
       "antigravity": "准备好使用带有 {{model}} 的 Antigravity。请在下方开始输入您的消息。",
       "kiro": "准备好使用带有 {{model}} 的 Kiro。请在下方开始输入您的消息。",
       "default": "请在上方选择一个提供者以开始"

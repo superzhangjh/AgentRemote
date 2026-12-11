@@ -13,6 +13,7 @@ const AGENT_NAMES: Record<AgentProvider, string> = {
   cursor: 'Cursor',
   codex: 'Codex',
   gemini: 'Gemini',
+  geminiweb: 'Gemini Web',
   antigravity: 'Antigravity',
   opencode: 'OpenCode',
   kiro: 'Kiro',

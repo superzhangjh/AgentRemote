@@ -4,9 +4,9 @@ import { FolderOpen } from 'lucide-react';
 import { api, readApiJson } from '@/shared/api';
 import type { FolderSuggestion, LLMProvider } from '@/shared/types';
 import { Dialog, DialogContent, DialogTitle } from '@/shared/ui';
-import { AgentIcon } from '@/modules/agent-office/modals/AgentIcon';
+import { AgentIcon, type AgentKind } from '@/modules/agent-office/modals/AgentIcon';
 
-const PROJECT_COMPATIBILITY_PROVIDERS: Array<{ provider: LLMProvider; label: string }> = [
+const PROJECT_COMPATIBILITY_PROVIDERS: Array<{ provider: AgentKind; label: string }> = [
   { provider: 'codex', label: 'Codex' },
   { provider: 'opencode', label: 'OpenCode' },
   { provider: 'claude', label: 'Claude' },
@@ -20,7 +20,7 @@ export function ProjectCreateDialog({ onClose, onCreated }: { onClose: () => voi
   // Draft fields stay in the web dialog while a mobile keyboard is open.
   const [path, setPath] = useState('');
   const [name, setName] = useState('');
-  const [provider, setProvider] = useState<LLMProvider>('codex');
+  const [provider, setProvider] = useState<AgentKind>('codex');
   // The host-side directory picker avoids asking phone users to type absolute paths.
   const [folderBrowserOpen, setFolderBrowserOpen] = useState(false);
   // The current host folder is the browsing location until the user selects it.

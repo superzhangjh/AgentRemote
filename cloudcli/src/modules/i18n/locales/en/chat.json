@@ -143,10 +143,12 @@
     "send": "Send",
     "sending": "Sending…",
     "stop": "Stop",
+    "steer": "Send and steer",
     "hintText": {
       "ctrlEnter": "Ctrl+Enter to send • Shift+Enter for new line • Tab to change modes • / for slash commands",
       "enter": "Enter to send • Shift+Enter for new line • Tab to change modes • / for slash commands",
       "queue": "Enter to queue your next message",
+      "steer": "Enter to send now and steer the running task",
       "updateQueued": "Enter to update queued message"
     },
     "clickToChangeMode": "Click to change permission mode (or press Tab in input)",
@@ -191,6 +193,7 @@
       "codex": "Ready to use Codex with {{model}}. Start typing your message below.",
       "opencode": "Ready to use OpenCode with {{model}}. Start typing your message below.",
       "gemini": "Ready to use Gemini with {{model}}. Start typing your message below.",
+      "geminiweb": "Ready to use Gemini Web with {{model}}. Start typing your message below.",
       "antigravity": "Ready to use Antigravity with {{model}}. Start typing your message below.",
       "kiro": "Ready to use Kiro with {{model}}. Start typing your message below.",
       "default": "Select a provider above to begin"

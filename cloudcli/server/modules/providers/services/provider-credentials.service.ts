@@ -15,6 +15,7 @@ const DEFAULT_KEY_ENV: Record<LLMProvider, string> = {
   codex: 'OPENAI_API_KEY',
   cursor: 'CURSOR_API_KEY',
   gemini: 'GEMINI_API_KEY',
+  geminiweb: 'GEMINI_API_KEY',
   antigravity: 'ANTIGRAVITY_API_KEY',
   opencode: 'OPENCODE_API_KEY',
   kiro: 'KIRO_API_KEY',

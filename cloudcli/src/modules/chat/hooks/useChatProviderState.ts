@@ -34,12 +34,13 @@ const FALLBACK_DEFAULT_MODEL: Record<LLMProvider, string> = {
   cursor: 'gpt-5.3-codex',
   codex: 'gpt-6.1-sol',
   gemini: 'auto',
-  antigravity: 'Gemini 3.8 Flash (High)',
+  geminiweb: 'default',
+  antigravity: '',
   opencode: 'anthropic/claude-sonnet-4-5',
   kiro: 'auto',
 };
 
-const PROVIDERS: LLMProvider[] = ['claude', 'cursor', 'codex', 'gemini', 'antigravity', 'opencode', 'kiro'];
+const PROVIDERS: LLMProvider[] = ['claude', 'cursor', 'codex', 'gemini', 'antigravity', 'opencode', 'kiro', 'geminiweb'];
 
 /** localStorage key holding the user's default model for one provider. */
 const providerModelStorageKey = (provider: LLMProvider): string => `${provider}-model`;
@@ -55,6 +56,7 @@ const FALLBACK_PERMISSION_MODES: Record<LLMProvider, PermissionMode[]> = {
   cursor: ['default', 'acceptEdits', 'bypassPermissions', 'plan'],
   codex: ['default', 'acceptEdits', 'bypassPermissions'],
   gemini: ['acceptEdits', 'bypassPermissions', 'plan'],
+  geminiweb: ['default'],
   antigravity: ['default'],
   opencode: ['default', 'acceptEdits', 'bypassPermissions', 'plan'],
   kiro: ['acceptEdits', 'bypassPermissions', 'plan'],
@@ -314,16 +316,23 @@ export function useChatProviderState({ selectedSession, selectedProject: _select
   }, [providerCapabilities]);
 
   const pickStoredOrCurrent = (
-    storageKey: string,
+    targetProvider: LLMProvider,
     current: string,
     def: ProviderModelsDefinition,
   ): string => {
-    const stored = localStorage.getItem(storageKey);
-    if (stored && def.OPTIONS.some((o) => o.value === stored)) {
-      return stored;
-    }
-    if (current && def.OPTIONS.some((o) => o.value === current)) {
-      return current;
+    const stored = localStorage.getItem(providerModelStorageKey(targetProvider));
+    for (const candidate of [stored, current]) {
+      // Older Antigravity selections used display names; the CLI catalog now
+      // uses IDs. Migrate the same model instead of resetting to the default.
+      const option = def.OPTIONS.find((o) => o.value === candidate)
+        ?? def.OPTIONS.find((o) => o.label === candidate);
+      if (option) {
+        return option.value;
+      }
+      // A partial CLI catalog does not revoke a model the user already picked.
+      if (targetProvider === 'antigravity' && candidate) {
+        return candidate;
+      }
     }
     return def.DEFAULT;
   };
@@ -397,7 +406,7 @@ export function useChatProviderState({ selectedSession, selectedProject: _select
 
       const storageKey = providerModelStorageKey(targetProvider);
       const currentModel = providerModels[targetProvider];
-      const nextModel = pickStoredOrCurrent(storageKey, currentModel, catalog);
+      const nextModel = pickStoredOrCurrent(targetProvider, currentModel, catalog);
 
       if (nextModel !== currentModel) {
         reconciledModels[targetProvider] = nextModel;
@@ -512,7 +521,7 @@ export function useChatProviderState({ selectedSession, selectedProject: _select
   /** Model and reasoning effort recorded for the open session by the backend. */
   const [sessionSelection, setSessionSelection] = useState<SessionProviderSelection | null>(null);
   const selectedSessionId = selectedSession?.id?.trim() || null;
-  const selectedSessionProvider = selectedSession?.__provider ?? provider;
+  const selectedSessionProvider = sessionOwnerProvider ?? provider;
   const selectedSessionKey = selectedSessionId
     ? getSessionSelectionKey(selectedSessionProvider, selectedSessionId)
     : null;
@@ -716,10 +725,12 @@ export function useChatProviderState({ selectedSession, selectedProject: _select
 
   // The open session's model wins over the per-provider default, so switching
   // sessions shows (and sends) what each session actually runs with.
-  // An existing OpenCode session owns its channel. While lookup is pending or
-  // unavailable, omit an override so a local Zen default cannot replace Go.
+  // Antigravity and OpenCode can resume a native session whose model has not
+  // loaded here. Sending the new-chat default would overwrite that selection.
   const currentProviderModel = sessionModel
-    ?? (provider === 'opencode' && selectedSessionId ? '' : providerModels[provider]);
+    ?? (selectedSessionId && (selectedSessionProvider === 'opencode' || selectedSessionProvider === 'antigravity')
+      ? ''
+      : providerModels[provider]);
   const currentProviderEffortOptions = useMemo(() => {
     return getEffortOptionsForModel(provider, currentProviderModel);
   }, [currentProviderModel, getEffortOptionsForModel, provider]);

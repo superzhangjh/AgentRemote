@@ -29,6 +29,10 @@ export function LLMProviderLogo({
     return <GeminiLogo className={className} />;
   }
 
+  if (provider === 'geminiweb') {
+    return <GeminiLogo className={className} />;
+  }
+
   if (provider === 'antigravity') {
     return <AntigravityLogo className={className} />;
   }

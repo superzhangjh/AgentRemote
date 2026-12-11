@@ -38,6 +38,7 @@ const execFileAsync = promisify(execFile);
 const PROVIDER_LABELS: Record<LLMProvider, string> = {
   claude: 'Claude',
   gemini: 'Gemini',
+  geminiweb: 'Gemini Web',
   antigravity: 'Antigravity',
   codex: 'Codex',
   cursor: 'Cursor',

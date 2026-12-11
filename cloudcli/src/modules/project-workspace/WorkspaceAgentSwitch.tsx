@@ -14,6 +14,7 @@ const PROVIDER_LABELS: Record<string, string> = {
   cursor: 'Cursor',
   codex: 'Codex',
   gemini: 'Gemini',
+  geminiweb: 'Gemini Web',
   antigravity: 'Antigravity',
   opencode: 'OpenCode',
 };

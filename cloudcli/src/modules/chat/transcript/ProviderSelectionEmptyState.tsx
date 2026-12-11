@@ -33,6 +33,7 @@ const PROVIDER_META: { id: LLMProvider; name: string }[] = [
   { id: "codex", name: "OpenAI" },
   { id: "cursor", name: "Cursor" },
   { id: "gemini", name: "Google Gemini" },
+  { id: "geminiweb", name: "Google Gemini Web" },
   { id: "antigravity", name: "Google Antigravity" },
   { id: "opencode", name: "OpenCode" },
   { id: "kiro", name: "Kiro" },
@@ -83,6 +84,7 @@ function getProviderDisplayName(p: LLMProvider) {
   if (p === "cursor") return "Cursor";
   if (p === "codex") return "Codex";
   if (p === "gemini") return "Gemini";
+  if (p === "geminiweb") return "Gemini Web";
   if (p === "antigravity") return "Antigravity";
   if (p === "opencode") return "OpenCode";
   return "Claude";
@@ -326,6 +328,10 @@ export default function ProviderSelectionEmptyState({
                 gemini: t("providerSelection.readyPrompt.gemini", {
                   model: providerModels.gemini,
                   defaultValue: "Ready with Gemini {{model}}",
+                }),
+                geminiweb: t("providerSelection.readyPrompt.geminiweb", {
+                  model: providerModels.geminiweb,
+                  defaultValue: "Ready with Gemini Web {{model}}",
                 }),
                 antigravity: t("providerSelection.readyPrompt.antigravity", {
                   model: providerModels.antigravity,

@@ -130,6 +130,24 @@ const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
     supportsMessageEditing: false,
     supportsSessionForking: false,
   },
+  geminiweb: {
+    provider: 'geminiweb',
+    // The web app has no per-tool approval dialogs for its bridge-driven
+    // turns; the permission mode is accepted for composer compatibility but
+    // does not change behavior.
+    permissionModes: ['default'],
+    defaultPermissionMode: 'default',
+    supportsImages: false,
+    imageDelivery: 'path',
+    supportsFiles: false,
+    fileDelivery: 'path',
+    supportsAbort: true,
+    supportsPermissionRequests: false,
+    supportsTokenUsage: false,
+    supportsEffort: false,
+    supportsMessageEditing: false,
+    supportsSessionForking: false,
+  },
   codex: {
     provider: 'codex',
     permissionModes: ['default', 'acceptEdits', 'bypassPermissions'],

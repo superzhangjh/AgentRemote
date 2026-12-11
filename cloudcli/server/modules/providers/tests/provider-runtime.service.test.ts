@@ -76,6 +76,7 @@ test('providerRegistry owns one runtime for every registered provider', () => {
     'codex',
     'cursor',
     'gemini',
+    'geminiweb',
     'antigravity',
     'opencode',
     'kiro',

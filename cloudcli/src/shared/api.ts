@@ -538,6 +538,9 @@ export const api = {
       post('/api/providers/quota/codex/reset-credit', body),
     authStatus: (provider: string) =>
       get(`/api/providers/${encodeURIComponent(provider)}/auth/status`),
+    // Gemini 网页桥：实时登录态与「打开登录窗口」。桥进程随首个请求自动拉起。
+    geminiWebBridgeHealth: () => get('/api/providers/geminiweb/bridge/health'),
+    openGeminiWebLogin: () => post('/api/providers/geminiweb/bridge/open-login', {}),
     // Server-stored provider API keys (masked; secrets are never returned).
     credentials: () => get('/api/providers/credentials'),
     setProviderCredentials: (provider: string, body: { apiKey?: string; envVars?: Record<string, string> }) =>

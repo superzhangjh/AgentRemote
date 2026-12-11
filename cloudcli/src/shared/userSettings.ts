@@ -25,6 +25,7 @@ export type UserPreferences = {
   cursorPermissions: unknown;
   codexPermissions: unknown;
   geminiPermissions: unknown;
+  geminiwebPermissions: unknown;
   antigravityPermissions: unknown;
   opencodePermissions: unknown;
   kiroPermissions: unknown;
@@ -67,6 +68,7 @@ const LEGACY_STORAGE_KEYS: Record<UserPreferenceKey, string> = {
   cursorPermissions: 'cursor-tools-settings',
   codexPermissions: 'codex-settings',
   geminiPermissions: 'gemini-settings',
+  geminiwebPermissions: 'gemini-settings',
   antigravityPermissions: 'antigravity-settings',
   opencodePermissions: 'opencode-settings',
   kiroPermissions: 'kiro-settings',

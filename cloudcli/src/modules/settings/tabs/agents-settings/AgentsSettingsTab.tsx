@@ -41,11 +41,14 @@ export default function AgentsSettingsTab({
       // panel that would imply interactive approvals.
       : selectedAgent === 'gemini' || selectedAgent === 'antigravity' || selectedAgent === 'kiro'
         ? ['account', 'mcp', 'skills']
-        : ['account', 'permissions', 'mcp', 'skills']
+        // Gemini 网页版只有账号(登录)面板:权限模式与本地 MCP/skills 都不适用。
+        : selectedAgent === 'geminiweb'
+          ? ['account']
+          : ['account', 'permissions', 'mcp', 'skills']
   ), [selectedAgent]);
 
   const visibleAgents = useMemo<AgentProvider[]>(() => {
-    return ['claude', 'cursor', 'codex', 'gemini', 'antigravity', 'opencode', 'kiro'];
+    return ['claude', 'cursor', 'codex', 'gemini', 'geminiweb', 'antigravity', 'opencode', 'kiro'];
   }, []);
 
   const agentContextById = useMemo<AgentContextByProvider>(() => ({
@@ -65,6 +68,10 @@ export default function AgentsSettingsTab({
       authStatus: providerAuthStatus.gemini,
       onLogin: () => onProviderLogin('gemini'),
     },
+    geminiweb: {
+      authStatus: providerAuthStatus.geminiweb,
+      onLogin: () => onProviderLogin('geminiweb'),
+    },
     antigravity: {
       authStatus: providerAuthStatus.antigravity,
       onLogin: () => onProviderLogin('antigravity'),
@@ -83,6 +90,7 @@ export default function AgentsSettingsTab({
     providerAuthStatus.codex,
     providerAuthStatus.cursor,
     providerAuthStatus.gemini,
+    providerAuthStatus.geminiweb,
     providerAuthStatus.antigravity,
     providerAuthStatus.opencode,
     providerAuthStatus.kiro,
