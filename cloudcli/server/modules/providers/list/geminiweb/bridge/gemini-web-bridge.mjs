@@ -31,6 +31,12 @@ const DATA_DIR = process.env.GEMINI_WEB_BRIDGE_DATA_DIR
 const PROFILE_DIR = path.join(DATA_DIR, 'profile');
 const TRANSCRIPTS_DIR = path.join(DATA_DIR, 'transcripts');
 const SESSIONS_FILE = path.join(DATA_DIR, 'sessions.json');
+// Gemini 对话中需 @ 提及连接器才会挂载本地 MCP 工具;置空则不加提及。
+const CONNECTOR_MENTION = process.env.GEMINI_WEB_CONNECTOR_MENTION?.trim() ?? 'Gemini Local Mcp';
+// 新锚点未绑定时优先打开的默认会话(已授权本地 MCP 的既有会话)。
+const SESSION_TITLE = process.env.GEMINI_WEB_SESSION_TITLE?.trim() ?? 'Local Mcp Stockstock';
+// 网页对 MCP 工具调用会弹「允许」授权,无人值守场景默认自动批准。
+const AUTO_ALLOW = process.env.GEMINI_WEB_AUTO_ALLOW !== '0';
 const POLL_INTERVAL_MS = 600;
 const TURN_TIMEOUT_MS = 10 * 60 * 1000;
 const STABLE_ROUNDS_FOR_DONE = 3;
@@ -133,6 +139,28 @@ async function sendIntoPage(page, text) {
   } else {
     await page.keyboard.press('Enter');
   }
+}
+
+/** 在输入框中通过 @ 菜单提及连接器（渲染成 chip 才会挂载本地 MCP 工具）。
+ *  返回 true=已成功提及；false=菜单里没找到（此时 @文本 已留在输入框作纯文本保底）。 */
+async function mentionConnector(page, connectorName) {
+  await page.keyboard.insertText('@');
+  await new Promise((resolve) => setTimeout(resolve, 1200));
+  await page.keyboard.insertText(connectorName);
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+  const item = await queryFirst(page, [
+    `[role="option"]:has-text("${connectorName}")`,
+    `[role="menuitem"]:has-text("${connectorName}")`,
+    `[role="button"]:has-text("${connectorName}")`,
+    `text=${connectorName}`,
+  ], 5000);
+  if (!item) {
+    await page.keyboard.press('Escape').catch(() => {});
+    return false;
+  }
+  await item.click().catch(() => {});
+  await new Promise((resolve) => setTimeout(resolve, 600));
+  return true;
 }
 
 /** 连续文本选择器兜底：返回第一个可见命中的元素。 */
@@ -354,6 +382,8 @@ class GeminiWebBridge {
     const registered = conversationId ? this.getSession(conversationId) : null;
     if (registered?.webId) {
       await this.openConversation(page, registered.webId);
+    } else if (await this.tryOpenByTitle(page, SESSION_TITLE, conversationId, turn)) {
+      // 已打开默认会话(含本地 MCP 授权与历史),回合在此会话内续接。
     } else if (!(await queryFirst(page, INPUT_SELECTORS, 10_000))) {
       await this.bringToFront();
       throw new Error('未找到 Gemini 输入框（页面可能改版或尚未登录）。');
@@ -363,9 +393,36 @@ class GeminiWebBridge {
     // 否则会把续会话页面里的历史回复当成新回复抓回去。
     const baselineText = await readLastReplyText(page);
 
+    const input = await queryFirst(page, INPUT_SELECTORS, 10_000);
+    if (!input) {
+      await this.bringToFront();
+      throw new Error('未找到 Gemini 输入框（页面可能改版或尚未登录）。');
+    }
+    await input.click();
+
     // 隔离声明:Gemini 账号级记忆(Saved Info)会把之前会话的话题带进新
     // 对话,开头显式声明独立请求可以显著缓解内容漂移。
-    await sendIntoPage(page, `（这是一次全新的独立提问，不要参考你记忆中的任何旧话题）\n${prompt}`);
+    let body = `（这是一次全新的独立提问，不要参考你记忆中的任何旧话题）\n${prompt}`;
+
+    // @ 提及连接器:网页对话不通过菜单提及就不会挂载本地 MCP 工具。
+    if (CONNECTOR_MENTION) {
+      const mentioned = await mentionConnector(page, CONNECTOR_MENTION);
+      if (!mentioned) {
+        body = `@${CONNECTOR_MENTION} ${body}`;
+        console.warn('[gemini-web-bridge] 提及菜单未找到连接器，保留纯文本 @ 前缀');
+      } else {
+        console.log('[gemini-web-bridge] 已通过菜单提及连接器:', CONNECTOR_MENTION);
+      }
+    }
+
+    await page.keyboard.insertText(body);
+    await page.waitForTimeout(300);
+    const sendButton = await queryFirst(page, SEND_BUTTON_SELECTORS, 2000);
+    if (sendButton) {
+      await sendButton.click().catch(() => {});
+    } else {
+      await page.keyboard.press('Enter');
+    }
 
     if (!turn.webId) {
       try {
@@ -395,6 +452,21 @@ class GeminiWebBridge {
     ]);
   }
 
+  /** 在侧栏按标题前缀打开会话(用于把新锚点绑定到已授权本地 MCP 的默认会话)。 */
+  async tryOpenByTitle(page, titlePrefix, anchorId, turn) {
+    const items = await this.listSidebarConversations(page);
+    const match = items.find((item) => item.title && item.title.includes(titlePrefix));
+    if (!match) return false;
+    await page.locator(`a[href="${match.href}"]`).last().click();
+    await page.waitForURL(new RegExp(`/app/${match.id}`), { timeout: 20_000 }).catch(() => {});
+    // 等历史渲染完成,轮询基线才可靠。
+    await queryLast(page, RESPONSE_SELECTORS, 10_000);
+    await page.waitForTimeout(600);
+    turn.webId = match.id;
+    if (anchorId) this.saveSession(anchorId, match.id);
+    return true;
+  }
+
   /** 轮询最后一个回复元素的文本；完成判定以「停止按钮消失」为主导。
    *  回复完成后网页会弹出推荐卡片等动画元素,回复文本持续微变,按文本
    *  相等判定永远无法收敛;光标类装饰字符在 clean() 里剔除。 */
@@ -417,6 +489,17 @@ class GeminiWebBridge {
           turn.text = text;
         }
         const stopVisible = await queryFirst(page, STOP_BUTTON_SELECTORS, 300);
+        if (AUTO_ALLOW) {
+          // MCP 工具调用会弹「允许」授权,自动批准以支持无人值守。
+          const allowBtn = this.page
+            ? this.page.getByText(/^\s*允许\s*$/).first()
+            : null;
+          if (allowBtn && (await allowBtn.isVisible().catch(() => false))) {
+            console.log('[gemini-web-bridge] 检测到 MCP 授权提示，自动点击允许');
+            await allowBtn.click().catch(() => {});
+            stableStopRounds = 0;
+          }
+        }
         stableStopRounds = stopVisible ? 0 : stableStopRounds + 1;
         lastText = text;
         if (stableStopRounds >= STABLE_ROUNDS_FOR_DONE + 2) {
@@ -761,6 +844,18 @@ class GeminiWebBridge {
         sendJson(200, { ok: true, file });
         return;
       }
+      if (request.method === 'POST' && url.pathname === '/debug/allow') {
+        if (!this.page) { sendJson(503, { ok: false }); return; }
+        const allowBtn = this.page.getByText(/^\s*允许\s*$/).first();
+        const count = await allowBtn.count().catch(() => 0);
+        if (count > 0) {
+          await allowBtn.click().catch(() => {});
+          sendJson(200, { ok: true, clicked: true });
+        } else {
+          sendJson(200, { ok: true, clicked: false });
+        }
+        return;
+      }
       if (request.method === 'POST' && url.pathname === '/debug/menu-items') {
         if (!this.page) { sendJson(503, { ok: false }); return; }
         const plus = await queryFirst(this.page, [
@@ -802,6 +897,72 @@ class GeminiWebBridge {
         sendJson(200, { ok: true, file });
         return;
       }
+      if (request.method === 'POST' && url.pathname === '/debug/menu-full') {
+        // 打开 + 菜单 → 滚动到底 → 枚举全部菜单项 → 找到 gemini-mcp/Local Mcp
+        // 就点击启用;找不到则点「更多功能」展开后再枚举。全程截图。
+        if (!this.page) { sendJson(503, { ok: false }); return; }
+        const log = [];
+        const plus = await queryFirst(this.page, [
+          'button[aria-label*="上传和工具"]',
+          'button[aria-label*="Upload and tools"]',
+        ], 5000);
+        if (!plus) { sendJson(200, { ok: false, error: '未找到 + 按钮' }); return; }
+        await plus.click().catch(() => {});
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+
+        const readItems = async () => {
+          const nodes = this.page.locator('[role="menuitem"], [role="option"], [role="button"], [role="link"], li');
+          const count = Math.min(await nodes.count(), 60);
+          const texts = [];
+          for (let i = 0; i < count; i += 1) {
+            const t = (await nodes.nth(i).innerText().catch(() => '')).trim().replace(/\n/g, ' ');
+            if (t && t.length < 80 && !texts.includes(t)) texts.push(t);
+          }
+          return texts;
+        };
+
+        let items = await readItems();
+        log.push({ step: 'open', items });
+
+        // 滚动菜单(鼠标悬停在菜单中心区域)
+        await this.page.mouse.move(556, 400);
+        for (let i = 0; i < 5; i += 1) {
+          await this.page.mouse.wheel(0, 500);
+          await new Promise((resolve) => setTimeout(resolve, 300));
+        }
+        items = await readItems();
+        log.push({ step: 'scrolled', items });
+
+        // 找连接器项(名字含 gemini-mcp / Local Mcp)
+        let clicked = null;
+        const mcpLoc = this.page.locator('text=/gemini.?mcp|local.?mcp/i');
+        const mcpCount = await mcpLoc.count().catch(() => 0);
+        if (mcpCount > 0) {
+          await mcpLoc.first().click().catch(() => {});
+          clicked = 'MCP 菜单项';
+          await new Promise((resolve) => setTimeout(resolve, 1500));
+        } else {
+          // 点「更多功能」展开
+          const moreLoc = this.page.locator('text=/更多功能|More tools/i');
+          if ((await moreLoc.count().catch(() => 0)) > 0) {
+            await moreLoc.first().click().catch(() => {});
+            await new Promise((resolve) => setTimeout(resolve, 1500));
+            items = await readItems();
+            log.push({ step: 'more-expanded', items });
+            const mcpLoc2 = this.page.locator('text=/gemini.?mcp|local.?mcp/i');
+            if ((await mcpLoc2.count().catch(() => 0)) > 0) {
+              await mcpLoc2.first().click().catch(() => {});
+              clicked = 'MCP 菜单项(更多功能)';
+              await new Promise((resolve) => setTimeout(resolve, 1500));
+            }
+          }
+        }
+        const file = '/tmp/gemini-menu-full.png';
+        await this.page.screenshot({ path: file }).catch(() => {});
+        sendJson(200, { ok: true, clicked, log });
+        return;
+      }
+
       if (request.method === 'GET' && url.pathname === '/debug/turns') {
         const turns = [];
         for (const [id, t] of this.turns.entries()) {
