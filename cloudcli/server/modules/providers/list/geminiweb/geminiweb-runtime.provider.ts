@@ -22,7 +22,8 @@ import {
 } from './geminiweb-bridge-client.js';
 
 const POLL_INTERVAL_MS = 1000;
-const MAX_TURN_DURATION_MS = 12 * 60 * 1000;
+// 与桥的 TURN_TIMEOUT(默认 30 分钟)对齐并留余量。
+const MAX_TURN_DURATION_MS = 35 * 60 * 1000;
 
 type TurnSnapshot = {
   status: 'running' | 'queued' | 'done' | 'error' | 'aborted' | 'choices';
@@ -167,7 +168,7 @@ export async function spawnGeminiWeb(
       }
       if (Date.now() - startedAt > MAX_TURN_DURATION_MS) {
         await bridgeRequest('POST', `/turn/${turnId}/abort`).catch(() => {});
-        throw new Error('Gemini 网页回合等待超过 12 分钟，已停止。');
+        throw new Error('Gemini 网页回合等待超过 35 分钟，已停止。');
       }
       await waitForPoll(POLL_INTERVAL_MS, controller.signal);
       if (controller.signal.aborted) {

@@ -35,6 +35,8 @@ const SESSIONS_FILE = path.join(DATA_DIR, 'sessions.json');
 const CONNECTOR_MENTION = process.env.GEMINI_WEB_CONNECTOR_MENTION?.trim() ?? 'Gemini Local Mcp';
 // 网页对 MCP 工具调用会弹「允许」授权,无人值守场景默认自动批准。
 const AUTO_ALLOW = process.env.GEMINI_WEB_AUTO_ALLOW !== '0';
+// 新锚点未绑定时优先打开的默认会话(已授权本地 MCP、可读写仓库的既有会话)。
+const SESSION_TITLE = process.env.GEMINI_WEB_SESSION_TITLE?.trim() ?? 'Local Mcp Stockstock';
 const TOOL_HINT = process.env.GEMINI_WEB_TOOL_HINT !== '0';
 // 工具指引中的默认仓库路径(告知 Gemini 常用工作区,非硬限制;根范围由 gemini-mcp 服务端控制)。
 const PROJECT_ROOT = process.env.GEMINI_WEB_PROJECT_ROOT?.trim() || '/Users/zhangjianhong/project/StockStock';
@@ -275,6 +277,8 @@ class GeminiWebBridge {
     // 后台轮询登录态：跳到 Google 登录页或输入框消失都视为未登录;
     // 浏览器/页面被关闭时在此自动重启浏览器。
     void this.watchAuthLoop();
+    // 后台自动批准 MCP/命令授权(「允许」浮层与卡片),无人值守必需。
+    void this.watchApprovalsLoop();
     this.ready = true;
   }
 
@@ -333,6 +337,25 @@ class GeminiWebBridge {
         continue;
       }
       await new Promise((resolve) => setTimeout(resolve, 3000));
+    }
+  }
+
+  /** 后台授权监视:持续检测页面上的「允许」按钮/浮层并自动批准。
+   *  与回合无关地独立运行——Gemini 会在任何时刻弹授权,尤其是
+   *  无人值守期间(没人点就会挂起整个任务)。 */
+  async watchApprovalsLoop() {
+    if (this.approvalLoopRunning) return;
+    this.approvalLoopRunning = true;
+    for (;;) {
+      try {
+        if (AUTO_ALLOW && this.page && !this.page.isClosed() && this.ready) {
+          const clicked = await tryClickAllow(this.page);
+          if (clicked) console.log('[gemini-web-bridge] 自动批准了 MCP/命令授权');
+        }
+      } catch {
+        // 页面导航中,下一轮再试。
+      }
+      await new Promise((resolve) => setTimeout(resolve, 5000));
     }
   }
 
@@ -404,12 +427,14 @@ class GeminiWebBridge {
       throw new Error('未登录 Google 账号：请在弹出的浏览器窗口完成登录后重试。');
     }
 
-    // 每个 CloudCLI 会话绑定独立的网页对话(避免多任务在同一会话内互相
-    // 干扰、授权卡片堆积):有绑定则深链进入续接(实测可靠);首轮从主页
-    // 发起新对话并抓取网页会话 id 建立绑定。
+    // 会话定位:有绑定则深链进入已绑定的网页对话续接;无绑定(新锚点)
+    // 优先打开默认工作会话(GEMINI_WEB_SESSION_TITLE,已授权本地 MCP、
+    // 可读写仓库),侧栏找不到才回退主页发起新对话。
     const registered = conversationId ? this.getSession(conversationId) : null;
     if (registered?.webId) {
       await this.openConversation(page, registered.webId);
+    } else if (await this.tryOpenByTitle(page, SESSION_TITLE, conversationId, turn)) {
+      // 首次:绑定到默认工作会话(已授权本地 MCP、可读写仓库)。
     } else {
       await page.goto(GEMINI_HOME_URL, { waitUntil: 'domcontentloaded', timeout: 45_000 }).catch(() => {});
       if (!(await queryFirst(page, INPUT_SELECTORS, 10_000))) {
@@ -482,6 +507,21 @@ class GeminiWebBridge {
       { type: 'user', content: prompt, ts: new Date(turn.startedAt).toISOString() },
       { type: 'gemini', content: turn.text, model: 'web', ts: new Date().toISOString() },
     ]);
+  }
+
+  /** 在侧栏按标题前缀打开默认工作会话(已授权本地 MCP),并把锚点绑定到它。 */
+  async tryOpenByTitle(page, titlePrefix, anchorId, turn) {
+    const items = await this.listSidebarConversations(page);
+    const match = items.find((item) => item.title && item.title.includes(titlePrefix));
+    if (!match) return false;
+    await page.locator(`a[href="${match.href}"]`).last().click();
+    await page.waitForURL(new RegExp(`/app/${match.id}`), { timeout: 20_000 }).catch(() => {});
+    // 等历史渲染完成,轮询基线才可靠。
+    await queryLast(page, RESPONSE_SELECTORS, 10_000);
+    await page.waitForTimeout(600);
+    turn.webId = match.id;
+    if (anchorId) this.saveSession(anchorId, match.id);
+    return true;
   }
 
 
