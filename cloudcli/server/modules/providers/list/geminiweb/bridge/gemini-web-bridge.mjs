@@ -33,15 +33,14 @@ const TRANSCRIPTS_DIR = path.join(DATA_DIR, 'transcripts');
 const SESSIONS_FILE = path.join(DATA_DIR, 'sessions.json');
 // Gemini 对话中需 @ 提及连接器才会挂载本地 MCP 工具;置空则不加提及。
 const CONNECTOR_MENTION = process.env.GEMINI_WEB_CONNECTOR_MENTION?.trim() ?? 'Gemini Local Mcp';
-// 新锚点未绑定时优先打开的默认会话(已授权本地 MCP 的既有会话)。
-const SESSION_TITLE = process.env.GEMINI_WEB_SESSION_TITLE?.trim() ?? 'Local Mcp Stockstock';
 // 网页对 MCP 工具调用会弹「允许」授权,无人值守场景默认自动批准。
 const AUTO_ALLOW = process.env.GEMINI_WEB_AUTO_ALLOW !== '0';
 const TOOL_HINT = process.env.GEMINI_WEB_TOOL_HINT !== '0';
 // 工具指引中的默认仓库路径(告知 Gemini 常用工作区,非硬限制;根范围由 gemini-mcp 服务端控制)。
 const PROJECT_ROOT = process.env.GEMINI_WEB_PROJECT_ROOT?.trim() || '/Users/zhangjianhong/project/StockStock';
 const POLL_INTERVAL_MS = 600;
-const TURN_TIMEOUT_MS = 10 * 60 * 1000;
+// 复杂任务(读多文件+分析+修复)可能远超 10 分钟,默认 30 分钟,可配置。
+const TURN_TIMEOUT_MS = Number(process.env.GEMINI_WEB_TURN_TIMEOUT_MS || 30 * 60 * 1000);
 const STABLE_ROUNDS_FOR_DONE = 3;
 
 const MACOS_CHROME_CANDIDATES = [
@@ -164,6 +163,34 @@ async function mentionConnector(page, connectorName) {
   await item.click().catch(() => {});
   await new Promise((resolve) => setTimeout(resolve, 600));
   return true;
+}
+
+/** 点击 MCP 授权卡片上的「允许」:先点文本,不生效则点可点击祖先,再不生效
+ *  用坐标点击。点击后校验提示消失。返回是否成功。 */
+async function tryClickAllow(page) {
+  const allowText = page.getByText(/^\s*允许\s*$/).first();
+  if ((await allowText.count().catch(() => 0)) === 0) return false;
+  // 1) 直接点击文本元素
+  await allowText.click().catch(() => {});
+  await page.waitForTimeout(1500);
+  if ((await allowText.count().catch(() => 0)) === 0) return true;
+  // 2) 点击文本所属的可点击祖先(button / role=button)
+  const ancestors = allowText.locator('xpath=ancestor::button[1] | ancestor::*[@role="button"][1] | ancestor::mat-button[1]');
+  if ((await ancestors.count().catch(() => 0)) > 0) {
+    await ancestors.first().click().catch(() => {});
+    await page.waitForTimeout(1500);
+    if ((await allowText.count().catch(() => 0)) === 0) return true;
+  }
+  // 3) 坐标点击文本元素中心
+  try {
+    const box = await allowText.boundingBox();
+    if (box) await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await page.waitForTimeout(1500);
+    if ((await allowText.count().catch(() => 0)) === 0) return true;
+  } catch {
+    // 元素可能已消失。
+  }
+  return false;
 }
 
 /** 连续文本选择器兜底：返回第一个可见命中的元素。 */
@@ -377,19 +404,13 @@ class GeminiWebBridge {
       throw new Error('未登录 Google 账号：请在弹出的浏览器窗口完成登录后重试。');
     }
 
-    // 侧栏会话列表只在「会话页」渲染(主页 /app 不渲染),先深链到任一
-    // 已知会话页让侧栏加载,再解析定位目标会话;都不匹配则回退主页新对话。
-    const seedWebId = Object.values(this.loadSessions())[0]?.webId ?? 'cbffe0a061be7ead';
-    await page.goto(`https://gemini.google.com/app/${seedWebId}`, { waitUntil: 'domcontentloaded', timeout: 45_000 }).catch(() => {});
-    await queryLast(page, RESPONSE_SELECTORS, 8_000).catch(() => {});
-
+    // 每个 CloudCLI 会话绑定独立的网页对话(避免多任务在同一会话内互相
+    // 干扰、授权卡片堆积):有绑定则深链进入续接(实测可靠);首轮从主页
+    // 发起新对话并抓取网页会话 id 建立绑定。
     const registered = conversationId ? this.getSession(conversationId) : null;
     if (registered?.webId) {
       await this.openConversation(page, registered.webId);
-    } else if (await this.tryOpenByTitle(page, SESSION_TITLE, conversationId, turn)) {
-      // 已打开默认会话(含本地 MCP 授权与历史),回合在此会话内续接。
     } else {
-      // 回退:主页发起全新对话(无本地工具,仅普通聊天)。
       await page.goto(GEMINI_HOME_URL, { waitUntil: 'domcontentloaded', timeout: 45_000 }).catch(() => {});
       if (!(await queryFirst(page, INPUT_SELECTORS, 10_000))) {
         await this.bringToFront();
@@ -463,20 +484,6 @@ class GeminiWebBridge {
     ]);
   }
 
-  /** 在侧栏按标题前缀打开会话(用于把新锚点绑定到已授权本地 MCP 的默认会话)。 */
-  async tryOpenByTitle(page, titlePrefix, anchorId, turn) {
-    const items = await this.listSidebarConversations(page);
-    const match = items.find((item) => item.title && item.title.includes(titlePrefix));
-    if (!match) return false;
-    await page.locator(`a[href="${match.href}"]`).last().click();
-    await page.waitForURL(new RegExp(`/app/${match.id}`), { timeout: 20_000 }).catch(() => {});
-    // 等历史渲染完成,轮询基线才可靠。
-    await queryLast(page, RESPONSE_SELECTORS, 10_000);
-    await page.waitForTimeout(600);
-    turn.webId = match.id;
-    if (anchorId) this.saveSession(anchorId, match.id);
-    return true;
-  }
 
   /** 轮询最后一个回复元素的文本；完成判定以「停止按钮消失」为主导。
    *  回复完成后网页会弹出推荐卡片等动画元素,回复文本持续微变,按文本
@@ -502,12 +509,8 @@ class GeminiWebBridge {
         const stopVisible = await queryFirst(page, STOP_BUTTON_SELECTORS, 300);
         if (AUTO_ALLOW) {
           // MCP 工具调用会弹「允许」授权,自动批准以支持无人值守。
-          const allowBtn = this.page
-            ? this.page.getByText(/^\s*允许\s*$/).first()
-            : null;
-          if (allowBtn && (await allowBtn.isVisible().catch(() => false))) {
+          if (await tryClickAllow(this.page)) {
             console.log('[gemini-web-bridge] 检测到 MCP 授权提示，自动点击允许');
-            await allowBtn.click().catch(() => {});
             stableStopRounds = 0;
           }
         }
@@ -529,7 +532,7 @@ class GeminiWebBridge {
       await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
     }
     turn.text = lastText === baseline ? '' : lastText;
-    throw new Error('回合等待超过 10 分钟，已停止。');
+    throw new Error('回合等待超过 30 分钟，已停止。');
   }
 
   async abortTurn(turnId) {
@@ -866,14 +869,8 @@ class GeminiWebBridge {
       }
       if (request.method === 'POST' && url.pathname === '/debug/allow') {
         if (!this.page) { sendJson(503, { ok: false }); return; }
-        const allowBtn = this.page.getByText(/^\s*允许\s*$/).first();
-        const count = await allowBtn.count().catch(() => 0);
-        if (count > 0) {
-          await allowBtn.click().catch(() => {});
-          sendJson(200, { ok: true, clicked: true });
-        } else {
-          sendJson(200, { ok: true, clicked: false });
-        }
+        const clicked = await tryClickAllow(this.page);
+        sendJson(200, { ok: true, clicked });
         return;
       }
       if (request.method === 'POST' && url.pathname === '/debug/menu-items') {
