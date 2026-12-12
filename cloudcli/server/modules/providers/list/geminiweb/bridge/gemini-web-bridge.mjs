@@ -92,22 +92,87 @@ async function queryLast(page, selectors, timeoutMs = 5000) {
   return null;
 }
 
-/** 读取当前页面最后一个回复元素的文本；没有任何回复时返回空串。 */
+/** 读取当前页面最后一个回复元素，从渲染后的 DOM 递归转换出 Markdown
+ *  (innerText 会丢失粗体/列表/代码/标题等全部格式信息,导致 CloudCLI
+ *  端排版退化为纯文本)。没有任何回复时返回空串。 */
 async function readLastReplyText(page) {
-  for (const selector of RESPONSE_SELECTORS) {
-    const locator = page.locator(selector).last();
-    if ((await locator.count()) > 0) {
-      const text = (await locator.innerText().catch(() => '')).trim();
-      if (text) return text;
-    }
-  }
-  return '';
+  const scope = page.locator('model-response').last();
+  if ((await scope.count()) === 0) return '';
+  return scope
+    .evaluate((el) => {
+      function domToMd(node) {
+        if (node.nodeType === 3) return node.textContent || '';
+        if (node.nodeType !== 1) return '';
+        const tag = node.tagName;
+        if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'SVG' || tag === 'BUTTON') return '';
+        const cls = String(node.className || '');
+        if (/visually-hidden|sr-only/.test(cls) || node.getAttribute('aria-hidden') === 'true') return '';
+        const kids = Array.from(node.childNodes).map(domToMd).join('');
+        switch (tag) {
+          case 'P':
+            return kids + '\n\n';
+          case 'BR':
+            return '\n';
+          case 'LI':
+            return '- ' + kids.trim() + '\n';
+          case 'UL':
+            return '\n' + kids;
+          case 'OL':
+            return '\n' + kids;
+          case 'STRONG':
+          case 'B': {
+            const t = kids.trim();
+            return t ? '**' + t + '**' : kids;
+          }
+          case 'EM':
+          case 'I': {
+            const t = kids.trim();
+            return t ? '*' + t + '*' : kids;
+          }
+          case 'CODE':
+            return kids.includes('\n') ? kids : '`' + kids + '`';
+          case 'PRE':
+            return '\n```\n' + kids + '\n```\n';
+          case 'H1':
+            return '# ' + kids + '\n\n';
+          case 'H2':
+            return '## ' + kids + '\n\n';
+          case 'H3':
+            return '### ' + kids + '\n\n';
+          case 'H4':
+          case 'H5':
+          case 'H6':
+            return '#### ' + kids + '\n\n';
+          case 'TR':
+            return (
+              '| ' +
+              Array.from(node.children)
+                .map((td) => (td.textContent || '').trim())
+                .join(' | ') +
+              ' |\n'
+            );
+          case 'TABLE':
+            return '\n' + kids + '\n';
+          case 'A': {
+            const href = node.getAttribute('href');
+            return href ? '[' + kids + '](' + href + ')' : kids;
+          }
+          default:
+            return kids;
+        }
+      }
+      return domToMd(el)
+        .replace(/[ \t]+\n/g, '\n')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim();
+    })
+    .catch(() => '');
 }
 
 /** 从回复文本解析选择题选项:连续的「A. / A) / A、」行,2-6 个视为选择题。 */
 function parseChoicesFromText(text) {
   const lines = String(text).split('\n').map((line) => line.trim()).filter(Boolean);
-  const optionRe = /^(?:\(?([A-Fa-f])[).、.:：]\s*)(.+)$/;
+  const optionRe = /^(?:[-*•]\s*)?(?:\(?([A-Fa-f])[).、.:：]\s*)(.+)$/;
   const choices = [];
   for (const line of lines) {
     const match = optionRe.exec(line);
@@ -905,6 +970,34 @@ class GeminiWebBridge {
         const file = '/tmp/gemini-plus-menu2.png';
         await this.page.screenshot({ path: file }).catch(() => {});
         sendJson(200, { ok: true, file });
+        return;
+      }
+      if (request.method === 'POST' && url.pathname === '/debug/model-dropdown') {
+        // 打开会话页的模型选择下拉并截图 + 枚举菜单项。
+        if (!this.page) { sendJson(503, { ok: false }); return; }
+        // 模型按钮:输入框下方区域、文本形如当前模型名(Hydrogen/Neon 等)的按钮。
+        const candidates = this.page.locator('button').filter({ hasText: /Hydrogen|Neon|Flash|Pro/ });
+        const count = await candidates.count().catch(() => 0);
+        const info = [];
+        for (let i = 0; i < Math.min(count, 6); i += 1) {
+          info.push({ i, text: (await candidates.nth(i).innerText().catch(() => '')).trim().slice(0, 40), aria: await candidates.nth(i).getAttribute('aria-label').catch(() => null) });
+        }
+        let opened = false;
+        if (count > 0) {
+          await candidates.last().click().catch(() => {});
+          await new Promise((resolve) => setTimeout(resolve, 1500));
+          opened = true;
+        }
+        const items = await this.page.getByRole('menuitem').allInnerTexts().catch(() => []);
+        let optionTexts = [];
+        if (items.length === 0) {
+          optionTexts = await this.page.locator('[role="option"], [role="menuitemradio"], [role="button"]').allInnerTexts()
+            .then((arr) => arr.map((t) => t.trim().replace(/\n/g, ' ')).filter((t) => t && t.length < 50 && /Neon|Hydrogen|Flash|Pro|模型/.test(t)))
+            .catch(() => []);
+        }
+        const file = '/tmp/gemini-model-menu.png';
+        await this.page.screenshot({ path: file }).catch(() => {});
+        sendJson(200, { ok: true, opened, info, items, optionTexts, file });
         return;
       }
       if (request.method === 'POST' && url.pathname === '/debug/allow') {
