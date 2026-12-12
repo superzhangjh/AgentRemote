@@ -38,6 +38,8 @@ const SESSION_TITLE = process.env.GEMINI_WEB_SESSION_TITLE?.trim() ?? 'Local Mcp
 // 网页对 MCP 工具调用会弹「允许」授权,无人值守场景默认自动批准。
 const AUTO_ALLOW = process.env.GEMINI_WEB_AUTO_ALLOW !== '0';
 const TOOL_HINT = process.env.GEMINI_WEB_TOOL_HINT !== '0';
+// 工具指引中的默认仓库路径(告知 Gemini 常用工作区,非硬限制;根范围由 gemini-mcp 服务端控制)。
+const PROJECT_ROOT = process.env.GEMINI_WEB_PROJECT_ROOT?.trim() || '/Users/zhangjianhong/project/StockStock';
 const POLL_INTERVAL_MS = 600;
 const TURN_TIMEOUT_MS = 10 * 60 * 1000;
 const STABLE_ROUNDS_FOR_DONE = 3;
@@ -416,7 +418,7 @@ class GeminiWebBridge {
       // 能力指引:告知 Gemini 它拥有的本机工具与仓库范围,否则模糊指令
       // (如「改一下版本号」)会被它当成普通聊天拒绝,而不是主动调用工具。
       const toolHint = TOOL_HINT
-        ? `（你已通过 @${CONNECTOR_MENTION} 连接本机工具：可用 read_file / write_file / edit_file / search_text 直接读写 /Users/zhangjianhong/project/StockStock 仓库。涉及该仓库的请求请直接调用工具完成后再回复，不要询问我是否可以。）\n`
+        ? `（你已通过 @${CONNECTOR_MENTION} 连接本机工具：可用 read_file / write_file / edit_file / search_text 直接读写 ${PROJECT_ROOT} 仓库。涉及该仓库的请求请直接调用工具完成后再回复，不要询问我是否可以。）\n`
         : '';
       body = mentioned ? `${toolHint}${body}` : `@${CONNECTOR_MENTION} ${toolHint}${body}`;
       console.log(mentioned
