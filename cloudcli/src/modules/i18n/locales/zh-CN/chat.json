@@ -325,6 +325,14 @@
     "collapseQuestion": "收起提问",
     "typeAnswer": "输入你的答案…",
     "skipOne": "忽略",
-    "skipAll": "全部忽略"
+    "skipAll": "全部忽略",
+    "needsInput": "需要你的回答",
+    "selectAllThatApply": "可多选",
+    "otherOption": "其他…",
+    "back": "上一步",
+    "next": "下一步",
+    "submit": "提交",
+    "questionProgress": "第 {{current}}/{{total}} 题",
+    "goToQuestion": "第 {{number}} 题"
   }
 }

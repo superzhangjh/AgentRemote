@@ -24,7 +24,7 @@
 .chat-question-option div>div,.chat-question-option>span{font-size:12px}.chat-question-option div>div+div{font-size:11px}
 .chat-question-custom{flex:none;padding:4px 10px 8px!important}.chat-question-custom>div{padding-left:0}.chat-question-custom input{min-height:36px;border-radius:8px;font-size:16px}
 .chat-question-footer{flex:none;padding:6px 10px!important;gap:6px!important}
-.chat-question-footer button{min-height:36px;padding:5px 8px;font-size:11px;border-radius:8px;touch-action:manipulation}
+.chat-question-footer button{min-height:40px;padding:7px 12px;font-size:13px;font-weight:600;border-radius:10px;touch-action:manipulation}
 .chat-question-footer kbd,.chat-question-footer button>span{display:none}
 .chat-approval-pages button:focus-visible,.chat-question-panel button:focus-visible{outline:2px solid hsl(var(--primary));outline-offset:2px}
 .chat-question-panel button:disabled,.chat-question-panel input:disabled{opacity:.5;cursor:not-allowed}

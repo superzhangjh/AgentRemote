@@ -5,7 +5,7 @@ import { test, vi } from 'vitest';
 
 import { AskUserQuestionPanel } from '@/modules/chat/tools/InteractiveRenderers/AskUserQuestionPanel';
 
-vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string, options?: { defaultValue?: string }) => options?.defaultValue ?? key }) }));
 
 // jsdom does not guarantee requestAnimationFrame; the panel's mount animation
 // uses it during the first effect, so provide a synchronous shim.
@@ -158,17 +158,17 @@ test('collapsing a question preserves selected answers and a new request opens e
   const input = { questions: [{ question: 'Which language?', options: [{ label: 'TypeScript' }, { label: 'Python' }] }] };
   const view = render(<AskUserQuestionPanel request={{ requestId: 'collapse-1', toolName: 'AskUserQuestion', input }} onDecision={onDecision} />);
   fireEvent.click(screen.getByText('TypeScript'));
-  const collapse = screen.getByRole('button', { name: 'chat:misc.collapseQuestion' });
+  const collapse = screen.getByRole('button', { name: 'Collapse question' });
   const body = document.getElementById(collapse.getAttribute('aria-controls')!);
   fireEvent.click(collapse);
   assert.equal(body?.hidden, true);
   assert.equal(screen.queryByRole('button', { name: /submit/i }), null);
   assert.equal(onDecision.mock.calls.length, 0);
-  fireEvent.click(screen.getByRole('button', { name: 'chat:misc.expandQuestion' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Expand question' }));
   assert.equal(body?.hidden, false);
   assert.equal(screen.getByRole('button', { name: /TypeScript/ }).getAttribute('aria-pressed'), 'true');
-  fireEvent.click(screen.getByRole('button', { name: 'chat:misc.collapseQuestion' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Collapse question' }));
   view.rerender(<AskUserQuestionPanel request={{ requestId: 'collapse-2', toolName: 'AskUserQuestion', input }} onDecision={onDecision} />);
-  assert.ok(screen.getByRole('button', { name: 'chat:misc.collapseQuestion' }));
+  assert.ok(screen.getByRole('button', { name: 'Collapse question' }));
   assert.equal(body?.hidden, false);
 });

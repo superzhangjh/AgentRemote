@@ -225,7 +225,7 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps & { autoFocus?:
 
             <div className="flex min-w-0 flex-1 items-center gap-2">
               <span className="text-[10px] font-medium uppercase tracking-wide text-gray-400 dark:text-gray-500">
-                Agent needs your input
+                {t('chat:misc.needsInput', { defaultValue: 'Agent needs your input' })}
               </span>
               {q.header && (
                 <span className="inline-flex items-center rounded border border-blue-100 bg-blue-50 px-1.5 py-px text-[9px] font-semibold uppercase tracking-wider text-blue-600 dark:border-blue-800/50 dark:bg-blue-900/30 dark:text-blue-400">
@@ -247,8 +247,12 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps & { autoFocus?:
 
             {/* Step counter */}
             {!isSingle && (
-              <span className="flex-shrink-0 text-[10px] tabular-nums text-gray-400 dark:text-gray-500">
-                {currentStep + 1}/{total}
+              <span className="flex-shrink-0 text-[11px] font-medium tabular-nums text-gray-500 dark:text-gray-400">
+                {t('chat:misc.questionProgress', {
+                  current: currentStep + 1,
+                  total,
+                  defaultValue: `${currentStep + 1}/${total}`,
+                })}
               </span>
             )}
           </div>
@@ -261,7 +265,7 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps & { autoFocus?:
                   key={i}
                   type="button"
                   disabled={disabled}
-                  aria-label={`Question ${i + 1}`}
+                  aria-label={t('chat:misc.goToQuestion', { number: i + 1, defaultValue: `Question ${i + 1}` })}
                   aria-current={i === currentStep ? 'step' : undefined}
                   onClick={() => setCurrentStep(i)}
                   className={`h-[3px] rounded-full transition-all duration-300 ${
@@ -286,7 +290,7 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps & { autoFocus?:
             {q.question}
           </p>
           {multi && (
-            <span className="text-[11px] text-gray-400 dark:text-gray-500">Select all that apply</span>
+            <span className="text-[11px] text-gray-400 dark:text-gray-500">{t('chat:misc.selectAllThatApply', { defaultValue: 'Select all that apply' })}</span>
           )}
           <div className="space-y-1.5">
             {q.options.map((opt, optIdx) => {
@@ -366,7 +370,7 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps & { autoFocus?:
                   ? 'font-medium text-gray-900 dark:text-gray-100'
                   : 'text-gray-500 dark:text-gray-400'
               }`}>
-                Other...
+                {t('chat:misc.otherOption', { defaultValue: 'Other...' })}
               </span>
               {isOtherOn && (
                 <svg className="ml-auto h-4 w-4 flex-shrink-0 text-blue-500 dark:text-blue-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2.5}>
@@ -434,7 +438,7 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps & { autoFocus?:
                 <svg className="h-3 w-3" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2}>
                   <path strokeLinecap="round" strokeLinejoin="round" d="M15 19l-7-7 7-7" />
                 </svg>
-                Back
+                {t('chat:misc.back', { defaultValue: 'Back' })}
               </button>
             )}
 
@@ -447,7 +451,7 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps & { autoFocus?:
                 className="inline-flex items-center gap-1 rounded-lg bg-gradient-to-r from-blue-600 to-blue-500 px-4 py-2 text-[12px] font-semibold text-white shadow-sm transition-all duration-200 hover:shadow-md disabled:cursor-not-allowed disabled:opacity-30 disabled:shadow-none dark:from-blue-500 dark:to-blue-600"
               >
                 {isSubmitting ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" aria-hidden /> : null}
-                Submit
+                {t('chat:misc.submit', { defaultValue: 'Submit' })}
                 {!isSubmitting && <span className="ml-0.5 font-mono text-[10px] opacity-70">Enter</span>}
               </button>
             ) : (
@@ -457,7 +461,7 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps & { autoFocus?:
                 onClick={() => setCurrentStep(s => s + 1)}
                 className="inline-flex items-center gap-1 rounded-lg bg-gradient-to-r from-blue-600 to-blue-500 px-4 py-2 text-[12px] font-semibold text-white shadow-sm transition-all duration-200 hover:shadow-md dark:from-blue-500 dark:to-blue-600"
               >
-                Next
+                {t('chat:misc.next', { defaultValue: 'Next' })}
                 <span className="ml-0.5 font-mono text-[10px] opacity-70">Enter</span>
               </button>
             )}

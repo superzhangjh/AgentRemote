@@ -396,6 +396,15 @@
     "tokensLabel_one": "token",
     "tokensLabel_other": "tokens",
     "escClosesModal": "Esc closes the modal.",
-    "close": "Close"
+    "close": "Close",
+    "needsInput": "Agent needs your input",
+    "selectAllThatApply": "Select all that apply",
+    "otherOption": "Other...",
+    "back": "Back",
+    "next": "Next",
+    "submit": "Submit",
+    "questionProgress": "Question {{current}}/{{total}}",
+    "goToQuestion": "Question {{number}}",
+    "expandQuestion": "Expand question"
   }
 }

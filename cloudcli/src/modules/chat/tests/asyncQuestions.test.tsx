@@ -10,7 +10,7 @@ import {
 } from '@/modules/chat/utils/asyncQuestionPrompt';
 import type { ChatMessage } from '@/shared/types';
 
-vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string, options?: { defaultValue?: string }) => options?.defaultValue ?? key }) }));
 
 const questionMessage = (id: string, timestamp: string, prompt = 'Which target?'): ChatMessage => ({
   id,

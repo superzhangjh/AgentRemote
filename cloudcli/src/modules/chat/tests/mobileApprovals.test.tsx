@@ -7,7 +7,7 @@ import { PlanDisplay } from '@/modules/chat/tools/PlanDisplay';
 import PermissionContext from '@/modules/chat/context/PermissionContext';
 import type { PendingPermissionRequest } from '@/shared/types';
 
-vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string, options?: { defaultValue?: string }) => options?.defaultValue ?? key }) }));
 
 const question: PendingPermissionRequest = { requestId: 'question-a', toolName: 'AskUserQuestion', input: { questions: [{ question: '选择目标', options: [{ label: 'Phone' }, { label: 'Desktop' }] }] } };
 

@@ -296,5 +296,20 @@
     "failed": "未傳送 — {{reason}}",
     "cancel": "取消排程訊息",
     "dismiss": "關閉失敗提示"
+  },
+  "misc": {
+    "needsInput": "需要你的回答",
+    "selectAllThatApply": "可多選",
+    "otherOption": "其他…",
+    "back": "上一步",
+    "next": "下一步",
+    "submit": "提交",
+    "questionProgress": "第 {{current}}/{{total}} 題",
+    "goToQuestion": "第 {{number}} 題",
+    "expandQuestion": "展開提問",
+    "collapseQuestion": "收起提問",
+    "typeAnswer": "輸入你的答案…",
+    "skipOne": "忽略",
+    "skipAll": "全部忽略"
   }
 }
